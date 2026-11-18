@@ -23,8 +23,8 @@
 - `GET /api/assets` → `{items:Asset[], total:number}`. 쿼리(빈 문자열은 무시):
   - `q`: filename·title·note·text·종목명·태그 부분 일치, 대소문자 무시. `%` `_`는 글자 그대로 취급.
   - `date`: 그 날짜에 해당하는 사진. `from`, `to`: 기간(양 끝 포함). `date_basis=record|upload`(기본 record). record 기준은 연결된 기록 날짜 중 **하나라도** 범위 안에 있어야 한다(양 끝에만 날짜가 있는 사진을 중간 기간에 포함하지 않는다). upload 기준은 `upload_date`(Asia/Seoul).
-  - `instrument`, `tag`: 정규화 후 대소문자 무시 **정확 일치**.
-  - `kind`, `side`: 열거값. `status`: `needs_review|confirmed|undated`(`undated`는 dates가 빈 사진).
+  - `instrument`, `tag`: 정규화 후 대소문자와 공백을 무시한 **정확 일치**("kodex200"으로 "KODEX 200"을 찾는다).
+  - `kind`, `side`: 열거값. `side=buy`는 `buy`와 `both`, `side=sell`은 `sell`과 `both`, `side=both`는 `both`만, `side=none`은 `none`만 찾는다. `status`: `needs_review|confirmed|undated`(`undated`는 dates가 빈 사진).
   - `limit`(기본 60, 1~200), `offset`(0 이상). 범위를 벗어나거나 열거값·날짜 형식이 틀리면 422.
   - 정렬: record 기준은 가장 최근 기록 날짜 내림차순, 날짜 없는 사진은 맨 뒤. upload 기준은 uploaded_at 내림차순. 동률은 uploaded_at 내림차순, 그다음 등록 순서 내림차순.
 - `POST /api/assets` multipart: `files`(1개 이상), 선택 `metadata`(편집 가능 필드의 JSON 문자열, 새로 생긴 사진에만 적용) → `{items:Asset[], duplicates:Asset[]}`.
@@ -57,9 +57,9 @@
 ```
 
 - 편집 가능: `title, dates, instruments, tags, kind, side, status, note, text`.
-- 열거값: kind `trade|holdings|profit|memo|other`(기본 other), side `buy|sell|none`(기본 none), status `needs_review|confirmed`(기본 needs_review).
+- 열거값: kind `trade|holdings|profit|memo|other`(기본 other), side `buy|sell|both|none`(기본 none, `both`는 한 장에 매수와 매도가 함께 있는 캡처), status `needs_review|confirmed`(기본 needs_review).
 - `dates`: 실제 존재하는 `YYYY-MM-DD`(ASCII 숫자만)만 허용, 중복 제거 후 **오름차순**으로 저장·반환. 최대 50개.
-- `instruments`, `tags`: 각 이름을 유니코드 NFC로 정규화하고 앞뒤 공백 제거, 연속 공백은 하나로. 빈 이름 제거. 대소문자만 다른 이름은 같은 것으로 보고 먼저 저장된 표기를 유지한다("NAVER"가 있으면 "naver"는 "NAVER"로 연결). 사진당 각각 최대 30개, 이름 최대 60자.
+- `instruments`, `tags`: 각 이름을 유니코드 NFC로 정규화하고 앞뒤 공백 제거, 연속 공백은 하나로. 빈 이름 제거. 대소문자나 공백만 다른 이름은 같은 것으로 보고 먼저 저장된 표기를 유지한다("NAVER"가 있으면 "naver"는 "NAVER"로, "KODEX 200"이 있으면 "KODEX200"·"kodex  200"은 "KODEX 200"으로 연결). 같은 것인지 비교할 때는 NFC 정규화 후 대소문자와 **모든 공백**을 무시한다. 사진당 각각 최대 30개, 이름 최대 60자.
 - 길이 상한: title 200, note 5000, text 20000. 넘으면 422(자르지 않는다).
 - `text`는 검색용 본문이다. 사용자가 직접 넣거나 자동 인식이 채운다. 자동 인식이 채운 경우(`analysis.applied`에 `text`)에만 그렇게 표시한다.
 - `uploaded_at`은 UTC `Z` 표기, `upload_date`는 Asia/Seoul 달력 날짜.
@@ -82,7 +82,7 @@
 
 ## 1차 대비 변경
 
-1. 종목·태그 이름 정규화와 대소문자 무시 일치(1차는 "삼성전자"/"삼성 전자", "NAVER"/"naver"가 갈라졌다).
+1. 종목·태그 이름은 대소문자와 공백을 무시하고 같은 것으로 본다(1차는 "삼성전자"/"삼성 전자", "NAVER"/"naver"가 갈라졌다. 실제 캡처에서도 "KODEX 200"과 "KODEX200"이 갈라지는 것을 R2가 확인했다).
 2. 이미지 응답은 비공개 캐시 허용(1차는 모두 no-store라 탭을 옮길 때마다 다시 받았다).
 3. Origin 검사는 Host 비교 + 허용 목록(1차의 스킴 비교는 HTTPS 프록시 뒤에서 모든 쓰기를 막는다).
 4. 오류 코드와 길이·개수 상한을 숫자로 확정(1차는 미지정이라 테스트가 400/422를 모두 허용했다).
@@ -144,7 +144,7 @@
 - **date_candidates**(자동 반영하지 않음): 연도 없는 날짜(`M/D`, `MM.DD`, `M월 D일`). `date`는 업로드일 이전의 가장 가까운 해로 계산한 값이다. 화면에서 사용자가 눌러서 추가한다. 이미 `dates`에 있는 날짜와 겹치면 뺀다.
 - **instruments**: 종목명 사전(`app/data/`의 KRX 상장 종목·ETF 이름 목록 + 이 DB에 이미 있는 종목명)과 대조해 찾는다. 공백을 무시하고 긴 이름부터 맞춘다. 두 글자 이하 이름은 앞뒤가 글자·숫자가 아닐 때만 인정한다. 결과 표기는 사전의 표기(이미 DB에 있으면 그 표기)다. 사전에 없는 이름은 지어내지 않는다. 최대 30개.
 - **kind**: 화면에 보이는 낱말로 판정한다. 실현손익·매매손익 화면은 `profit`, 잔고·보유·평가금액 화면은 `holdings`, 체결·거래내역·매수/매도 주문 화면은 `trade`, 판정할 수 없으면 `other`(자동 반영하지 않음).
-- **side**: `trade`일 때만. 매수만 보이면 `buy`, 매도만 보이면 `sell`, 둘 다 보이거나 없으면 `none`(자동 반영하지 않음).
+- **side**: `trade`일 때만. 매수만 보이면 `buy`, 매도만 보이면 `sell`, 둘 다 보이면 `both`, 어느 쪽도 안 보이면 `none`(자동 반영하지 않음).
 - 숫자(수량·금액·손익)는 이번 범위에서 해석하지 않는다. 화면 어디에도 계산값을 만들지 않는다.
 
 ### 엔드포인트 추가
