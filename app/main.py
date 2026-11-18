@@ -1,0 +1,311 @@
+"""매매모아 서버 진입점.
+
+    python -m uvicorn app.main:app --host 127.0.0.1 --port 8765
+
+`create_app(data_dir)`은 호출할 때마다 서로 독립된 앱을 만든다. 데이터 폴더는 첫 API 요청 때 만든다.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from fastapi import FastAPI, Request
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import JSONResponse, Response, StreamingResponse
+
+from . import images, library
+from .config import IMAGE_CACHE_CONTROL, MAX_JSON_BYTES, SESSION_COOKIE, SESSION_SECONDS, WEB_DIR
+from .errors import ApiError, install_error_handlers
+from .guard import SESSION_SCOPE_KEY, GuardMiddleware
+from .metadata import invalid, parse_asset_query, parse_basis, parse_changes, parse_month
+from .runtime import Runtime
+from .uploads import remove_file
+
+_NOT_FOUND = "사진을 찾을 수 없습니다."
+_STREAM_CHUNK = 64 * 1024
+
+# multipart 파서 한도. 계약의 20개 제한은 UploadService가 413으로 답한다.
+_FORM_MAX_FILES = 100
+_FORM_MAX_FIELDS = 20
+
+# Windows는 레지스트리의 MIME 설정이 틀릴 수 있어(nosniff면 스크립트가 막힌다) 직접 정한다.
+_STATIC_TYPES = {
+    ".html": "text/html",
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".json": "application/json",
+    ".webmanifest": "application/manifest+json",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain",
+}
+_UNSAFE_SEGMENT = re.compile(r'[\x00-\x1f\\:*?"<>|]')
+
+
+def _session_cookie(token: str, max_age: int, secure: bool) -> str:
+    parts = [f"{SESSION_COOKIE}={token}", "HttpOnly", f"Max-Age={max_age}", "Path=/", "SameSite=Strict"]
+    if max_age <= 0:
+        parts.append("Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    if secure:
+        parts.append("Secure")
+    return "; ".join(parts)
+
+
+async def _read_json(request: Request) -> Any:
+    body = await request.body()
+    try:
+        return json.loads(body)
+    except (ValueError, RecursionError):
+        raise invalid("요청 본문이 올바른 JSON이 아닙니다.") from None
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _not_modified(request: Request, etag: str) -> bool:
+    return request.headers.get("if-none-match") == etag
+
+
+def _attachment(filename: str, extension: str) -> str:
+    """다운로드 파일명. 경로·제어 문자를 걷어 내고 ASCII 대체 이름과 UTF-8 이름을 함께 준다."""
+    name = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(ch for ch in name if ch.isprintable()).strip(" .")[:150]
+    if not name:
+        name = f"capture.{extension}"
+    fallback = re.sub(r"[^A-Za-z0-9._-]", "_", name).strip("._")
+    if not re.search(r"[A-Za-z0-9]", fallback):
+        fallback = f"capture.{extension}"
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name, safe='')}"
+
+
+def _stream_file(path: Path) -> Iterator[bytes]:
+    with open(path, "rb") as handle:
+        while chunk := handle.read(_STREAM_CHUNK):
+            yield chunk
+
+
+def _static_file(request: Request, relative: str) -> Response:
+    missing = ApiError(404, "요청한 화면 파일을 찾을 수 없습니다.")
+    segments = relative.split("/")
+    for segment in segments:
+        if not segment or segment[0] == "." or segment[-1] in ". " or _UNSAFE_SEGMENT.search(segment):
+            raise missing
+    media_type = _STATIC_TYPES.get(os.path.splitext(segments[-1])[1].lower())
+    if media_type is None:
+        raise missing
+    try:
+        root = WEB_DIR.resolve(strict=True)
+        path = root.joinpath(*segments).resolve(strict=True)
+        # 링크를 따라가 web/ 밖으로 나가는 경로는 주지 않는다.
+        if not path.is_relative_to(root) or not path.is_file():
+            raise missing
+        info = path.stat()
+        content = path.read_bytes()
+    except (OSError, ValueError):
+        raise missing from None
+    etag = f'"{info.st_mtime_ns:x}-{info.st_size:x}"'
+    # 빌드 없이 파일을 바로 고치므로 매번 재검증하게 한다.
+    headers = {"Cache-Control": "no-cache", "ETag": etag}
+    if _not_modified(request, etag):
+        return Response(status_code=304, headers=headers)
+    return Response(content, media_type=media_type, headers=headers)
+
+
+def create_app(data_dir: str | os.PathLike[str] | None = None) -> FastAPI:
+    runtime = Runtime(data_dir)
+    app = FastAPI(title="매매모아", docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
+    app.state.runtime = runtime
+    install_error_handlers(app)
+    app.add_middleware(GuardMiddleware, runtime=runtime)
+
+    def session_response(username: str, token: str) -> JSONResponse:
+        response = JSONResponse({"username": username})
+        response.headers.append("Set-Cookie", _session_cookie(token, SESSION_SECONDS, runtime.secure_cookie))
+        return response
+
+    # ── 인증 ─────────────────────────────────────────────────────────
+
+    @app.get("/api/auth/status")
+    def auth_status(request: Request) -> JSONResponse:
+        return JSONResponse(runtime.auth.status(request.cookies.get(SESSION_COOKIE)))
+
+    @app.post("/api/auth/setup")
+    async def auth_setup(request: Request) -> JSONResponse:
+        payload = await _read_json(request)
+        username, token = await run_in_threadpool(runtime.auth.setup, payload)
+        return session_response(username, token)
+
+    @app.post("/api/auth/login")
+    async def auth_login(request: Request) -> JSONResponse:
+        payload = await _read_json(request)
+        username, token = await run_in_threadpool(runtime.auth.login, payload, _client_ip(request))
+        return session_response(username, token)
+
+    @app.post("/api/auth/logout")
+    def auth_logout(request: Request) -> JSONResponse:
+        runtime.auth.logout(request.scope[SESSION_SCOPE_KEY])
+        response = JSONResponse({"ok": True})
+        response.headers.append("Set-Cookie", _session_cookie("", 0, runtime.secure_cookie))
+        return response
+
+    # ── 사진 ─────────────────────────────────────────────────────────
+
+    @app.get("/api/assets")
+    def list_assets(request: Request) -> JSONResponse:
+        query = parse_asset_query(request.query_params)
+        with runtime.database.read() as connection:
+            items, total = library.search_assets(connection, query)
+        return JSONResponse({"items": items, "total": total})
+
+    @app.post("/api/assets")
+    async def upload_assets(request: Request) -> JSONResponse:
+        try:
+            form = await request.form(
+                max_files=_FORM_MAX_FILES, max_fields=_FORM_MAX_FIELDS, max_part_size=MAX_JSON_BYTES
+            )
+        except StarletteHTTPException as exc:
+            reason = str(exc.detail)
+            if "Too many" in reason or "exceeded" in reason:
+                raise ApiError(413, "한 번에 보낸 파일이나 항목이 너무 많거나 큽니다.") from None
+            raise invalid("업로드 요청 형식이 올바르지 않습니다.") from None
+        try:
+            uploads: list[UploadFile] = []
+            metadata: str | None = None
+            for key, value in form.multi_items():
+                if key == "files":
+                    if not isinstance(value, UploadFile):
+                        raise invalid("files 항목에는 사진 파일을 넣어 주세요.")
+                    uploads.append(value)
+                elif key == "metadata" and metadata is None:
+                    if not isinstance(value, str):
+                        raise invalid("metadata는 JSON 문자열로 보내 주세요.")
+                    metadata = value
+            result = await run_in_threadpool(runtime.uploads.store, uploads, metadata)
+        finally:
+            await form.close()
+        return JSONResponse(result)
+
+    @app.get("/api/assets/{asset_id}")
+    def get_asset(asset_id: str) -> JSONResponse:
+        with runtime.database.read() as connection:
+            asset = library.get_asset(connection, asset_id)
+        if asset is None:
+            raise ApiError(404, _NOT_FOUND)
+        return JSONResponse(asset)
+
+    @app.patch("/api/assets/{asset_id}")
+    async def patch_asset(asset_id: str, request: Request) -> JSONResponse:
+        changes = parse_changes(await _read_json(request))
+
+        def apply() -> dict[str, Any] | None:
+            with runtime.database.write() as connection:
+                return library.update_asset(connection, asset_id, changes)
+
+        asset = await run_in_threadpool(apply)
+        if asset is None:
+            raise ApiError(404, _NOT_FOUND)
+        return JSONResponse(asset)
+
+    @app.delete("/api/assets/{asset_id}")
+    def delete_asset(asset_id: str) -> JSONResponse:
+        with runtime.database.write() as connection:
+            removed = library.delete_asset(connection, asset_id)
+        if removed is None:
+            raise ApiError(404, _NOT_FOUND)
+        # 행을 먼저 지운다. 파일 삭제가 실패해도 깨진 사진이 목록에 남지 않는다.
+        remove_file(runtime.uploads.original_path(removed["id"], removed["format"]))
+        remove_file(runtime.uploads.thumbnail_path(removed["id"]))
+        return JSONResponse({"ok": True})
+
+    def stored_file(asset_id: str) -> Any:
+        with runtime.database.read() as connection:
+            stored = library.find_file(connection, asset_id)
+        if stored is None:
+            raise ApiError(404, _NOT_FOUND)
+        return stored
+
+    @app.get("/api/assets/{asset_id}/thumbnail")
+    def get_thumbnail(asset_id: str, request: Request) -> Response:
+        stored = stored_file(asset_id)
+        etag = f'"t-{stored["sha256"]}"'
+        headers = {"Cache-Control": IMAGE_CACHE_CONTROL, "ETag": etag}
+        if _not_modified(request, etag):
+            return Response(status_code=304, headers=headers)
+        try:
+            # 경로는 URL이 아니라 DB에 저장된 id로 만든다.
+            content = runtime.uploads.thumbnail_path(stored["id"]).read_bytes()
+        except OSError:
+            raise ApiError(404, "썸네일 파일을 찾을 수 없습니다.") from None
+        return Response(content, media_type="image/webp", headers=headers)
+
+    @app.get("/api/assets/{asset_id}/original")
+    def get_original(asset_id: str, request: Request) -> Response:
+        stored = stored_file(asset_id)
+        image_format = stored["format"]
+        etag = f'"{stored["sha256"]}"'
+        headers = {"Cache-Control": IMAGE_CACHE_CONTROL, "ETag": etag}
+        if request.query_params.get("download") in {"1", "true"}:
+            headers["Content-Disposition"] = _attachment(stored["filename"], images.EXTENSIONS[image_format])
+        if _not_modified(request, etag):
+            return Response(status_code=304, headers=headers)
+        path = runtime.uploads.original_path(stored["id"], image_format)
+        try:
+            headers["Content-Length"] = str(path.stat().st_size)
+        except OSError:
+            raise ApiError(404, "원본 파일을 찾을 수 없습니다.") from None
+        # 원본은 최대 15MB라 메모리에 올리지 않고 흘려보낸다.
+        return StreamingResponse(_stream_file(path), media_type=images.MEDIA_TYPES[image_format], headers=headers)
+
+    # ── 모아 보기 ────────────────────────────────────────────────────
+
+    @app.get("/api/instruments")
+    def list_instruments() -> JSONResponse:
+        with runtime.database.read() as connection:
+            return JSONResponse({"items": library.list_instruments(connection)})
+
+    @app.get("/api/tags")
+    def list_tags() -> JSONResponse:
+        with runtime.database.read() as connection:
+            return JSONResponse({"items": library.list_tags(connection)})
+
+    @app.get("/api/calendar")
+    def calendar(request: Request) -> JSONResponse:
+        first, last = parse_month(request.query_params)
+        basis = parse_basis(request.query_params)
+        with runtime.database.read() as connection:
+            return JSONResponse({"days": library.calendar_days(connection, first, last, basis)})
+
+    @app.get("/api/stats")
+    def stats() -> JSONResponse:
+        with runtime.database.read() as connection:
+            return JSONResponse(library.stats(connection))
+
+    # ── 화면 파일 (web/이 없어도 API는 동작한다) ─────────────────────
+
+    @app.get("/")
+    def index(request: Request) -> Response:
+        return _static_file(request, "index.html")
+
+    @app.get("/static/{file_path:path}")
+    def static_file(file_path: str, request: Request) -> Response:
+        return _static_file(request, file_path)
+
+    return app
+
+
+app = create_app()

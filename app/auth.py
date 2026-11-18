@@ -1,0 +1,138 @@
+"""단일 소유자 계정과 세션."""
+
+from __future__ import annotations
+
+import time
+import unicodedata
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+from .config import SESSION_SECONDS
+from .database import Database
+from .errors import ApiError
+from .metadata import invalid, is_storable
+from .security import (
+    LoginLimiter,
+    burn_password_check,
+    hash_password,
+    hash_token,
+    new_session_token,
+    verify_password,
+)
+
+USERNAME_MIN, USERNAME_MAX = 2, 40
+PASSWORD_MIN, PASSWORD_MAX = 10, 200
+_MAX_TOKEN_LENGTH = 256
+
+LOGIN_FAILED = "사용자명 또는 비밀번호가 올바르지 않습니다."
+
+
+@dataclass(frozen=True)
+class Session:
+    username: str
+    token_hash: str
+
+
+def _credentials(payload: Any) -> tuple[str, str]:
+    if not isinstance(payload, dict):
+        raise invalid("사용자명과 비밀번호를 JSON 객체로 보내 주세요.")
+    username, password = payload.get("username"), payload.get("password")
+    if not isinstance(username, str) or not isinstance(password, str):
+        raise invalid("사용자명과 비밀번호를 모두 입력해 주세요.")
+    if not is_storable(username) or not is_storable(password):
+        raise invalid("사용자명이나 비밀번호에 쓸 수 없는 문자가 들어 있습니다.")
+    return unicodedata.normalize("NFC", username).strip(), password
+
+
+class AuthService:
+    def __init__(self, database: Database, limiter: LoginLimiter) -> None:
+        self._database = database
+        self._limiter = limiter
+
+    def resolve(self, token: str | None) -> Session | None:
+        if not token or len(token) > _MAX_TOKEN_LENGTH:
+            return None
+        token_hash = hash_token(token)
+        with self._database.read() as connection:
+            row = connection.execute(
+                "SELECT u.username FROM sessions s JOIN users u ON u.id = s.user_id "
+                "WHERE s.token_hash = ? AND s.expires_at > ?",
+                (token_hash, int(time.time())),
+            ).fetchone()
+        return Session(row["username"], token_hash) if row else None
+
+    def status(self, token: str | None) -> dict[str, Any]:
+        with self._database.read() as connection:
+            has_owner = connection.execute("SELECT 1 FROM users").fetchone() is not None
+        session = self.resolve(token) if has_owner else None
+        return {
+            "setup_required": not has_owner,
+            "authenticated": session is not None,
+            "username": session.username if session else None,
+        }
+
+    def _open_session(self, connection: Any, user_id: int) -> str:
+        now = int(time.time())
+        token = new_session_token()
+        connection.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+        connection.execute(
+            "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (hash_token(token), user_id, now, now + SESSION_SECONDS),
+        )
+        return token
+
+    def setup(self, payload: Any) -> tuple[str, str]:
+        username, password = _credentials(payload)
+        if not USERNAME_MIN <= len(username) <= USERNAME_MAX:
+            raise invalid(f"사용자명은 {USERNAME_MIN}~{USERNAME_MAX}자로 입력해 주세요.")
+        if not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
+            raise invalid(f"비밀번호는 {PASSWORD_MIN}~{PASSWORD_MAX}자로 입력해 주세요.")
+
+        already = ApiError(409, "이미 계정이 만들어져 있습니다. 로그인해 주세요.")
+        # 계정이 있으면 해시를 계산하기 전에 끝낸다.
+        with self._database.read() as connection:
+            if connection.execute("SELECT 1 FROM users").fetchone():
+                raise already
+        password_hash = hash_password(password)
+        created_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._database.write() as connection:
+            # 동시에 온 요청은 쓰기 잠금 안에서 다시 확인한다. id = 1 제약이 마지막 방어선이다.
+            if connection.execute("SELECT 1 FROM users").fetchone():
+                raise already
+            connection.execute(
+                "INSERT INTO users (id, username, password_hash, created_at) VALUES (1, ?, ?, ?)",
+                (username, password_hash, created_at),
+            )
+            token = self._open_session(connection, 1)
+        return username, token
+
+    def login(self, payload: Any, ip: str) -> tuple[str, str]:
+        username, password = _credentials(payload)
+        wait = self._limiter.begin(ip)
+        if wait is not None:
+            raise ApiError(
+                429,
+                "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
+                {"Retry-After": str(wait)},
+            )
+        outcome: bool | None = None
+        try:
+            with self._database.read() as connection:
+                owner = connection.execute("SELECT id, username, password_hash FROM users").fetchone()
+            if owner is not None and owner["username"] == username and len(password) <= PASSWORD_MAX:
+                outcome = verify_password(password, owner["password_hash"])
+            else:
+                burn_password_check(password[:PASSWORD_MAX])
+                outcome = False
+        finally:
+            self._limiter.finish(ip, outcome)
+        if not outcome:
+            raise ApiError(401, LOGIN_FAILED)
+        with self._database.write() as connection:
+            token = self._open_session(connection, owner["id"])
+        return owner["username"], token
+
+    def logout(self, session: Session) -> None:
+        with self._database.write() as connection:
+            connection.execute("DELETE FROM sessions WHERE token_hash = ?", (session.token_hash,))
