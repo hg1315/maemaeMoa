@@ -7,7 +7,7 @@ import shutil
 import threading
 from pathlib import Path
 
-from . import config
+from . import config, ledger
 from .auth import AuthService
 from .database import Database
 from .security import LoginLimiter
@@ -53,6 +53,7 @@ class Runtime:
 
             database = Database(root / "moa.sqlite3")
             database.initialize()
+            ledger.initialize(database)
             self.data_dir = root
             self.database = database
             self.auth = AuthService(database, self.limiter)
