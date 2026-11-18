@@ -1,0 +1,507 @@
+// 매매모아 화면 진입점: 로그인 분기, 주소(#) 라우팅, 탭·사이드바, 로그아웃.
+
+import { api, setUnauthorizedHandler } from './api.js';
+import { h } from './dom.js';
+import {
+  session,
+  dataVersion,
+  onDataChange,
+  resetData,
+  getStats,
+  getInstruments,
+  getTags,
+} from './state.js';
+import { closeModals, confirmDialog, toast } from './components.js';
+import { renderDates } from './view-dates.js';
+import { renderInstruments } from './view-instruments.js';
+import { renderSearch } from './view-search.js';
+import { renderInbox } from './view-inbox.js';
+import { renderAsset } from './view-asset.js';
+import { clearUploads, initUpload, onUploadChange, resumeUploads, uploadCounts } from './upload.js';
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  boot: $('boot'),
+  bootMsg: $('boot-msg'),
+  bootRetry: $('boot-retry'),
+  auth: $('auth'),
+  authLead: $('auth-lead'),
+  loginForm: $('login-form'),
+  setupForm: $('setup-form'),
+  app: $('app'),
+  view: $('view'),
+  detail: $('detail'),
+  upload: $('upload'),
+  inboxLink: $('inbox-link'),
+  inboxDot: $('inbox-dot'),
+  userLabel: $('user-label'),
+  logoutBtn: $('logout-btn'),
+  recordLink: $('record-link'),
+  uploadBadge: $('upload-badge'),
+  tabs: Array.from(document.querySelectorAll('.nav-tab')),
+};
+
+const VIEWS = {
+  dates: renderDates,
+  instruments: renderInstruments,
+  search: renderSearch,
+  inbox: renderInbox,
+};
+const TAB_NAMES = ['dates', 'instruments', 'search'];
+
+let active = false; // 앱 화면이 보이는 중(로그인됨)
+let expired = false; // 쓰던 중에 로그인이 끊김
+let shown = null; // 'main' | 'detail' | 'upload'
+let activeTab = 'dates';
+let historyIndex = 0;
+let detailToken = 0;
+const main = { key: null, version: -1, scrollY: 0 };
+const detail = { id: null, ok: false };
+const uploadView = { scrollY: 0 };
+const lastTabHash = {};
+
+// ---------- 주소 ----------
+
+function safeDecode(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function parseHash() {
+  const raw = location.hash.replace(/^#/, '') || '/dates';
+  const cut = raw.indexOf('?');
+  const path = cut < 0 ? raw : raw.slice(0, cut);
+  const query = cut < 0 ? '' : raw.slice(cut + 1);
+  const segments = path.split('/').filter(Boolean).map(safeDecode);
+  return {
+    key: raw,
+    name: segments[0] || 'dates',
+    args: segments.slice(1),
+    params: new URLSearchParams(query),
+  };
+}
+
+// 앱 안에서 몇 번째 화면인지 기록해 두고, 0보다 클 때만 '뒤로'가 앱 안에 머문다.
+function syncHistoryIndex() {
+  const state = history.state;
+  if (state && typeof state.idx === 'number') {
+    historyIndex = state.idx;
+  } else {
+    historyIndex += 1;
+    history.replaceState({ idx: historyIndex }, '');
+  }
+}
+
+function rememberTab(name) {
+  if (TAB_NAMES.includes(name)) lastTabHash[name] = location.hash || `#/${name}`;
+}
+
+const ctx = {
+  /** 주소만 바꾼다(다시 그리지 않음). 날짜별 화면이 고른 날짜를 주소에 남길 때 쓴다. */
+  replaceRoute(hash) {
+    history.replaceState(history.state, '', hash);
+    const route = parseHash();
+    main.key = route.key;
+    rememberTab(route.name);
+  },
+  /** 그 주소로 간다. 이미 같은 주소면 화면을 새로 그린다. */
+  go(hash) {
+    const before = location.href;
+    location.hash = hash;
+    if (location.href === before) route({ force: true });
+  },
+  back(fallback = '#/dates') {
+    if (historyIndex > 0) history.back();
+    else replaceAndRoute(fallback);
+  },
+  reload() {
+    route({ force: true });
+  },
+};
+
+/** 방문 기록을 늘리지 않고 주소를 바꾼 뒤 그 화면을 그린다. */
+function replaceAndRoute(hash) {
+  history.replaceState({ idx: historyIndex }, '', hash);
+  route();
+}
+
+function show(name) {
+  if (shown === 'main') main.scrollY = window.scrollY;
+  if (shown === 'upload') uploadView.scrollY = window.scrollY;
+  shown = name;
+  els.view.hidden = name !== 'main';
+  els.detail.hidden = name !== 'detail';
+  els.upload.hidden = name !== 'upload';
+}
+
+function updateNav(routeName) {
+  for (const tab of els.tabs) {
+    const on = shown !== 'upload' && routeName !== 'inbox' && tab.dataset.tab === activeTab;
+    if (on) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  }
+  if (shown === 'upload') els.recordLink.setAttribute('aria-current', 'page');
+  else els.recordLink.removeAttribute('aria-current');
+  if (routeName === 'inbox') els.inboxLink.setAttribute('aria-current', 'page');
+  else els.inboxLink.removeAttribute('aria-current');
+}
+
+function showViewError(container, err) {
+  console.error(err);
+  container.replaceChildren(
+    h(
+      'section',
+      { class: 'view' },
+      h('p', { class: 'list-status', role: 'alert' }, '화면을 표시하지 못했습니다.'),
+      h('button', { type: 'button', class: 'btn', onclick: () => ctx.reload() }, '다시 시도'),
+    ),
+  );
+}
+
+/**
+ * 지금 주소에 맞는 화면을 보여 준다.
+ * force: 같은 주소여도 새로 그린다. keepDetail: 이미 열린 상세는 그대로 둔다(다시 로그인한 직후).
+ */
+async function route({ force = false, keepDetail = false } = {}) {
+  if (!active) return;
+  closeModals();
+  const r = parseHash();
+
+  if (r.name === 'asset' && r.args[0]) {
+    const id = r.args[0];
+    show('detail');
+    updateNav(r.name);
+    if (keepDetail && !force && detail.id === id && detail.ok) return;
+    detailToken += 1;
+    const token = detailToken;
+    detail.id = id;
+    detail.ok = false;
+    window.scrollTo(0, 0);
+    let ok = false;
+    try {
+      ok = await renderAsset(els.detail, id, ctx);
+    } catch (err) {
+      showViewError(els.detail, err);
+    }
+    if (token === detailToken) detail.ok = ok;
+    return;
+  }
+
+  if (r.name === 'upload') {
+    show('upload');
+    updateNav(r.name);
+    window.scrollTo(0, uploadView.scrollY);
+    return;
+  }
+
+  const render = VIEWS[r.name];
+  if (!render) {
+    replaceAndRoute('#/dates');
+    return;
+  }
+
+  show('main');
+  if (TAB_NAMES.includes(r.name)) activeTab = r.name;
+  rememberTab(r.name);
+  updateNav(r.name);
+
+  const sameKey = main.key === r.key;
+  if (!force && sameKey && main.version === dataVersion()) {
+    // 상세에서 돌아온 경우: 목록을 그대로 두고 보던 위치로.
+    window.scrollTo(0, main.scrollY);
+    return;
+  }
+  const restoreY = sameKey && !force ? main.scrollY : 0;
+  main.key = r.key;
+  main.version = dataVersion();
+  window.scrollTo(0, 0);
+  try {
+    await render(els.view, r, ctx);
+  } catch (err) {
+    showViewError(els.view, err);
+  }
+  if (restoreY > 0 && shown === 'main' && main.key === r.key) window.scrollTo(0, restoreY);
+}
+
+// ---------- 상단·탭 ----------
+
+function fillDatalist(el, items) {
+  el.replaceChildren(
+    ...items.filter((item) => item && typeof item.name === 'string').map((item) => h('option', { value: item.name })),
+  );
+}
+
+let chromeTimer = null;
+
+async function refreshChrome() {
+  if (!active) return;
+  try {
+    const stats = await getStats();
+    const pending = stats.undated > 0 || stats.needs_review > 0;
+    els.inboxDot.hidden = !pending;
+    els.inboxLink.setAttribute('aria-label', pending ? '미분류 보관함, 정리할 사진 있음' : '미분류 보관함');
+  } catch {
+    els.inboxDot.hidden = true;
+  }
+  try {
+    const [instruments, tags] = await Promise.all([getInstruments(), getTags()]);
+    fillDatalist($('dl-instruments'), instruments);
+    fillDatalist($('dl-tags'), tags);
+  } catch {
+    // 제안 목록이 없어도 입력은 할 수 있다.
+  }
+}
+
+function scheduleChrome() {
+  clearTimeout(chromeTimer);
+  chromeTimer = setTimeout(refreshChrome, 600);
+}
+
+function wireChrome() {
+  for (const tab of els.tabs) {
+    tab.addEventListener('click', (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const name = tab.dataset.tab;
+      const rootHash = `#/${name}`;
+      // 보고 있는 탭을 다시 누르면 그 탭의 처음으로, 다른 탭이면 마지막으로 보던 곳으로.
+      const onThisTab = shown === 'main' && activeTab === name && parseHash().name === name;
+      ctx.go(onThisTab ? rootHash : lastTabHash[name] || rootHash);
+    });
+  }
+
+  els.logoutBtn.addEventListener('click', logout);
+
+  onUploadChange((counts) => {
+    const left = counts.waiting + counts.uploading;
+    if (left > 0) {
+      els.uploadBadge.textContent = String(left);
+      els.uploadBadge.hidden = false;
+      els.recordLink.setAttribute('aria-label', `기록 올리기, 남은 사진 ${left}장`);
+    } else if (counts.error > 0) {
+      els.uploadBadge.textContent = '!';
+      els.uploadBadge.hidden = false;
+      els.recordLink.setAttribute('aria-label', `기록 올리기, 올리지 못한 사진 ${counts.error}장`);
+    } else {
+      els.uploadBadge.hidden = true;
+      els.recordLink.removeAttribute('aria-label');
+    }
+  });
+
+  onDataChange(scheduleChrome);
+}
+
+async function logout() {
+  const counts = uploadCounts();
+  const left = counts.waiting + counts.uploading;
+  if (left > 0) {
+    const ok = await confirmDialog({
+      title: '로그아웃할까요?',
+      message: `아직 올리지 않은 사진 ${left}장이 있습니다. 로그아웃하면 올리기 목록이 지워집니다.`,
+      confirmLabel: '로그아웃',
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  els.logoutBtn.disabled = true;
+  try {
+    await api.logout();
+  } catch (err) {
+    // 401은 이미 로그아웃된 상태이므로 그대로 진행한다.
+    if (err.status !== 401) {
+      toast(err.message);
+      els.logoutBtn.disabled = false;
+      return;
+    }
+  }
+  els.logoutBtn.disabled = false;
+  leaveApp();
+  showAuth('login');
+}
+
+function leaveApp() {
+  active = false;
+  expired = false;
+  session.username = null;
+  closeModals();
+  clearUploads();
+  resetData();
+  els.view.replaceChildren();
+  els.detail.replaceChildren();
+  main.key = null;
+  detail.id = null;
+  detail.ok = false;
+  for (const name of TAB_NAMES) delete lastTabHash[name];
+  activeTab = 'dates';
+  els.inboxDot.hidden = true;
+  $('dl-instruments').replaceChildren();
+  $('dl-tags').replaceChildren();
+}
+
+// ---------- 로그인·최초 계정 ----------
+
+const LEAD = {
+  login: '로그인하세요.',
+  setup: '처음 사용합니다. 혼자 쓸 계정을 하나 만드세요.',
+};
+
+function formMsg(form) {
+  return form.querySelector('.form-msg');
+}
+
+function showAuth(mode, lead) {
+  active = false;
+  els.boot.hidden = true;
+  els.app.hidden = true;
+  els.auth.hidden = false;
+  els.loginForm.hidden = mode !== 'login';
+  els.setupForm.hidden = mode !== 'setup';
+  els.authLead.textContent = lead || LEAD[mode];
+  const form = mode === 'setup' ? els.setupForm : els.loginForm;
+  formMsg(form).textContent = '';
+  if (mode === 'login' && session.username && !form.elements.username.value) {
+    form.elements.username.value = session.username;
+  }
+  const first = form.elements.username.value ? form.elements.password : form.elements.username;
+  first.focus();
+}
+
+function enterApp(username) {
+  const resumed = expired;
+  expired = false;
+  active = true;
+  session.username = username;
+  els.userLabel.textContent = username;
+  els.auth.hidden = true;
+  els.boot.hidden = true;
+  els.app.hidden = false;
+  els.loginForm.reset();
+  els.setupForm.reset();
+  if (resumed) {
+    // 로그인이 끊겼다가 돌아온 경우: 목록은 다시 불러오고, 열려 있던 상세(입력 중인 폼)와 올리기 목록은 그대로 둔다.
+    main.key = null;
+    resumeUploads();
+    refreshChrome();
+    route({ keepDetail: true });
+  } else {
+    refreshChrome();
+    route({ force: true });
+  }
+}
+
+function setBusy(form, busy) {
+  for (const control of form.querySelectorAll('input, button')) control.disabled = busy;
+}
+
+function wireAuth() {
+  els.loginForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = els.loginForm;
+    const msg = formMsg(form);
+    const username = form.elements.username.value.trim();
+    const password = form.elements.password.value;
+    if (!username || !password) {
+      msg.textContent = '사용자 이름과 비밀번호를 입력하세요.';
+      return;
+    }
+    msg.textContent = '';
+    setBusy(form, true);
+    try {
+      const res = await api.login(username, password);
+      setBusy(form, false);
+      enterApp(typeof res.username === 'string' ? res.username : username);
+    } catch (err) {
+      setBusy(form, false);
+      msg.textContent = err.message;
+      form.elements.password.focus();
+    }
+  });
+
+  els.setupForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = els.setupForm;
+    const msg = formMsg(form);
+    const username = form.elements.username.value.trim();
+    const password = form.elements.password.value;
+    const again = form.elements.password2.value;
+    const nameLength = [...username].length;
+    if (nameLength < 2 || nameLength > 40) {
+      msg.textContent = '사용자 이름은 2~40자로 입력하세요.';
+      return;
+    }
+    if ([...password].length < 10) {
+      msg.textContent = '비밀번호는 10자 이상으로 입력하세요.';
+      return;
+    }
+    if (password !== again) {
+      msg.textContent = '비밀번호가 서로 다릅니다.';
+      return;
+    }
+    msg.textContent = '';
+    setBusy(form, true);
+    try {
+      const res = await api.setup(username, password);
+      setBusy(form, false);
+      enterApp(typeof res.username === 'string' ? res.username : username);
+    } catch (err) {
+      setBusy(form, false);
+      if (err.status === 409) {
+        form.reset();
+        showAuth('login', '이미 계정이 있습니다. 로그인하세요.');
+      } else {
+        msg.textContent = err.message;
+      }
+    }
+  });
+}
+
+// ---------- 시작 ----------
+
+async function checkStatus() {
+  els.auth.hidden = true;
+  els.app.hidden = true;
+  els.boot.hidden = false;
+  els.bootRetry.hidden = true;
+  els.bootMsg.textContent = '불러오는 중…';
+  let status;
+  try {
+    status = await api.authStatus();
+  } catch (err) {
+    els.bootMsg.textContent = err.message;
+    els.bootRetry.hidden = false;
+    return;
+  }
+  if (status.setup_required) showAuth('setup');
+  else if (!status.authenticated) showAuth('login');
+  else enterApp(typeof status.username === 'string' ? status.username : '');
+}
+
+function boot() {
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  if (history.state && typeof history.state.idx === 'number') historyIndex = history.state.idx;
+  else history.replaceState({ idx: 0 }, '');
+
+  wireAuth();
+  wireChrome();
+  initUpload(els.upload);
+  els.bootRetry.addEventListener('click', checkStatus);
+
+  setUnauthorizedHandler(() => {
+    if (!active) return;
+    expired = true;
+    showAuth('login', '로그인이 끊겼습니다. 다시 로그인하면 하던 일을 이어서 합니다.');
+  });
+
+  window.addEventListener('hashchange', () => {
+    syncHistoryIndex();
+    route();
+  });
+
+  checkStatus();
+}
+
+boot();
