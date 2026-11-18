@@ -71,6 +71,8 @@ body {
   font-family: var(--font);
   font-size: 16px;
   line-height: 1.5;
+  /* 한국어는 낱말 단위로 줄을 바꾸고, 그래도 넘치는 긴 낱말(파일명 등)만 아무 데서나 자른다. */
+  word-break: keep-all;
   overflow-wrap: anywhere;
   -webkit-tap-highlight-color: transparent;
 }
@@ -929,6 +931,10 @@ textarea.input {
   border-radius: var(--radius);
   color: inherit;
   text-decoration: none;
+}
+
+.asset-link:focus-visible {
+  outline-offset: -2px;
 }
 
 /* 카드 아래 '확인' 줄. 썸네일 열만큼 들여 써서 본문과 맞춘다. */

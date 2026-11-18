@@ -538,7 +538,7 @@ export function assetSummary(asset) {
   else push([h('span', { class: 'is-missing' }, '기록 날짜 없음')]);
   if (instruments.length) push([instruments.join(', ')], 'instruments');
   if (asset.kind && asset.kind !== 'other' && KIND_LABEL[asset.kind]) push([KIND_LABEL[asset.kind]], 'kind');
-  if (asset.side === 'buy' || asset.side === 'sell') push([SIDE_LABEL[asset.side]], 'side');
+  if (asset.side === 'buy' || asset.side === 'sell' || asset.side === 'both') push([SIDE_LABEL[asset.side]], 'side');
   return parts;
 }
 
@@ -644,6 +644,7 @@ export function assetCard(asset, opts = {}) {
   }
   if (asset.side === 'buy') badges.push(h('span', { class: 'badge badge-buy' }, SIDE_LABEL.buy, mark('side')));
   if (asset.side === 'sell') badges.push(h('span', { class: 'badge badge-sell' }, SIDE_LABEL.sell, mark('side')));
+  if (asset.side === 'both') badges.push(h('span', { class: 'badge' }, SIDE_LABEL.both, mark('side')));
   if (asset.status === 'needs_review') badges.push(h('span', { class: 'badge badge-warn' }, STATUS_LABEL.needs_review));
   if (analysis && (analysis.state === 'pending' || analysis.state === 'running')) {
     badges.push(h('span', { class: 'badge badge-info' }, '인식 중…'));
