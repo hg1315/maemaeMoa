@@ -36,6 +36,13 @@ services:
       # uvicorn 이 X-Forwarded-For 를 믿을 프록시 주소. 프록시를 쓸 때만 바꾼다.
       FORWARDED_ALLOW_IPS: "${MOA_TRUSTED_PROXY:-127.0.0.1}"
       TZ: Asia/Seoul
+      # 자동 인식(로컬 OCR). 계약 "자동 인식" 절의 환경변수. 이미지 안의 경로만 가리킨다.
+      MOA_OCR: "${MOA_OCR:-auto}"
+      MOA_TESSERACT_CMD: "${MOA_TESSERACT_CMD:-/opt/moa/deploy/tesseract-low}"
+      MOA_TESSDATA_DIR: "${MOA_TESSDATA_DIR:-/opt/tessdata/fast}"
+      MOA_OCR_LANG: "${MOA_OCR_LANG:-kor+eng}"
+      # Tesseract(OpenMP) 스레드 수. 1이면 2코어 중 하나는 DSM과 앱 응답에 남는다.
+      OMP_THREAD_LIMIT: "${MOA_OCR_THREADS:-1}"
 
     ports:
       - "${MOA_BIND:-0.0.0.0}:${MOA_PORT:-8765}:8765"
