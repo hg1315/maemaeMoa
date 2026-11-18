@@ -42,6 +42,8 @@ atexit.register(shutil.rmtree, SESSION_TMP, True)
 os.environ["MOA_DATA_DIR"] = str(SESSION_TMP / "unused-default" / "data")
 os.environ.pop("MOA_ALLOWED_ORIGINS", None)
 os.environ.pop("MOA_SECURE_COOKIE", None)
+# 자동 인식 작업자가 다른 테스트에 끼어들지 않게 기본은 끈다. 자동 인식 테스트만 켠다(test_analysis.py).
+os.environ["MOA_OCR"] = "off"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -61,8 +63,12 @@ CSP = (
 ASSET_KEYS = {
     "id", "filename", "title", "uploaded_at", "upload_date", "dates", "instruments", "tags",
     "kind", "side", "status", "note", "text", "width", "height", "size",
-    "thumbnail_url", "original_url",
+    "thumbnail_url", "original_url", "analysis",
 }
+ANALYSIS_KEYS = {"state", "engine", "analyzed_at", "error", "applied", "suggested"}
+ANALYSIS_STATES = ("pending", "running", "done", "failed", "skipped")
+AUTO_FIELDS = ("dates", "instruments", "kind", "side", "text")
+SUGGESTED_KEYS = {"kind", "side", "dates", "date_candidates", "instruments", "text"}
 EDITABLE_KEYS = ("title", "dates", "instruments", "tags", "kind", "side", "status", "note", "text")
 KINDS = ("trade", "holdings", "profit", "memo", "other")
 SIDES = ("buy", "sell", "none")
@@ -357,9 +363,12 @@ class _ClientAddress:
 class Server:
     """임시 data_dir 하나에 붙은 앱과 TestClient. lifespan을 켠 채로 유지한다."""
 
-    def __init__(self, data_dir, use_argument=True):
+    def __init__(self, data_dir, use_argument=True, **app_options):
         self.data_dir = Path(data_dir)
-        self.app = create_app(data_dir=self.data_dir) if use_argument else create_app()
+        if use_argument:
+            self.app = create_app(data_dir=self.data_dir, **app_options)
+        else:
+            self.app = create_app(**app_options)
         self.address = _ClientAddress(self.app)
         # 서버 예외를 테스트 예외로 올리지 않고 500 응답으로 받아 상태 코드 비교에서 드러나게 한다.
         self.client = TestClient(self.address, raise_server_exceptions=False)
@@ -397,11 +406,12 @@ class MoaTestCase(unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        for name in ("MOA_ALLOWED_ORIGINS", "MOA_SECURE_COOKIE"):
+        for name in ("MOA_ALLOWED_ORIGINS", "MOA_SECURE_COOKIE", "MOA_OCR", "MOA_TESSDATA_DIR"):
             self.addCleanup(_restore_env, name, os.environ.pop(name, None))
+        os.environ["MOA_OCR"] = "off"
         os.environ.update(self.ENV)
         self.session_token = None
-        self.server = self.start_server()
+        self.server = self.start_server(**self.app_options())
         self.client = self.server.client
         self.data_dir = self.server.data_dir
         if self.AUTO_LOGIN:
@@ -417,8 +427,12 @@ class MoaTestCase(unittest.TestCase):
         data_dir.mkdir(parents=True)
         return data_dir
 
-    def start_server(self, data_dir=None, use_argument=True):
-        server = Server(data_dir or self.new_data_dir(), use_argument=use_argument)
+    def app_options(self):
+        """create_app에 더 넘길 인자(ocr, sync_analysis). 자동 인식 테스트가 바꾼다."""
+        return {}
+
+    def start_server(self, data_dir=None, use_argument=True, **app_options):
+        server = Server(data_dir or self.new_data_dir(), use_argument=use_argument, **app_options)
         self.addCleanup(server.close)
         return server
 
@@ -634,3 +648,35 @@ class MoaTestCase(unittest.TestCase):
         parse_uploaded_at(asset["uploaded_at"])
         self.assertEqual(asset["thumbnail_url"], f"/api/assets/{asset['id']}/thumbnail")
         self.assertEqual(asset["original_url"], f"/api/assets/{asset['id']}/original")
+        self.assert_analysis_shape(asset["analysis"])
+
+    def assert_analysis_shape(self, analysis):
+        self.assertIsInstance(analysis, dict)
+        self.assertEqual(set(analysis), ANALYSIS_KEYS)
+        self.assertIn(analysis["state"], ANALYSIS_STATES)
+        applied = analysis["applied"]
+        self.assertIsInstance(applied, list, "applied는 항상 배열")
+        self.assertEqual(len(applied), len(set(applied)), "applied에 중복")
+        self.assertLessEqual(set(applied), set(AUTO_FIELDS))
+        if analysis["engine"] is not None:
+            self.assertIsInstance(analysis["engine"], str)
+        if analysis["analyzed_at"] is not None:
+            parse_uploaded_at(analysis["analyzed_at"])
+        if analysis["error"] is not None:
+            self.assertIsInstance(analysis["error"], str)
+            self.assertRegex(analysis["error"], _HANGUL, "error는 한국어 문장")
+            for path in (self.data_dir, REPO_ROOT, SESSION_TMP):
+                self.assertNotIn(str(path).lower(), analysis["error"].lower(), "error에 내부 경로")
+        suggested = analysis["suggested"]
+        if suggested is not None:
+            self.assertIsInstance(suggested, dict)
+            self.assertEqual(set(suggested), SUGGESTED_KEYS, "제안값에 계약에 없는 항목(수량·금액 등)")
+            self.assertIn(suggested["kind"], KINDS)
+            self.assertIn(suggested["side"], SIDES)
+            self.assertEqual(suggested["dates"], sorted(set(suggested["dates"])))
+            self.assertIsInstance(suggested["instruments"], list)
+            self.assertIsInstance(suggested["text"], str)
+            self.assertLessEqual(len(suggested["text"]), 20000)
+            for candidate in suggested["date_candidates"]:
+                self.assertEqual(set(candidate), {"text", "date"})
+                self.assertRegex(candidate["date"], r"^\d{4}-\d{2}-\d{2}$")
