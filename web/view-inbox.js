@@ -16,8 +16,9 @@ const BOXES = {
     label: '확인 필요',
     status: 'needs_review',
     stat: 'needs_review',
-    note: '아직 확인하지 않은 사진입니다. 사진을 열어 정보를 고치고 확인 처리하세요.',
+    note: '아직 확인하지 않은 사진입니다. ‘자동’ 표시가 붙은 값이 맞으면 카드에서 바로 ‘확인’을 누르고, 틀리면 사진을 열어 고치세요.',
     empty: '확인할 사진이 없습니다.',
+    confirmable: true,
   },
 };
 
@@ -47,21 +48,25 @@ export async function renderInbox(container, route) {
   );
   container.replaceChildren(root);
 
-  getStats()
-    .then((stats) => {
-      for (const tab of tabs) {
-        const value = stats[tab.def.stat];
-        if (typeof value === 'number' && Number.isFinite(value)) tab.count.textContent = ` ${value}`;
-      }
-    })
-    .catch(() => {
-      // 개수를 모르면 표시하지 않는다.
-    });
+  function loadCounts() {
+    getStats()
+      .then((stats) => {
+        if (!root.isConnected) return;
+        for (const tab of tabs) {
+          const value = stats[tab.def.stat];
+          tab.count.textContent = typeof value === 'number' && Number.isFinite(value) ? ` ${value}` : '';
+        }
+      })
+      .catch(() => {
+        // 개수를 모르면 표시하지 않는다.
+      });
+  }
+  loadCounts();
 
   const pager = assetPager({
     // 정리할 사진은 최근에 올린 것부터 본다(upload 기준 정렬).
     query: { status: box.status, date_basis: 'upload' },
-    card: { showUpload: true },
+    card: { showUpload: true, confirmable: Boolean(box.confirmable), onConfirmed: loadCounts },
     renderEmpty: () => h('p', { class: 'empty' }, box.empty),
   });
   listBox.replaceChildren(pager.el);
