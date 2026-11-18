@@ -52,17 +52,17 @@ $roles = @(
     @{ Key = 'FRONT';  Name = 'claude-frontend'; Dir = 'mobile'; Branch = 'work/mobile'; Metric = 'web';   Color = $col.Front }
     @{ Key = 'BACK';   Name = 'claude-backend';  Dir = 'server'; Branch = 'work/server'; Metric = 'app';   Color = $col.Back }
     @{ Key = 'REVIEW'; Name = 'claude-reviewer'; Dir = 'review'; Branch = 'work/review'; Metric = 'tests'; Color = $col.Review }
-    @{ Key = 'NAS';    Name = 'claude-nas';      Dir = 'nas';    Branch = 'work/nas';    Metric = 'nas';   Color = $col.Nas }
+    @{ Key = 'LEDGER'; Name = 'claude-ledger';   Dir = 'ledger'; Branch = 'work/ledger'; Metric = 'ledger'; Color = $col.Nas }
 )
 
 # ---------- labels ----------
 
 $L = @{
     title = 'MAEMAE MOA'; team = 'CLAUDE TEAM'; lead = 'LEAD'
-    roles = @{ FRONT = 'FRONT'; BACK = 'BACK'; REVIEW = 'REVIEW'; NAS = 'NAS' }
-    refs = @{ main = 'main'; mobile = 'mobile'; server = 'server'; review = 'review'; nas = 'nas' }
+    roles = @{ FRONT = 'FRONT'; BACK = 'BACK'; REVIEW = 'REVIEW'; NAS = 'NAS'; LEDGER = 'LEDGER' }
+    refs = @{ main = 'main'; mobile = 'mobile'; server = 'server'; review = 'review'; nas = 'nas'; ledger = 'ledger' }
     status = @{ working = 'working'; idle = 'idle'; done = 'done'; blocked = 'BLOCKED'; offline = 'offline'; unknown = 'unknown' }
-    metric = @{ web = 'web {0:N0} ln'; app = 'app {0:N0} ln'; tests = 'tests {0:N0}'; nas = 'plan {0:N0} ln +{1}'; empty = '-' }
+    metric = @{ web = 'web {0:N0} ln'; app = 'app {0:N0} ln'; tests = 'tests {0:N0}'; nas = 'plan {0:N0} ln +{1}'; ledger = 'ledger {0:N0} ln'; empty = '-' }
     ahead = '+{0}'; dirty = '~{0}'; noWorktree = 'worktree not created'
     pipeline = 'PIPELINE'; commits = 'COMMITS'; quit = 'Ctrl+C'
     herdrDown = 'herdr not reachable - retrying'
@@ -302,6 +302,11 @@ function Get-Metric([string]$kind, [string]$dir) {
             $count = @(Select-String -LiteralPath $files -Pattern '^\s*def test_' -ErrorAction SilentlyContinue).Count
             return ($L.metric.tests -f $count)
         }
+        'ledger' {
+            $files = @(Get-ChildItem -LiteralPath (Join-Path $dir 'app') -Filter 'ledger*.py' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+            if ($files.Count -eq 0) { return [string]$L.metric.empty }
+            return ($L.metric.ledger -f (Get-LineCount $files))
+        }
         'nas' {
             $doc = Join-Path $dir 'docs\nas-deploy.md'
             if (-not (Test-Path -LiteralPath $doc)) { return [string]$L.metric.empty }
@@ -354,6 +359,7 @@ function Get-RefColor([string]$ref) {
         'server' { return $col.Back }
         'review' { return $col.Review }
         'nas'    { return $col.Nas }
+        'ledger' { return $col.Nas }
         default  { return $col.Lead }
     }
 }
