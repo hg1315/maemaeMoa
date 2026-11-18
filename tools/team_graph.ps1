@@ -1,5 +1,6 @@
 # Live team graph for the Maemae Moa Claude team. Run inside a Herdr pane.
 # Source is ASCII-only on purpose: Windows PowerShell 5.1 misreads UTF-8 files without a BOM.
+# Display text lives in team_graph.labels.json (UTF-8); without that file the English defaults below are used.
 param(
     [string]$LeadPane = 'w1:p1',
     [int]$FrameMs = 200,
@@ -16,6 +17,7 @@ $ErrorActionPreference = 'Continue'
 $repoDir = Split-Path -Parent $PSScriptRoot
 $worktreeDir = Join-Path (Split-Path -Parent $repoDir) ((Split-Path -Leaf $repoDir) + '-worktrees')
 $progressFile = Join-Path $repoDir '.team\progress.json'
+$labelFile = Join-Path $PSScriptRoot 'team_graph.labels.json'
 
 $E = [string][char]27
 function Rgb([int]$r, [int]$g, [int]$b) { return "${E}[38;2;${r};${g};${b}m" }
@@ -41,8 +43,8 @@ $g = @{
     TL = (Glyph 0x256D); TR = (Glyph 0x256E); BR = (Glyph 0x256F); BL = (Glyph 0x2570)
     H = (Glyph 0x2500); V = (Glyph 0x2502); TD = (Glyph 0x252C); TU = (Glyph 0x2534); X = (Glyph 0x253C)
     CL = (Glyph 0x250C); CR = (Glyph 0x2510); Heavy = (Glyph 0x2501)
-    Ring = (Glyph 0x25CB); Dia = (Glyph 0x25C6); Check = (Glyph 0x2714); Half = (Glyph 0x25D0)
-    Bar = (Glyph 0x258C); Mid = (Glyph 0x00B7); Up = (Glyph 0x2191); Full = (Glyph 0x2588); Shade = (Glyph 0x2591)
+    Ring = (Glyph 0x25CB); Dia = (Glyph 0x25C6); Check = (Glyph 0x2714)
+    Bar = (Glyph 0x258C); Mid = (Glyph 0x00B7); Full = (Glyph 0x2588); Shade = (Glyph 0x2591)
 }
 $spinner = @(0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F | ForEach-Object { [string][char]$_ })
 
@@ -52,6 +54,34 @@ $roles = @(
     @{ Key = 'REVIEW'; Name = 'claude-reviewer'; Dir = 'review'; Branch = 'work/review'; Metric = 'tests'; Color = $col.Review }
     @{ Key = 'NAS';    Name = 'claude-nas';      Dir = 'nas';    Branch = 'work/nas';    Metric = 'nas';   Color = $col.Nas }
 )
+
+# ---------- labels ----------
+
+$L = @{
+    title = 'MAEMAE MOA'; team = 'CLAUDE TEAM'; lead = 'LEAD'
+    roles = @{ FRONT = 'FRONT'; BACK = 'BACK'; REVIEW = 'REVIEW'; NAS = 'NAS' }
+    refs = @{ main = 'main'; mobile = 'mobile'; server = 'server'; review = 'review'; nas = 'nas' }
+    status = @{ working = 'working'; idle = 'idle'; done = 'done'; blocked = 'BLOCKED'; offline = 'offline'; unknown = 'unknown' }
+    metric = @{ web = 'web {0:N0} ln'; app = 'app {0:N0} ln'; tests = 'tests {0:N0}'; nas = 'plan {0:N0} ln +{1}'; empty = '-' }
+    ahead = '+{0}'; dirty = '~{0}'; noWorktree = 'worktree not created'
+    pipeline = 'PIPELINE'; commits = 'COMMITS'; quit = 'Ctrl+C'
+    herdrDown = 'herdr not reachable - retrying'
+    units = @{ s = 's'; m = 'm'; h = 'h'; d = 'd' }
+    ago = ''
+}
+if (Test-Path -LiteralPath $labelFile) {
+    try {
+        $loaded = (Get-Content -LiteralPath $labelFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+        foreach ($p in $loaded.PSObject.Properties) {
+            if ($p.Value -is [string]) { $L[$p.Name] = $p.Value }
+            elseif ($L.ContainsKey($p.Name) -and $L[$p.Name] -is [hashtable]) {
+                foreach ($q in $p.Value.PSObject.Properties) { $L[$p.Name][$q.Name] = [string]$q.Value }
+            }
+        }
+    }
+    catch { }
+}
+foreach ($role in $roles) { $role.Label = [string]$L.roles[$role.Key] }
 
 $script:Frame = 0
 $script:HerdrOk = $true
@@ -172,30 +202,34 @@ function Get-CanvasLines([bool]$ansi) {
 function Format-Age([long]$unixSeconds) {
     $d = [long]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $unixSeconds)
     if ($d -lt 0) { $d = 0 }
-    if ($d -lt 60) { return ('{0}s' -f $d) }
-    if ($d -lt 3600) { return ('{0}m' -f [Math]::Floor($d / 60)) }
-    if ($d -lt 86400) { return ('{0}h' -f [Math]::Floor($d / 3600)) }
-    return ('{0}d' -f [Math]::Floor($d / 86400))
+    $text = ''
+    if ($d -lt 60) { $text = ('{0}{1}' -f $d, $L.units.s) }
+    elseif ($d -lt 3600) { $text = ('{0}{1}' -f [Math]::Floor($d / 60), $L.units.m) }
+    elseif ($d -lt 86400) { $text = ('{0}{1}' -f [Math]::Floor($d / 3600), $L.units.h) }
+    else { $text = ('{0}{1}' -f [Math]::Floor($d / 86400), $L.units.d) }
+    return ($text + $L.ago)
 }
 
 function Format-Span([TimeSpan]$t) {
-    if ($t.TotalSeconds -lt 60) { return ('{0}s' -f [int][Math]::Floor($t.TotalSeconds)) }
-    if ($t.TotalMinutes -lt 60) { return ('{0}m' -f [int][Math]::Floor($t.TotalMinutes)) }
-    return ('{0}h{1:00}m' -f [int][Math]::Floor($t.TotalHours), $t.Minutes)
+    if ($t.TotalSeconds -lt 60) { return ('{0}{1}' -f [int][Math]::Floor($t.TotalSeconds), $L.units.s) }
+    if ($t.TotalMinutes -lt 60) { return ('{0}{1}' -f [int][Math]::Floor($t.TotalMinutes), $L.units.m) }
+    return ('{0}{1} {2}{3}' -f [int][Math]::Floor($t.TotalHours), $L.units.h, $t.Minutes, $L.units.m)
 }
 
 function Get-StatusStyle([string]$status) {
+    $word = [string]$L.status[$status]
+    if (-not $word) { $word = [string]$L.status.unknown }
     switch ($status) {
-        'working' { return @{ Icon = $spinner[$script:Frame % $spinner.Count]; Word = 'working'; Color = $col.Work } }
-        'idle'    { return @{ Icon = $g.Ring; Word = 'idle'; Color = $col.Gray } }
-        'done'    { return @{ Icon = $g.Check; Word = 'done'; Color = $col.Done } }
+        'working' { return @{ Icon = $spinner[$script:Frame % $spinner.Count]; Word = $word; Color = $col.Work } }
+        'idle'    { return @{ Icon = $g.Ring; Word = $word; Color = $col.Gray } }
+        'done'    { return @{ Icon = $g.Check; Word = $word; Color = $col.Done } }
         'blocked' {
             $c = $col.Block
             if (([Math]::Floor($script:Frame / 3) % 2) -eq 0) { $c = $Bold + $col.Block }
-            return @{ Icon = '!'; Word = 'BLOCKED'; Color = $c }
+            return @{ Icon = '!'; Word = $word; Color = $c }
         }
-        'offline' { return @{ Icon = $g.Mid; Word = 'offline'; Color = $col.Dim } }
-        default   { return @{ Icon = '?'; Word = $status; Color = $col.Gray } }
+        'offline' { return @{ Icon = $g.Mid; Word = $word; Color = $col.Dim } }
+        default   { return @{ Icon = '?'; Word = $word; Color = $col.Gray } }
     }
 }
 
@@ -254,25 +288,25 @@ function Get-Metric([string]$kind, [string]$dir) {
     switch ($kind) {
         'web' {
             $files = @(Get-ChildItem -LiteralPath (Join-Path $dir 'web') -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-            if ($files.Count -eq 0) { return 'web -' }
-            return ('web {0:N0} ln' -f (Get-LineCount $files))
+            if ($files.Count -eq 0) { return [string]$L.metric.empty }
+            return ($L.metric.web -f (Get-LineCount $files))
         }
         'app' {
             $files = @(Get-ChildItem -LiteralPath (Join-Path $dir 'app') -Filter *.py -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-            if ($files.Count -eq 0) { return 'app -' }
-            return ('app {0:N0} ln' -f (Get-LineCount $files))
+            if ($files.Count -eq 0) { return [string]$L.metric.empty }
+            return ($L.metric.app -f (Get-LineCount $files))
         }
         'tests' {
             $files = @(Get-ChildItem -LiteralPath (Join-Path $dir 'tests') -Filter *.py -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-            if ($files.Count -eq 0) { return 'tests -' }
+            if ($files.Count -eq 0) { return [string]$L.metric.empty }
             $count = @(Select-String -LiteralPath $files -Pattern '^\s*def test_' -ErrorAction SilentlyContinue).Count
-            return ('tests {0:N0}' -f $count)
+            return ($L.metric.tests -f $count)
         }
         'nas' {
             $doc = Join-Path $dir 'docs\nas-deploy.md'
-            if (-not (Test-Path -LiteralPath $doc)) { return 'plan -' }
+            if (-not (Test-Path -LiteralPath $doc)) { return [string]$L.metric.empty }
             $extra = @(Get-ChildItem -LiteralPath (Join-Path $dir 'deploy') -File -Recurse -ErrorAction SilentlyContinue).Count
-            return ('plan {0:N0} ln +{1}' -f (Get-LineCount @($doc)), $extra)
+            return ($L.metric.nas -f (Get-LineCount @($doc)), $extra)
         }
     }
     return ''
@@ -290,7 +324,7 @@ function Update-Git {
         }
         $ahead = (& git -C $dir rev-list --count main..HEAD 2>$null | Select-Object -First 1)
         if ($ahead) { $info.Ahead = [int]$ahead }
-        $info.Dirty = @(& git -C $dir status --porcelain 2>$null).Count
+        $info.Dirty = @(& git -C $dir status --porcelain --untracked-files=all 2>$null).Count
         $info.Metric = Get-Metric $role.Metric $dir
         $script:Git[$role.Name] = $info
     }
@@ -324,6 +358,11 @@ function Get-RefColor([string]$ref) {
     }
 }
 
+function Get-RefLabel([string]$ref) {
+    if ($L.refs.ContainsKey($ref)) { return [string]$L.refs[$ref] }
+    return $ref
+}
+
 # ---------- drawing ----------
 
 function Draw-Scene {
@@ -335,12 +374,14 @@ function Draw-Scene {
     $diaColor = $col.Lead
     if (([Math]::Floor($script:Frame / 4) % 2) -eq 0) { $diaColor = $Bold + $col.White }
     Put 1 2 $g.Dia $diaColor
-    Put 1 4 'MAEMAE MOA' ($Bold + $col.White)
-    Put 1 15 $g.Mid $col.Dim
-    Put 1 17 'CLAUDE TEAM' $col.Lead
+    $x = 4
+    Put 1 $x $L.title ($Bold + $col.White)
+    $x += (Get-TextWidth $L.title) + 1
+    Put 1 $x $g.Mid $col.Dim
+    Put 1 ($x + 2) $L.team $col.Lead
     PutRight 1 ($w - 3) (Get-Date -Format 'HH:mm:ss') $col.Gray
 
-    if (-not $script:HerdrOk) { Put 4 2 'herdr not reachable - retrying' $col.Block; return }
+    if (-not $script:HerdrOk) { Put 4 2 $L.herdrDown $col.Block; return }
 
     # lead box
     $lw = 24
@@ -349,8 +390,8 @@ function Draw-Scene {
     $leadStatus = Get-StatusOf '__lead'
     $leadStyle = Get-StatusStyle $leadStatus
     Put-Box 3 $lx $lw 4 $col.Lead
-    Put 4 ($lx + 2) 'LEAD' ($Bold + $col.Lead)
-    Put 4 ($lx + 7) 'claude' $col.Gray
+    Put 4 ($lx + 2) $L.lead ($Bold + $col.Lead)
+    Put 4 ($lx + 3 + (Get-TextWidth $L.lead)) 'claude' $col.Gray
     PutRight 4 ($lx + $lw - 3) $LeadPane $col.Dim
     Put 5 ($lx + 2) $leadStyle.Icon $leadStyle.Color
     Put 5 ($lx + 4) $leadStyle.Word $leadStyle.Color
@@ -414,16 +455,15 @@ function Draw-Scene {
         if ($st -eq 'blocked') { $boxColor = $col.Block }
         $inner = $bw - 3
         Put-Box 8 $bx $bw 6 $boxColor
-        $jc = $boxColor
-        Put 8 $centers[$i] $g.TU $jc
-        Put 9 ($bx + 2) (Fit $role.Key $inner) ($Bold + $role.Color)
+        Put 8 $centers[$i] $g.TU $boxColor
+        Put 9 ($bx + 2) (Fit $role.Label $inner) ($Bold + $role.Color)
         Put 10 ($bx + 2) $style.Icon $style.Color
         Put 10 ($bx + 4) (Fit $style.Word ($inner - 2)) $style.Color
         $pane = ''
         if ($script:Agents.ContainsKey($role.Name)) { $pane = [string]$script:Agents[$role.Name].pane_id }
         $elapsed = Get-ElapsedOf $role.Name
         Put 11 ($bx + 2) (Fit $elapsed $inner) $col.Gray
-        if ($pane -and ((Get-TextWidth $pane) + $elapsed.Length + 1) -le $inner) { PutRight 11 ($bx + $bw - 2) $pane $col.Dim }
+        if ($pane -and ((Get-TextWidth $pane) + (Get-TextWidth $elapsed) + 1) -le $inner) { PutRight 11 ($bx + $bw - 2) $pane $col.Dim }
         # activity strip: one cell per history sample, newest on the right
         if ($script:History.ContainsKey($role.Name)) {
             $hist = $script:History[$role.Name]
@@ -458,33 +498,32 @@ function Draw-Scene {
         $task = $role.Name
         if ($tasks -and $tasks.PSObject.Properties[$role.Name]) { $task = [string]$tasks.PSObject.Properties[$role.Name].Value }
         Put $y 0 $g.Bar $role.Color
-        Put $y 2 $role.Key ($Bold + $role.Color)
+        Put $y 2 $role.Label ($Bold + $role.Color)
         Put $y 9 (Fit $task ($w - 9 - (Get-TextWidth $right) - 2)) $col.Text
         PutRight $y ($w - 1) $right $style.Color
         Put ($y + 1) 0 $g.Bar $role.Color
         Put ($y + 2) 0 $g.Bar $role.Color
         if ($null -eq $info) {
-            Put ($y + 1) 2 'worktree not created' $col.Dim
+            Put ($y + 1) 2 $L.noWorktree $col.Dim
         }
         else {
             $x = 2
             Put ($y + 1) $x $role.Branch $col.Gray
-            $x += $role.Branch.Length + 1
+            $x += $role.Branch.Length + 2
+            $limit = $w - (Get-TextWidth $info.Metric) - 2
             if ($info.Ahead -gt 0) {
-                $s = $g.Up + [string]$info.Ahead
-                Put ($y + 1) $x $s $col.Done
-                $x += $s.Length + 1
+                $s = ($L.ahead -f $info.Ahead)
+                if (($x + (Get-TextWidth $s)) -le $limit) { Put ($y + 1) $x $s $col.Done; $x += (Get-TextWidth $s) + 2 }
             }
             if ($info.Dirty -gt 0) {
-                $s = '~' + [string]$info.Dirty
-                Put ($y + 1) $x $s $col.Work
-                $x += $s.Length + 1
+                $s = ($L.dirty -f $info.Dirty)
+                if (($x + (Get-TextWidth $s)) -le $limit) { Put ($y + 1) $x $s $col.Work; $x += (Get-TextWidth $s) + 2 }
             }
             PutRight ($y + 1) ($w - 1) $info.Metric $col.Text
             if ($info.Hash) {
                 $age = Format-Age $info.Time
                 Put ($y + 2) 2 $info.Hash $col.Hash
-                Put ($y + 2) (3 + $info.Hash.Length) (Fit $info.Subject ($w - 3 - $info.Hash.Length - $age.Length - 2)) $col.Gray
+                Put ($y + 2) (3 + $info.Hash.Length) (Fit $info.Subject ($w - 3 - $info.Hash.Length - (Get-TextWidth $age) - 2)) $col.Gray
                 PutRight ($y + 2) ($w - 1) $age $col.Dim
             }
         }
@@ -494,8 +533,9 @@ function Draw-Scene {
     # pipeline
     $y += 1
     if ($script:Progress -and ($y + 1) -lt $h) {
-        Put $y 0 'PIPELINE' ($Bold + $col.Gray)
-        if ($script:Progress.note) { Put $y 10 (Fit ([string]$script:Progress.note) ($w - 10)) $col.Text }
+        Put $y 0 $L.pipeline ($Bold + $col.Gray)
+        $nx = (Get-TextWidth $L.pipeline) + 2
+        if ($script:Progress.note) { Put $y $nx (Fit ([string]$script:Progress.note) ($w - $nx)) $col.Text }
         $y += 1
         $x = 1
         foreach ($step in @($script:Progress.steps)) {
@@ -518,23 +558,23 @@ function Draw-Scene {
 
     # recent commits
     if (($y + 1) -lt ($h - 1)) {
-        Put $y 0 'COMMITS' ($Bold + $col.Gray)
+        Put $y 0 $L.commits ($Bold + $col.Gray)
         $y += 1
         foreach ($c in $script:Commits) {
             if ($y -ge ($h - 1)) { break }
             $age = Format-Age $c.Time
             Put $y 1 $c.Hash $col.Hash
-            Put $y 9 (Fit $c.Ref 6) (Get-RefColor $c.Ref)
-            Put $y 16 (Fit $c.Subject ($w - 16 - $age.Length - 2)) $col.Gray
+            Put $y 9 (Fit (Get-RefLabel $c.Ref) 6) (Get-RefColor $c.Ref)
+            Put $y 16 (Fit $c.Subject ($w - 16 - (Get-TextWidth $age) - 2)) $col.Gray
             PutRight $y ($w - 1) $age $col.Dim
             $y += 1
         }
     }
 
     # footer
-    $legend = ('{0} working  {1} idle  {2} done  ! blocked' -f $spinner[0], $g.Ring, $g.Check)
+    $legend = ('{0} {1}  {2} {3}  {4} {5}  ! {6}' -f $spinner[0], $L.status.working, $g.Ring, $L.status.idle, $g.Check, $L.status.done, $L.status.blocked)
     Put ($h - 1) 1 $legend $col.Dim
-    PutRight ($h - 1) ($w - 1) 'Ctrl+C' $col.Dim
+    PutRight ($h - 1) ($w - 1) $L.quit $col.Dim
 }
 
 # ---------- main ----------

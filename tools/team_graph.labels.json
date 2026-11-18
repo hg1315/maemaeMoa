@@ -1,0 +1,47 @@
+{
+  "title": "매매모아",
+  "team": "Claude 팀",
+  "lead": "총괄",
+  "roles": {
+    "FRONT": "프런트",
+    "BACK": "백엔드",
+    "REVIEW": "검증",
+    "NAS": "NAS"
+  },
+  "refs": {
+    "main": "통합",
+    "mobile": "프런트",
+    "server": "백엔드",
+    "review": "검증",
+    "nas": "NAS"
+  },
+  "status": {
+    "working": "작업 중",
+    "idle": "대기",
+    "done": "완료",
+    "blocked": "막힘",
+    "offline": "꺼짐",
+    "unknown": "확인 중"
+  },
+  "metric": {
+    "web": "화면 {0:N0}줄",
+    "app": "서버 {0:N0}줄",
+    "tests": "테스트 {0:N0}개",
+    "nas": "문서 {0:N0}줄 · 파일 {1}개",
+    "empty": "아직 없음"
+  },
+  "ahead": "커밋 {0}",
+  "dirty": "미커밋 {0}",
+  "noWorktree": "작업 폴더 없음",
+  "pipeline": "진행 단계",
+  "commits": "최근 커밋",
+  "quit": "Ctrl+C 종료",
+  "herdrDown": "Herdr에 연결할 수 없어 다시 시도 중",
+  "units": {
+    "s": "초",
+    "m": "분",
+    "h": "시간",
+    "d": "일"
+  },
+  "ago": " 전"
+}
