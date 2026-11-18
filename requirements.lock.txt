@@ -18,3 +18,5 @@ typing-inspection==0.4.5
 typing_extensions==4.16.0
 tzdata==2026.6
 uvicorn==0.54.0
+pytesseract==0.3.13
+packaging==26.3

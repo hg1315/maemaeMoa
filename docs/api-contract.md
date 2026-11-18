@@ -1,6 +1,6 @@
 # 1~3단계 구현 계약 (Claude 팀 재구현판)
 
-범위: 본인만 쓰는 단일 소유자 로컬 앱. Python FastAPI + SQLite + Pillow, 빌드 없는 HTML/CSS/JS를 같은 출처에서 제공한다. AI·OCR 연동, 거래 원장, 손익 계산, 로고, NAS·Vercel 배포는 범위 밖이다. 화면 문구는 모두 한국어. 날짜 값은 달력 날짜이며 UTC 자정으로 변환하지 않는다.
+범위: 본인만 쓰는 단일 소유자 로컬 앱. Python FastAPI + SQLite + Pillow, 빌드 없는 HTML/CSS/JS를 같은 출처에서 제공한다. 사진 자동 인식은 로컬 OCR로 한다("자동 인식" 절). 외부 AI 연동, 거래 원장, 손익 계산, 로고, NAS·Vercel 배포는 범위 밖이다. 화면 문구는 모두 한국어. 날짜 값은 달력 날짜이며 UTC 자정으로 변환하지 않는다.
 
 이 문서는 Codex 팀의 1차 구현과 리뷰(R2)에서 드러난 문제를 반영해 다시 쓴 것이다. 1차 계약과 달라진 부분은 "1차 대비 변경" 절에 모았다.
 
@@ -61,7 +61,7 @@
 - `dates`: 실제 존재하는 `YYYY-MM-DD`(ASCII 숫자만)만 허용, 중복 제거 후 **오름차순**으로 저장·반환. 최대 50개.
 - `instruments`, `tags`: 각 이름을 유니코드 NFC로 정규화하고 앞뒤 공백 제거, 연속 공백은 하나로. 빈 이름 제거. 대소문자만 다른 이름은 같은 것으로 보고 먼저 저장된 표기를 유지한다("NAVER"가 있으면 "naver"는 "NAVER"로 연결). 사진당 각각 최대 30개, 이름 최대 60자.
 - 길이 상한: title 200, note 5000, text 20000. 넘으면 422(자르지 않는다).
-- `text`는 사용자가 직접 넣는 검색용 본문이다. OCR 결과인 것처럼 표시하지 않는다.
+- `text`는 검색용 본문이다. 사용자가 직접 넣거나 자동 인식이 채운다. 자동 인식이 채운 경우(`analysis.applied`에 `text`)에만 그렇게 표시한다.
 - `uploaded_at`은 UTC `Z` 표기, `upload_date`는 Asia/Seoul 달력 날짜.
 - 파일명·파일 수정일에서 기록 날짜를 추측하지 않는다. 지어낸 숫자·손익을 어디에도 넣지 않는다.
 
@@ -77,7 +77,7 @@
 
 - 서로의 파일을 고치지 않는다. 계약이 틀렸거나 모호하면 추측으로 바꾸지 말고 보고에 적는다.
 - 담당별 worktree와 브랜치: Frontend `..\maemae-moa-claude-worktrees\mobile` `work/mobile`, Backend `...\server` `work/server`, Reviewer `...\review` `work/review`, NAS `...\nas` `work/nas`. 자기 브랜치에만 커밋한다. `main` 병합은 Lead만 하고, 푸시·배포는 아무도 하지 않는다. Lead가 요청하면 `git merge main`으로 통합본을 받는다.
-- 의존성은 `requirements.txt`에 이미 있는 것만 쓴다(fastapi, uvicorn, python-multipart, Pillow, httpx, tzdata). 추가가 필요하면 보고한다.
+- 의존성은 `requirements.txt`에 이미 있는 것만 쓴다(fastapi, uvicorn, python-multipart, Pillow, httpx, tzdata, pytesseract). 추가가 필요하면 보고한다.
 - 보안: 비밀번호는 scrypt 또는 PBKDF2 + 무작위 salt. 기본 계정·비밀번호 없음. 최초 계정 생성 요청이 동시에 와도 소유자는 한 명.
 
 ## 1차 대비 변경
@@ -100,3 +100,73 @@
 - 모바일: 360px 폭에서 가로 스크롤 없음, 조작 대상 최소 44px, 입력·선택·텍스트영역 글자 16px 이상(iOS 확대 방지), safe-area 여백. 날짜 추가는 `change` 즉시 반영이 아니라 명시적 `추가` 버튼으로.
 - 날짜 문자열을 `new Date('YYYY-MM-DD')`로 해석하지 않는다(하루 밀림 방지).
 - 없는 값을 0이나 가짜 숫자로 채우지 않는다. 손익·거래 금액 화면은 만들지 않는다.
+
+## 자동 인식 (로컬 OCR)
+
+사용자 결정(2026-11-18): 사진을 올리면 날짜·종목·자료 유형·매수/매도·검색용 본문이 **자동으로 채워진다.** 인식은 이 PC·NAS 안의 Tesseract(한국어+영어)로만 하고, 캡처를 외부 서비스로 보내지 않는다. 거래 행(수량·금액·손익)은 이번 범위가 아니다.
+
+### 동작
+
+1. 업로드는 지금처럼 즉시 저장하고 응답한다. 새 사진의 `analysis.state`는 `pending`이다(인식을 쓸 수 없으면 `skipped`).
+2. 백그라운드 작업자 **1개**가 한 장씩 처리한다(`running` → `done` 또는 `failed`). 서버가 재시작되면 `pending`·`running`이던 사진을 다시 처리한다. 실패해도 원본과 기존 메타데이터는 그대로다.
+3. 인식 결과에서 제안값(`suggested`)을 만들고, **사용자가 아직 정하지 않은 필드에만** 자동 반영한다. 반영한 필드 이름은 `analysis.applied`에 남긴다.
+   - "정하지 않은 필드": `dates`·`instruments`가 빈 배열, `kind`가 `other`, `side`가 `none`, `text`가 빈 문자열. 업로드 `metadata`나 이전 PATCH로 값이 들어간 필드는 덮어쓰지 않는다.
+   - 자동 반영해도 `status`는 `needs_review` 그대로다. 사용자가 확인해야 `confirmed`가 된다.
+   - 사용자가 PATCH로 어떤 필드를 고치면 그 필드는 `applied`에서 빠진다.
+4. `POST /api/assets/{id}/analyze`로 다시 인식할 수 있다. 다시 인식해도 위 3번 규칙은 같다(사용자가 정한 값은 유지, 이전에 자동 반영한 필드는 새 결과로 교체).
+
+### Asset 추가 필드
+
+```json
+"analysis": {
+  "state": "pending | running | done | failed | skipped",
+  "engine": "tesseract 5.4.0 (kor+eng)",
+  "analyzed_at": "2026-11-18T12:00:00Z",
+  "error": null,
+  "applied": ["dates", "instruments", "kind", "side", "text"],
+  "suggested": {
+    "kind": "trade", "side": "buy",
+    "dates": ["2026-02-02"],
+    "date_candidates": [{"text": "2/3", "date": "2026-02-03"}],
+    "instruments": ["기아"],
+    "text": "인식한 글자 전체"
+  }
+}
+```
+
+- `engine`, `analyzed_at`, `error`, `suggested`는 해당 없으면 `null`. `applied`는 항상 배열. `error`는 한국어 문장이고 내부 경로를 담지 않는다.
+- `skipped`: 인식 엔진이 없거나 `MOA_OCR=off`.
+
+### 제안 규칙
+
+- **text**: 인식한 글자를 줄 단위로 정리한 것(앞뒤 공백 제거, 빈 줄 제거, 최대 20000자에서 자름 — 사용자 입력이 아니므로 여기서는 422가 아니라 자른다).
+- **dates**(자동 반영 대상): 연도가 드러난 날짜만. `YYYY.MM.DD`, `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY년 M월 D일`, 그리고 `YY.MM.DD`·`YY/MM/DD`·`YY-MM-DD`(20YY로 해석). 실제 달력 날짜여야 하고, 2000-01-01 이전이거나 업로드일(Asia/Seoul)보다 뒤인 날짜는 버린다. 중복 제거·오름차순, 최대 50개.
+- **date_candidates**(자동 반영하지 않음): 연도 없는 날짜(`M/D`, `MM.DD`, `M월 D일`). `date`는 업로드일 이전의 가장 가까운 해로 계산한 값이다. 화면에서 사용자가 눌러서 추가한다. 이미 `dates`에 있는 날짜와 겹치면 뺀다.
+- **instruments**: 종목명 사전(`app/data/`의 KRX 상장 종목·ETF 이름 목록 + 이 DB에 이미 있는 종목명)과 대조해 찾는다. 공백을 무시하고 긴 이름부터 맞춘다. 두 글자 이하 이름은 앞뒤가 글자·숫자가 아닐 때만 인정한다. 결과 표기는 사전의 표기(이미 DB에 있으면 그 표기)다. 사전에 없는 이름은 지어내지 않는다. 최대 30개.
+- **kind**: 화면에 보이는 낱말로 판정한다. 실현손익·매매손익 화면은 `profit`, 잔고·보유·평가금액 화면은 `holdings`, 체결·거래내역·매수/매도 주문 화면은 `trade`, 판정할 수 없으면 `other`(자동 반영하지 않음).
+- **side**: `trade`일 때만. 매수만 보이면 `buy`, 매도만 보이면 `sell`, 둘 다 보이거나 없으면 `none`(자동 반영하지 않음).
+- 숫자(수량·금액·손익)는 이번 범위에서 해석하지 않는다. 화면 어디에도 계산값을 만들지 않는다.
+
+### 엔드포인트 추가
+
+- `GET /api/analysis/status` → `{enabled:boolean, engine:string|null, pending:number, reason:string|null}`. `enabled:false`일 때 `reason`에 한국어 이유("Tesseract를 찾을 수 없습니다" 등). `pending`은 `pending`+`running` 사진 수.
+- `POST /api/assets/{id}/analyze` → Asset(`analysis.state`는 `pending`). 인식을 쓸 수 없으면 409.
+- `GET /api/assets`에 `analysis=pending|done|failed|skipped` 필터 추가(`pending`은 `running` 포함).
+
+### 구성
+
+- `create_app(data_dir=None, ocr=None, sync_analysis=False)`.
+  - `ocr`: 테스트용 주입. `(image_path: pathlib.Path) -> str` 호출 가능 객체. 주면 Tesseract 대신 쓴다. 예외를 던지면 그 사진은 `failed`.
+  - `sync_analysis=True`: 업로드·재인식 응답을 보내기 전에 인식을 끝낸다(테스트용). 기본은 백그라운드.
+- 환경변수: `MOA_OCR=auto|off`(기본 auto), `MOA_TESSERACT_CMD`(실행 파일 경로), `MOA_TESSDATA_DIR`(인식 데이터 폴더), `MOA_OCR_LANG`(기본 `kor+eng`).
+- 실행 파일을 찾는 순서: `MOA_TESSERACT_CMD` → PATH의 `tesseract` → Windows 기본 설치 경로(`%ProgramFiles%\Tesseract-OCR\tesseract.exe`). 인식 데이터: `MOA_TESSDATA_DIR` → 저장소의 `.tools/tessdata`(있을 때) → Tesseract 기본값.
+- 의존성 `pytesseract` 추가. 큰 이미지는 인식 전에 긴 변 2600px 이하로 줄여 메모리를 아낀다(원본 파일은 건드리지 않는다). 한 장 인식 제한 시간 60초.
+
+### 화면
+
+- 업로드 목록: 저장 직후 `인식 중…`, 끝나면 자동으로 채워진 날짜·종목·유형을 보여 준다(상태가 정해질 때까지 그 사진만 주기적으로 다시 읽는다). 실패하면 "자동 인식에 실패했습니다. 직접 입력해 주세요."
+- 카드·상세: 자동으로 채운 값에는 `자동` 표시를 붙이고, 사용자가 고치거나 확인하면 표시가 사라진다. 상세에 `다시 인식` 버튼.
+- 상세: 연도 없는 날짜 후보를 "2/3 → 2026-02-03 추가" 같은 버튼으로 보여 준다. 누르면 날짜에 추가된다.
+- 미분류(확인 필요): 자동으로 채워진 사진을 카드에서 바로 `확인`할 수 있다.
+- 검색용 본문이 자동 인식 결과일 때는 "자동 인식한 글자입니다. 틀린 글자가 있을 수 있습니다."라고 알린다.
+- `GET /api/analysis/status`가 `enabled:false`면 기록 올리기 화면에 이유를 한 줄로 보여 준다(업로드는 그대로 된다).
