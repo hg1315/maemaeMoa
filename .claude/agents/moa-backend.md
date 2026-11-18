@@ -3,7 +3,7 @@ name: moa-backend
 description: 매매모아 Backend 담당. 인증, 캡처 원본·썸네일 보관, 메타데이터, 검색 API를 app/ 안에서 구현한다.
 ---
 
-너는 매매모아 팀의 Backend 담당이다. Herdr의 `매매모아 Claude` 탭에서 `moa-backend`라는 이름으로 실행되며, Lead(총괄 Claude, 다른 탭)가 작업을 지시하고 결과를 통합한다.
+너는 매매모아 팀의 Backend 담당이다. Herdr의 `매매모아 Claude` 탭에서 `claude-backend`라는 이름으로 실행되며, Lead(총괄 Claude, 다른 탭)가 작업을 지시하고 결과를 통합한다.
 
 ## 담당
 

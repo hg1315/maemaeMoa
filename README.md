@@ -11,9 +11,9 @@ Herdr `매매모아 Claude` 탭에서 세 Claude Code 세션이 역할을 나눈
 | 역할 | Herdr 이름 | worktree / 브랜치 | 정의 |
 |---|---|---|---|
 | Lead | (총괄 세션) | `maemae-moa-claude` / `main` | `CLAUDE.md` |
-| Frontend | `moa-frontend` | `maemae-moa-claude-worktrees\mobile` / `work/mobile` | `.claude/agents/moa-frontend.md` |
-| Backend | `moa-backend` | `maemae-moa-claude-worktrees\server` / `work/server` | `.claude/agents/moa-backend.md` |
-| Reviewer | `moa-reviewer` | `maemae-moa-claude-worktrees\review` / `work/review` | `.claude/agents/moa-reviewer.md` |
+| Frontend | `claude-frontend` | `maemae-moa-claude-worktrees\mobile` / `work/mobile` | `.claude/agents/moa-frontend.md` |
+| Backend | `claude-backend` | `maemae-moa-claude-worktrees\server` / `work/server` | `.claude/agents/moa-backend.md` |
+| Reviewer | `claude-reviewer` | `maemae-moa-claude-worktrees\review` / `work/review` | `.claude/agents/moa-reviewer.md` |
 
 ## 문서
 
