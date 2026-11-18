@@ -15,6 +15,14 @@ Herdr `매매모아 Claude` 탭에서 세 Claude Code 세션이 역할을 나눈
 | Backend | `claude-backend` | `maemae-moa-claude-worktrees\server` / `work/server` | `.claude/agents/moa-backend.md` |
 | Reviewer | `claude-reviewer` | `maemae-moa-claude-worktrees\review` / `work/review` | `.claude/agents/moa-reviewer.md` |
 
+세 담당은 사용자 요청에 따라 `--dangerously-skip-permissions`로 실행한다. Herdr 0.9.5의 `config.toml`에는 에이전트 실행 인자를 정하는 항목이 없어서 시작할 때 옵션으로 넘긴다. 각 worktree의 빈 셸 패널에서:
+
+```powershell
+herdr agent start claude-backend --kind claude --pane <pane-id> -- --agent moa-backend --dangerously-skip-permissions -n claude-backend
+```
+
+이전 대화를 이어가려면 `--resume <session-id>`를 함께 넘긴다. Frontend·Reviewer는 이름만 바꾼다.
+
 ## 문서
 
 - [공통 계약](docs/api-contract.md) — 1차 구현의 리뷰 결과를 반영해 다시 썼다.
