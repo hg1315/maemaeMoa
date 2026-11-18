@@ -299,7 +299,7 @@ function build(root, initial, ctx) {
       pollToken += 1;
       bumpData();
       toast('사진을 삭제했습니다.');
-      ctx.back('#/dates');
+      ctx.back('#/dashboard');
     } catch (err) {
       deleteMsg.textContent = err.message;
       deleteBtn.disabled = false;
@@ -347,7 +347,7 @@ export async function renderAsset(container, id, ctx) {
   const root = h(
     'article',
     { class: 'view detail' },
-    h('button', { type: 'button', class: 'btn btn-quiet back-link', onclick: () => ctx.back('#/dates') }, '‹ 뒤로'),
+    h('button', { type: 'button', class: 'btn btn-quiet back-link', onclick: () => ctx.back('#/dashboard') }, '‹ 뒤로'),
     status,
   );
   container.replaceChildren(root);

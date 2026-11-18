@@ -55,6 +55,12 @@ export function getTags() {
   return cached('tags', async () => itemsOf(await api.tags()));
 }
 
+/** 대시보드 집계. query: {from, to, scope} */
+export function getDashboard(query) {
+  const key = `dashboard:${query.from || ''}:${query.to || ''}:${query.scope || 'all'}`;
+  return cached(key, () => api.dashboard(query));
+}
+
 export function getCalendar(month, basis) {
   return cached(`calendar:${basis}:${month}`, async () => {
     const res = await api.calendar(month, basis);
