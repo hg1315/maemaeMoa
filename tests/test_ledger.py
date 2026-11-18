@@ -1,0 +1,525 @@
+"""거래와 대시보드 계약 테스트. 기준: docs/api-contract.md "거래와 대시보드".
+
+숫자는 모두 지어낸 작은 값이다(실제 캡처의 금액이 아니다). 기대 합계는 계약 규칙대로 손으로 계산해 적었다.
+"""
+
+import sys
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from moa_testkit import OK, MoaTestCase, parse_uploaded_at  # noqa: E402
+
+TRADE_KEYS = {
+    "id", "asset_id", "date", "instrument", "side", "quantity", "price", "amount", "realized_pnl",
+    "status", "source", "note", "created_at", "updated_at",
+}
+DASHBOARD_KEYS = {"range", "totals", "by_month", "by_date", "by_instrument", "recent", "assets"}
+TOTALS_KEYS = {
+    "trades", "buy_count", "sell_count", "instruments", "buy_amount", "sell_amount", "realized_pnl",
+    "unconfirmed", "missing_amount", "missing_pnl",
+}
+PERIOD_KEYS = {"trades", "buy_amount", "sell_amount", "realized_pnl"}
+INSTRUMENT_KEYS = {
+    "name", "trades", "buy_quantity", "buy_amount", "sell_quantity", "sell_amount", "realized_pnl", "last_date",
+}
+LIMIT = 10**13  # 각 숫자의 절댓값은 이보다 작아야 한다
+
+
+class LedgerCase(MoaTestCase):
+    def trade(self, **fields):
+        response = self.client.post("/api/trades", json=fields)
+        self.assertEqual(response.status_code, OK, f"거래 만들기 실패 {fields}: {response.text[:300]}")
+        body = response.json()
+        self.assert_trade_shape(body)
+        return body
+
+    def patch_trade(self, trade_id, body, **kwargs):
+        return self.client.patch(f"/api/trades/{trade_id}", json=body, **kwargs)
+
+    def trades(self, **params):
+        query = {key.rstrip("_"): value for key, value in params.items()}
+        return self.get_json("/api/trades", **query)
+
+    def trade_ids(self, **params):
+        return [item["id"] for item in self.trades(**params)["items"]]
+
+    def dashboard(self, **params):
+        query = {key.rstrip("_"): value for key, value in params.items()}
+        body = self.get_json("/api/dashboard", **query)
+        self.assert_dashboard_shape(body)
+        return body
+
+    def assert_trade_shape(self, trade):
+        self.assertEqual(set(trade), TRADE_KEYS)
+        uuid.UUID(trade["id"])
+        self.assertRegex(trade["date"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertIn(trade["side"], ("buy", "sell"))
+        self.assertIn(trade["status"], ("needs_review", "confirmed"))
+        self.assertIn(trade["source"], ("manual", "auto"))
+        for key in ("quantity", "price", "amount", "realized_pnl"):
+            self.assertTrue(trade[key] is None or type(trade[key]) is int, f"{key}={trade[key]!r}")
+        if trade["side"] == "buy":
+            self.assertIsNone(trade["realized_pnl"], "매수 거래의 실현손익은 항상 null")
+        parse_uploaded_at(trade["created_at"])
+        parse_uploaded_at(trade["updated_at"])
+
+    def assert_dashboard_shape(self, body):
+        self.assertEqual(set(body), DASHBOARD_KEYS)
+        self.assertEqual(set(body["range"]), {"from", "to", "first_date", "last_date"})
+        self.assertEqual(set(body["totals"]), TOTALS_KEYS)
+        for row in body["by_month"]:
+            self.assertEqual(set(row), PERIOD_KEYS | {"month"})
+        for row in body["by_date"]:
+            self.assertEqual(set(row), PERIOD_KEYS | {"date"})
+        for row in body["by_instrument"]:
+            self.assertEqual(set(row), INSTRUMENT_KEYS, "종목별에 계약에 없는 값(평균 단가·보유량 등)")
+        self.assertEqual(set(body["assets"]), {"total", "undated", "needs_review", "analysis_pending"})
+        for row in body["recent"]:
+            self.assert_trade_shape(row)
+
+
+# ---------------------------------------------------------------------------
+# Trade 만들기·검증
+# ---------------------------------------------------------------------------
+
+
+class TradeCreateTests(LedgerCase):
+    def test_manual_trade_defaults(self):
+        before = datetime.now(timezone.utc).replace(microsecond=0)
+        trade = self.trade(date="2026-02-02", side="buy", instrument="기아", quantity=3, price=100, amount=300)
+        self.assertEqual(
+            {k: trade[k] for k in ("asset_id", "date", "instrument", "side", "quantity", "price", "amount",
+                                   "realized_pnl", "status", "source", "note")},
+            {"asset_id": None, "date": "2026-02-02", "instrument": "기아", "side": "buy", "quantity": 3,
+             "price": 100, "amount": 300, "realized_pnl": None, "status": "confirmed", "source": "manual", "note": ""},
+        )
+        self.assertGreaterEqual(parse_uploaded_at(trade["created_at"]), before)
+        self.assertEqual(trade["created_at"], trade["updated_at"])
+        self.assertEqual(self.trades()["items"], [trade])
+
+    def test_only_date_and_side_are_required(self):
+        trade = self.trade(date="2026-02-02", side="sell")
+        self.assertEqual(
+            (trade["instrument"], trade["quantity"], trade["price"], trade["amount"], trade["realized_pnl"]),
+            (None, None, None, None, None),
+        )
+        for missing in ({"side": "buy"}, {"date": "2026-02-02"}, {}):
+            with self.subTest(missing):
+                self.assert_error(self.client.post("/api/trades", json=missing), 422)
+
+    def test_amount_is_never_filled_from_price_and_quantity(self):
+        trade = self.trade(date="2026-02-02", side="buy", quantity=3, price=100)
+        self.assertIsNone(trade["amount"], "amount를 price×quantity로 채웠습니다.")
+        self.assertIsNone(self.trades()["items"][0]["amount"])
+
+    def test_zero_is_kept_as_zero(self):
+        trade = self.trade(date="2026-02-02", side="sell", price=0, amount=0, realized_pnl=0)
+        self.assertEqual((trade["price"], trade["amount"], trade["realized_pnl"]), (0, 0, 0))
+
+    def test_negative_realized_pnl_on_sell(self):
+        self.assertEqual(self.trade(date="2026-02-02", side="sell", realized_pnl=-30)["realized_pnl"], -30)
+
+    def test_realized_pnl_on_buy_is_422(self):
+        for value in (0, 10, -10):
+            with self.subTest(value):
+                self.assert_error(
+                    self.client.post("/api/trades", json={"date": "2026-02-02", "side": "buy", "realized_pnl": value}),
+                    422,
+                )
+        self.assertEqual(self.trades()["total"], 0)
+
+    def test_number_rules(self):
+        base = {"date": "2026-02-02", "side": "sell"}
+        accepted = [
+            {"quantity": 1}, {"quantity": LIMIT - 1}, {"price": 0}, {"price": LIMIT - 1}, {"amount": LIMIT - 1},
+            {"realized_pnl": LIMIT - 1}, {"realized_pnl": -(LIMIT - 1)}, {"quantity": None},
+        ]
+        for extra in accepted:
+            with self.subTest(extra):
+                trade = self.trade(**base, **extra)
+                for key, value in extra.items():
+                    self.assertEqual(trade[key], value)
+        rejected = [
+            {"quantity": 0}, {"quantity": -1}, {"quantity": 1.5}, {"quantity": "3"}, {"quantity": True},
+            {"quantity": LIMIT}, {"price": -1}, {"price": 2.5}, {"price": "100"}, {"price": LIMIT},
+            {"amount": -1}, {"amount": 1e3}, {"amount": LIMIT}, {"realized_pnl": LIMIT},
+            {"realized_pnl": -LIMIT}, {"realized_pnl": 0.5}, {"realized_pnl": "10"},
+        ]
+        count = self.trades()["total"]
+        for extra in rejected:
+            with self.subTest(extra):
+                self.assert_error(self.client.post("/api/trades", json={**base, **extra}), 422, str(extra))
+        self.assertEqual(self.trades()["total"], count)
+
+    def test_other_validation(self):
+        base = {"date": "2026-02-02", "side": "buy"}
+        rejected = [
+            {"date": "2026-02-30"}, {"date": "2026/02/02"}, {"date": "26-02-02"}, {"date": None}, {"date": 20260202},
+            {"side": "both"}, {"side": "none"}, {"side": "BUY"}, {"side": None},
+            {"status": "done"}, {"status": "undated"},
+            {"note": "가" * 1001}, {"note": 1},
+            {"instrument": "가" * 61}, {"instrument": 1}, {"instrument": ["기아"]},
+            {"unknown": 1}, {"source": "manual"}, {"id": str(uuid.uuid4())},
+            {"created_at": "2026-01-01T00:00:00Z"},
+        ]
+        for extra in rejected:
+            with self.subTest(extra):
+                self.assert_error(self.client.post("/api/trades", json={**base, **extra}), 422, str(extra))
+        for body in ([base], "거래", None):
+            with self.subTest(body):
+                self.assert_error(self.client.post("/api/trades", json=body), 422)
+        self.assertEqual(self.trades()["total"], 0)
+        self.assertEqual(self.trade(**base, note="가" * 1000)["note"], "가" * 1000)
+
+    def test_instrument_uses_the_photo_name_rules(self):
+        self.make_asset(instruments=["KODEX 200"])
+        self.assertEqual(self.trade(date="2026-02-02", side="buy", instrument="kodex200")["instrument"], "KODEX 200")
+        self.assertEqual(self.trade(date="2026-02-02", side="buy", instrument="  삼성   전자 ")["instrument"], "삼성 전자")
+        self.assertEqual(self.trade(date="2026-02-02", side="buy", instrument="삼성전자")["instrument"], "삼성 전자")
+
+    def test_needs_login_and_same_origin(self):
+        body = {"date": "2026-02-02", "side": "buy"}
+        self.assert_error(self.client.post("/api/trades", json=body, headers={"Origin": "http://evil.example"}), 403)
+        self.forget_cookies()
+        for method, path, kwargs in (
+            ("GET", "/api/trades", {}),
+            ("POST", "/api/trades", {"json": body}),
+            ("PATCH", f"/api/trades/{uuid.uuid4()}", {"json": {"note": "x"}}),
+            ("DELETE", f"/api/trades/{uuid.uuid4()}", {}),
+            ("POST", "/api/trades/confirm", {"json": {"ids": []}}),
+            ("GET", "/api/dashboard", {}),
+        ):
+            with self.subTest(f"{method} {path}"):
+                self.assert_error(self.client.request(method, path, **kwargs), 401)
+        self.assertTrue(self.login().is_success)
+        self.assertEqual(self.trades()["total"], 0)
+
+
+# ---------------------------------------------------------------------------
+# 수정·삭제·확인
+# ---------------------------------------------------------------------------
+
+
+class TradeEditTests(LedgerCase):
+    def setUp(self):
+        super().setUp()
+        self.sell = self.trade(date="2026-02-02", side="sell", instrument="기아", quantity=2, price=50,
+                               amount=100, realized_pnl=10, note="메모")
+
+    def test_patch_keeps_omitted_fields(self):
+        response = self.patch_trade(self.sell["id"], {"amount": None, "note": "고침"})
+        self.assertEqual(response.status_code, 200, response.text[:300])
+        updated = response.json()
+        self.assert_trade_shape(updated)
+        expected = {**self.sell, "amount": None, "note": "고침"}
+        for key in TRADE_KEYS - {"updated_at"}:
+            self.assertEqual(updated[key], expected[key], key)
+        self.assertGreaterEqual(parse_uploaded_at(updated["updated_at"]), parse_uploaded_at(self.sell["updated_at"]))
+        self.assertEqual(self.trades()["items"], [updated])
+
+    def test_patch_rejections_change_nothing(self):
+        for body in (
+            {"unknown": 1}, {"source": "auto"}, {"id": str(uuid.uuid4())}, {"note": "바뀌면 안 됨", "source": "auto"},
+            {"side": "buy"},                         # 실현손익이 있는 거래를 매수로 바꿀 수 없다
+            {"quantity": 0}, {"date": "2026-02-30"}, {"realized_pnl": LIMIT}, [], "x",
+        ):
+            with self.subTest(str(body)):
+                self.assert_error(self.patch_trade(self.sell["id"], body), 422, str(body))
+        self.assertEqual(self.trades()["items"], [self.sell])
+        buy = self.trade(date="2026-02-03", side="buy")
+        self.assert_error(self.patch_trade(buy["id"], {"realized_pnl": 5}), 422)
+        # 손익을 비우면 매수로 바꿀 수 있다
+        changed = self.patch_trade(self.sell["id"], {"side": "buy", "realized_pnl": None})
+        self.assertEqual(changed.status_code, 200, changed.text[:300])
+        self.assertEqual((changed.json()["side"], changed.json()["realized_pnl"]), ("buy", None))
+
+    def test_delete_and_missing_ids(self):
+        response = self.client.delete(f"/api/trades/{self.sell['id']}")
+        self.assertEqual(response.status_code, 200, response.text[:300])
+        self.assertEqual(response.json(), {"ok": True})
+        self.assertEqual(self.trades(), {"items": [], "total": 0})
+        self.assert_error(self.client.delete(f"/api/trades/{self.sell['id']}"), 404)
+        self.assert_error(self.patch_trade(self.sell["id"], {"note": "x"}), 404)
+        self.assert_error(self.patch_trade(str(uuid.uuid4()), {"note": "x"}), 404)
+
+    def test_confirm_by_ids_and_by_asset(self):
+        asset = self.upload_one()
+        other = self.upload_one()
+        a1 = self.trade(date="2026-02-01", side="buy", status="needs_review", asset_id=asset["id"])
+        a2 = self.trade(date="2026-02-02", side="sell", status="needs_review", asset_id=asset["id"])
+        b1 = self.trade(date="2026-02-03", side="buy", status="needs_review", asset_id=other["id"])
+        c1 = self.trade(date="2026-02-04", side="buy", status="needs_review")
+        self.assertEqual((a1["status"], a1["source"]), ("needs_review", "manual"))
+
+        response = self.client.post("/api/trades/confirm", json={"ids": [c1["id"]]})
+        self.assertEqual(response.status_code, 200, response.text[:300])
+        self.assertEqual(response.json(), {"updated": 1})
+        response = self.client.post("/api/trades/confirm", json={"asset_id": asset["id"]})
+        self.assertEqual(response.json(), {"updated": 2})
+        statuses = {item["id"]: item["status"] for item in self.trades()["items"]}
+        self.assertEqual(statuses[a1["id"]], "confirmed")
+        self.assertEqual(statuses[a2["id"]], "confirmed")
+        self.assertEqual(statuses[c1["id"]], "confirmed")
+        self.assertEqual(statuses[b1["id"]], "needs_review", "다른 사진의 거래까지 확인 처리했습니다.")
+        for body in ({}, {"ids": "x"}, {"ids": [1]}, {"asset_id": 1}, {"unknown": 1}, []):
+            with self.subTest(str(body)):
+                self.assert_error(self.client.post("/api/trades/confirm", json=body), 422)
+
+    def test_deleting_the_photo_keeps_the_trade(self):
+        asset = self.upload_one()
+        linked = self.trade(date="2026-02-05", side="buy", asset_id=asset["id"], quantity=1)
+        self.assertEqual(linked["asset_id"], asset["id"])
+        self.assertEqual(self.trade_ids(asset_id=asset["id"]), [linked["id"]])
+        self.assertEqual(self.client.delete(f"/api/assets/{asset['id']}").status_code, 200)
+        after = {item["id"]: item for item in self.trades()["items"]}
+        self.assertIn(linked["id"], after, "사진을 지웠더니 거래도 지워졌습니다.")
+        self.assertIsNone(after[linked["id"]]["asset_id"])
+        self.assertEqual(after[linked["id"]]["quantity"], 1)
+        self.assertEqual(self.trade_ids(asset_id=asset["id"]), [])
+
+    def test_unknown_asset_id_is_rejected(self):
+        """A42: 없는 사진을 근거로 거래를 만들 수 없다(404 또는 422)."""
+        response = self.client.post(
+            "/api/trades", json={"date": "2026-02-02", "side": "buy", "asset_id": str(uuid.uuid4())}
+        )
+        self.assert_error(response, (404, 422))
+
+    def test_trades_survive_restart(self):
+        before = self.trades()
+        self.server.close()
+        self.server = self.start_server(self.data_dir)
+        self.client = self.server.client
+        self.assertTrue(self.login().is_success)
+        self.assertEqual(self.trades(), before)
+
+
+# ---------------------------------------------------------------------------
+# 목록
+# ---------------------------------------------------------------------------
+
+
+class TradeListTests(LedgerCase):
+    def setUp(self):
+        super().setUp()
+        self.asset = self.upload_one()
+        self.t1 = self.trade(date="2026-01-31", side="buy", instrument="기아", quantity=1)
+        self.t2 = self.trade(date="2026-02-01", side="sell", instrument="KODEX 200", quantity=1)
+        self.t3 = self.trade(date="2026-02-01", side="buy", instrument=None, quantity=1, status="needs_review",
+                             asset_id=self.asset["id"])
+        self.t4 = self.trade(date="2026-02-28", side="buy", instrument="kodex200", quantity=1)
+        self.t5 = self.trade(date="2026-03-01", side="sell", quantity=1)
+
+    def ids(self, *trades):
+        return [trade["id"] for trade in trades]
+
+    def test_sorted_by_date_then_creation_desc(self):
+        """A47: 같은 날짜는 나중에 만든 것이 먼저(같은 초에 만들어도)."""
+        body = self.trades()
+        self.assertEqual(body["total"], 5)
+        self.assertEqual([item["id"] for item in body["items"]], self.ids(self.t5, self.t4, self.t3, self.t2, self.t1))
+
+    def test_filters(self):
+        for params, expected in (
+            ({"date": "2026-02-01"}, (self.t3, self.t2)),
+            ({"from_": "2026-02-01", "to": "2026-02-28"}, (self.t4, self.t3, self.t2)),
+            ({"from_": "2026-02-28"}, (self.t5, self.t4)),
+            ({"to": "2026-01-31"}, (self.t1,)),
+            ({"instrument": "KODEX 200"}, (self.t4, self.t2)),
+            ({"instrument": "kodex200"}, (self.t4, self.t2)),
+            ({"instrument": "기 아"}, (self.t1,)),
+            ({"instrument": "KODEX"}, ()),
+            ({"instrument": ""}, (self.t5, self.t4, self.t3, self.t2, self.t1)),
+            ({"no_instrument": "1"}, (self.t5, self.t3)),
+            ({"side": "sell"}, (self.t5, self.t2)),
+            ({"side": "buy", "date": "2026-02-01"}, (self.t3,)),
+            ({"status": "needs_review"}, (self.t3,)),
+            ({"status": "confirmed", "side": "buy"}, (self.t4, self.t1)),
+            ({"asset_id": self.asset["id"]}, (self.t3,)),
+        ):
+            with self.subTest(str(params)):
+                body = self.trades(**params)
+                self.assertEqual([item["id"] for item in body["items"]], self.ids(*expected))
+                self.assertEqual(body["total"], len(expected))
+
+    def test_paging(self):
+        page = self.trades(limit=2, offset=1)
+        self.assertEqual([item["id"] for item in page["items"]], self.ids(self.t4, self.t3))
+        self.assertEqual(page["total"], 5)
+        for params in ({"limit": 1}, {"limit": 500}):
+            self.assertEqual(self.client.get("/api/trades", params=params).status_code, 200)
+        for params in (
+            {"limit": 0}, {"limit": 501}, {"offset": -1}, {"limit": "x"}, {"date": "2026-02-30"}, {"from": "2026/01/01"},
+            {"side": "both"}, {"side": "hold"}, {"status": "undated"},
+        ):
+            with self.subTest(str(params)):
+                self.assert_error(self.client.get("/api/trades", params=params), 422, str(params))
+
+    def test_default_limit_is_100(self):
+        for index in range(101 - 5):
+            self.trade(date="2025-12-01", side="buy", quantity=index + 1)
+        body = self.trades()
+        self.assertEqual((len(body["items"]), body["total"]), (100, 101))
+
+
+# ---------------------------------------------------------------------------
+# 대시보드
+# ---------------------------------------------------------------------------
+
+
+class DashboardEmptyTests(LedgerCase):
+    def test_no_trades_means_null_sums_not_zero(self):
+        body = self.dashboard()
+        self.assertEqual(body["range"], {"from": None, "to": None, "first_date": None, "last_date": None})
+        self.assertEqual(
+            body["totals"],
+            {"trades": 0, "buy_count": 0, "sell_count": 0, "instruments": 0, "buy_amount": None,
+             "sell_amount": None, "realized_pnl": None, "unconfirmed": 0, "missing_amount": 0, "missing_pnl": 0},
+        )
+        for key in ("by_month", "by_date", "by_instrument", "recent"):
+            self.assertEqual(body[key], [], key)
+        self.assertEqual(body["assets"], {"total": 0, "undated": 0, "needs_review": 0, "analysis_pending": 0})
+
+    def test_assets_block_matches_photo_stats(self):
+        self.make_asset(dates=["2026-02-02"], status="confirmed")
+        self.make_asset()
+        stats = self.get_json("/api/stats")
+        assets = self.dashboard()["assets"]
+        self.assertEqual(
+            (assets["total"], assets["undated"], assets["needs_review"], assets["analysis_pending"]),
+            (stats["assets"], stats["undated"], stats["needs_review"], 0),
+        )
+        self.assertEqual(self.dashboard()["totals"]["trades"], 0, "사진만으로 거래가 생겼습니다.")
+
+
+class DashboardTests(LedgerCase):
+    """지어낸 거래 6건. 기대값은 계약 규칙으로 손 계산했다.
+
+    T1 01-31 기아   buy  수량2 금액200
+    T2 02-01 기아   sell 수량1 금액150 손익+50
+    T3 02-01 현대차 buy  수량3 금액null  (needs_review)
+    T4 02-15 (없음) sell 수량5 금액500 손익-30
+    T5 03-01 현대차 sell 수량1 금액20  손익null
+    T6 03-01 기아   buy  수량1 금액0
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.t1 = self.trade(date="2026-01-31", side="buy", instrument="기아", quantity=2, price=100, amount=200)
+        self.t2 = self.trade(date="2026-02-01", side="sell", instrument="기아", quantity=1, price=150, amount=150,
+                             realized_pnl=50)
+        self.t3 = self.trade(date="2026-02-01", side="buy", instrument="현대차", quantity=3, price=10,
+                             status="needs_review")
+        self.t4 = self.trade(date="2026-02-15", side="sell", quantity=5, price=100, amount=500, realized_pnl=-30)
+        self.t5 = self.trade(date="2026-03-01", side="sell", instrument="현대차", quantity=1, amount=20)
+        self.t6 = self.trade(date="2026-03-01", side="buy", instrument="기아", quantity=1, amount=0)
+
+    def test_totals_skip_nulls_and_report_missing(self):
+        body = self.dashboard()
+        self.assertEqual(body["range"], {"from": None, "to": None, "first_date": "2026-01-31", "last_date": "2026-03-01"})
+        self.assertEqual(
+            body["totals"],
+            {"trades": 6, "buy_count": 3, "sell_count": 3, "instruments": 2, "buy_amount": 200, "sell_amount": 670,
+             "realized_pnl": 20, "unconfirmed": 1, "missing_amount": 1, "missing_pnl": 1},
+        )
+
+    def test_by_month_and_by_date(self):
+        body = self.dashboard()
+        self.assertEqual(body["by_month"], [
+            {"month": "2026-01", "trades": 1, "buy_amount": 200, "sell_amount": None, "realized_pnl": None},
+            {"month": "2026-02", "trades": 3, "buy_amount": None, "sell_amount": 650, "realized_pnl": 20},
+            {"month": "2026-03", "trades": 2, "buy_amount": 0, "sell_amount": 20, "realized_pnl": None},
+        ])
+        self.assertEqual(body["by_date"], [
+            {"date": "2026-01-31", "trades": 1, "buy_amount": 200, "sell_amount": None, "realized_pnl": None},
+            {"date": "2026-02-01", "trades": 2, "buy_amount": None, "sell_amount": 150, "realized_pnl": 50},
+            {"date": "2026-02-15", "trades": 1, "buy_amount": None, "sell_amount": 500, "realized_pnl": -30},
+            {"date": "2026-03-01", "trades": 2, "buy_amount": 0, "sell_amount": 20, "realized_pnl": None},
+        ])
+
+    def test_by_instrument_with_null_group_last(self):
+        self.assertEqual(self.dashboard()["by_instrument"], [
+            {"name": "기아", "trades": 3, "buy_quantity": 3, "buy_amount": 200, "sell_quantity": 1,
+             "sell_amount": 150, "realized_pnl": 50, "last_date": "2026-03-01"},
+            {"name": "현대차", "trades": 2, "buy_quantity": 3, "buy_amount": None, "sell_quantity": 1,
+             "sell_amount": 20, "realized_pnl": None, "last_date": "2026-03-01"},
+            {"name": None, "trades": 1, "buy_quantity": None, "buy_amount": None, "sell_quantity": 5,
+             "sell_amount": 500, "realized_pnl": -30, "last_date": "2026-02-15"},
+        ])
+
+    def test_recent_uses_trade_list_order(self):
+        recent = self.dashboard()["recent"]
+        self.assertEqual([t["id"] for t in recent],
+                         [t["id"] for t in (self.t6, self.t5, self.t4, self.t3, self.t2, self.t1)])
+        for index in range(6):
+            self.trade(date="2025-12-01", side="buy", quantity=index + 1)
+        self.assertEqual(len(self.dashboard()["recent"]), 10)
+
+    def test_scope_confirmed(self):
+        body = self.dashboard(scope="confirmed")
+        totals = body["totals"]
+        self.assertEqual(
+            totals,
+            {"trades": 5, "buy_count": 2, "sell_count": 3, "instruments": 2, "buy_amount": 200, "sell_amount": 670,
+             "realized_pnl": 20, "unconfirmed": 1, "missing_amount": 0, "missing_pnl": 1},
+        )
+        self.assertEqual(body["by_month"][1],
+                         {"month": "2026-02", "trades": 2, "buy_amount": None, "sell_amount": 650, "realized_pnl": 20})
+        self.assertNotIn(self.t3["id"], [t["id"] for t in body["recent"]])
+        self.assertEqual(self.dashboard(scope="all")["totals"]["trades"], 6)
+
+    def test_period_includes_both_ends(self):
+        body = self.dashboard(from_="2026-02-01", to="2026-02-15")
+        self.assertEqual(body["range"],
+                         {"from": "2026-02-01", "to": "2026-02-15", "first_date": "2026-01-31", "last_date": "2026-03-01"})
+        self.assertEqual(
+            body["totals"],
+            {"trades": 3, "buy_count": 1, "sell_count": 2, "instruments": 2, "buy_amount": None, "sell_amount": 650,
+             "realized_pnl": 20, "unconfirmed": 1, "missing_amount": 1, "missing_pnl": 0},
+        )
+        self.assertEqual([row["date"] for row in body["by_date"]], ["2026-02-01", "2026-02-15"])
+        self.assertEqual([t["id"] for t in body["recent"]], [t["id"] for t in (self.t4, self.t3, self.t2)])
+
+    def test_month_boundaries_and_zero_versus_null(self):
+        january = self.dashboard(from_="2026-01-31", to="2026-01-31")
+        self.assertEqual(january["totals"]["trades"], 1)
+        self.assertEqual(january["by_month"], [
+            {"month": "2026-01", "trades": 1, "buy_amount": 200, "sell_amount": None, "realized_pnl": None},
+        ])
+        march = self.dashboard(from_="2026-03-01")
+        self.assertEqual(
+            {k: march["totals"][k] for k in ("trades", "buy_amount", "sell_amount", "realized_pnl", "missing_pnl")},
+            {"trades": 2, "buy_amount": 0, "sell_amount": 20, "realized_pnl": None, "missing_pnl": 1},
+        )
+        nothing = self.dashboard(from_="2026-04-01")
+        self.assertEqual((nothing["totals"]["trades"], nothing["totals"]["buy_amount"], nothing["by_month"]), (0, None, []))
+        self.assertEqual((nothing["range"]["first_date"], nothing["range"]["last_date"]), ("2026-01-31", "2026-03-01"))
+        self.assertEqual(self.dashboard(from_="2026-02-02", to="2026-02-28")["totals"]["unconfirmed"], 0)
+
+    def test_dashboard_follows_edits(self):
+        self.assertEqual(self.patch_trade(self.t3["id"], {"amount": 30}).status_code, 200)
+        totals = self.dashboard()["totals"]
+        self.assertEqual((totals["buy_amount"], totals["missing_amount"]), (230, 0))
+        self.assertEqual(self.client.post("/api/trades/confirm", json={"ids": [self.t3["id"]]}).json(), {"updated": 1})
+        self.assertEqual(self.dashboard()["totals"]["unconfirmed"], 0)
+        self.assertEqual(self.client.delete(f"/api/trades/{self.t4['id']}").status_code, 200)
+        body = self.dashboard()
+        self.assertEqual((body["totals"]["realized_pnl"], body["totals"]["sell_count"]), (50, 2))
+        self.assertNotIn(None, [row["name"] for row in body["by_instrument"]])
+
+    def test_profit_summary_photos_are_not_added(self):
+        self.make_asset(kind="profit", text="총실현손익 999", dates=["2026-02-01"], status="confirmed")
+        self.assertEqual(self.dashboard()["totals"]["realized_pnl"], 20)
+
+    def test_invalid_query_is_422(self):
+        for params in ({"from": "2026-02-30"}, {"to": "2026/03/01"}, {"scope": "auto"}, {"scope": "CONFIRMED"}):
+            with self.subTest(str(params)):
+                self.assert_error(self.client.get("/api/dashboard", params=params), 422, str(params))
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()
