@@ -143,7 +143,7 @@ class PatchRulesTests(MoaTestCase):
     def test_every_enum_value_is_accepted(self):
         for field, values in (
             ("kind", ("trade", "holdings", "profit", "memo", "other")),
-            ("side", ("buy", "sell", "none")),
+            ("side", ("buy", "sell", "both", "none")),
             ("status", ("confirmed", "needs_review")),
         ):
             for value in values:
@@ -332,9 +332,28 @@ class NameNormalizationTests(MoaTestCase):
         """A14: 같은 요청 안에서는 먼저 나온 표기를 쓴다."""
         for field, endpoint in self.FIELDS:
             with self.subTest(field):
-                asset = self.make_asset(**{field: ["Kodex", "KODEX", " kodex ", "기아", "기아", " 기아 "]})
+                asset = self.make_asset(**{field: ["Kodex", "KODEX", " kodex ", "Ko dex", "기아", "기아", " 기 아 "]})
                 self.assertCountEqual(asset[field], ["Kodex", "기아"])
                 self.assertCountEqual(self.names(endpoint), [("Kodex", 1), ("기아", 1)])
+
+    def test_space_variants_link_to_the_first_stored_spelling(self):
+        """계약 5f50bb0: 같은 이름인지 비교할 때 대소문자와 모든 공백을 무시한다(실자료 D-1)."""
+        for field, endpoint, first, variants in (
+            ("instruments", "/api/instruments", "KODEX 200", ["KODEX200", "kodex  200", "K O D E X 2 0 0"]),
+            ("instruments", "/api/instruments", "삼성전자", ["삼성 전자", " 삼 성 전 자 "]),
+            ("tags", "/api/tags", "분할 매수", ["분할매수", "분할   매수"]),
+        ):
+            with self.subTest(first):
+                self.assertEqual(self.make_asset(**{field: [first]})[field], [first])
+                for variant in variants:
+                    self.assertEqual(self.make_asset(**{field: [variant]})[field], [first], variant)
+                uploaded = self.upload_one(metadata={field: [variants[0]]})
+                self.assertEqual(uploaded[field], [first])
+                self.assertIn((first, len(variants) + 2), self.names(endpoint))
+                names = [name for name, _ in self.names(endpoint)]
+                for variant in variants:
+                    if variant.strip() != first:
+                        self.assertNotIn(" ".join(variant.split()), names, "공백만 다른 이름이 따로 생겼습니다.")
 
     def test_thirty_names_are_allowed_and_thirty_one_are_not(self):
         names = distinct_names(31)

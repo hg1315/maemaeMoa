@@ -198,7 +198,7 @@ class InstrumentListTests(MoaTestCase):
                 self.assertEqual(self.search(instrument=name)["total"], count)
 
     def test_same_instrument_twice_on_one_asset_counts_once(self):
-        asset = self.make_asset(dates=["2026-07-01"], instruments=["NAVER", "naver", " Naver "])
+        asset = self.make_asset(dates=["2026-07-01"], instruments=["NAVER", "naver", " Naver ", "NA VER"])
         self.assertEqual(asset["instruments"], ["NAVER"])
         self.assertIn(("NAVER", 2, "2026-07-01"), self.items())
 

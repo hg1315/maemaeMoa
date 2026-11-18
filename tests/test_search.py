@@ -228,6 +228,9 @@ class ExactFilterTests(MoaTestCase):
             ("naver", [self.c]),
             ("Naver", [self.c]),
             ("  nAvEr ", [self.c]),
+            ("삼성 전자", [self.a, self.c]),     # 공백을 무시한다(계약 5f50bb0)
+            ("삼성전 자", [self.a, self.c]),
+            ("N A V E R", [self.c]),
             ("삼성", []),
             ("성전자", []),
             ("NAVE", []),
@@ -242,6 +245,9 @@ class ExactFilterTests(MoaTestCase):
             ("분할매수", [self.a]),
             ("분할매수 계획", [self.b]),
             ("분할매수   계획", [self.b]),
+            ("분할매수계획", [self.b]),
+            ("분할 매수", [self.a]),
+            ("E T F", [self.c]),
             ("ETF", [self.c]),
             ("etf", [self.c]),
             (" Etf ", [self.c]),
@@ -305,11 +311,39 @@ class ExactFilterTests(MoaTestCase):
 
     def test_unknown_enum_values_are_422(self):
         for params in (
-            {"kind": "stock"}, {"kind": "trades"}, {"side": "hold"}, {"side": "both"},
+            {"kind": "stock"}, {"kind": "trades"}, {"side": "hold"}, {"side": "BOTH"}, {"side": "buy,sell"},
             {"status": "done"}, {"status": "dated"}, {"status": "all"},
         ):
             with self.subTest(str(params)):
                 self.assert_error(self.client.get("/api/assets", params=params), 422, str(params))
+
+
+class SideFilterTests(MoaTestCase):
+    """계약 5f50bb0: side=buy는 buy와 both, sell은 sell과 both, both는 both만, none은 none만."""
+
+    def setUp(self):
+        super().setUp()
+        self.buy = self.make_asset(kind="trade", side="buy", dates=["2026-02-02"])
+        self.sell = self.make_asset(kind="trade", side="sell", dates=["2026-02-03"])
+        self.both = self.make_asset(kind="trade", side="both", dates=["2026-02-04"], instruments=["KODEX 200"])
+        self.none = self.make_asset(kind="trade")
+        self.memo = self.make_asset(kind="memo")
+
+    def test_side_filter_with_both(self):
+        for value, expected in (
+            ("buy", [self.buy, self.both]),
+            ("sell", [self.sell, self.both]),
+            ("both", [self.both]),
+            ("none", [self.none, self.memo]),
+        ):
+            with self.subTest(value):
+                self.assert_found(expected, side=value)
+
+    def test_both_combines_with_other_filters(self):
+        self.assert_found([self.both], side="sell", instrument="kodex200")
+        self.assert_found([self.buy, self.both], side="buy", from_="2026-02-01", to="2026-02-28")
+        self.assert_found([self.both], side="buy", date="2026-02-04")
+        self.assert_found([], side="both", kind="memo")
 
 
 class SortTests(MoaTestCase):

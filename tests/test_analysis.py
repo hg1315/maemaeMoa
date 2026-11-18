@@ -423,10 +423,14 @@ class InstrumentRuleTests(AnalysisCase):
         self.assertNotIn("가상의없는회사", names)
 
     def test_spelling_already_in_the_database_wins(self):
-        self.seed_names("naver")
+        self.seed_names("naver", "KODEX200")
         asset = self.analyzed("NAVER 매수")
         self.assertEqual(asset["analysis"]["suggested"]["instruments"], ["naver"])
         self.assertEqual(asset["instruments"], ["naver"])
+        # 공백만 다른 표기도 DB의 표기를 쓴다(계약 5f50bb0)
+        asset = self.analyzed("KODEX 200 매수")
+        self.assertEqual(asset["analysis"]["suggested"]["instruments"], ["KODEX200"])
+        self.assertEqual(asset["instruments"], ["KODEX200"])
 
 
 class KindSideRuleTests(AnalysisCase):
@@ -438,7 +442,7 @@ class KindSideRuleTests(AnalysisCase):
         ("보유 화면의 매수 낱말", "보유\n매수", "holdings", "none"),
         ("체결 매수", "체결 내역\n매수", "trade", "buy"),
         ("거래내역 매도", "거래내역\n매도", "trade", "sell"),
-        ("매수·매도가 함께", "체결\n매수\n매도", "trade", "none"),
+        ("매수·매도가 함께", "체결\n매수\n매도", "trade", "both"),  # 계약 5f50bb0
         ("구분 없는 체결", "체결 내역", "trade", "none"),
         ("판정할 수 없음", "안녕하세요 메모", "other", "none"),
     ]
