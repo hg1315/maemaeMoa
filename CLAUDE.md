@@ -1,0 +1,36 @@
+# 매매모아 (Claude 팀)
+
+국내 주식 거래 캡처를 날짜별·종목별로 모아 보고 검색하는 개인용 모바일 웹앱. Codex+Copilot 팀이 만든 `D:\project\maemae-moa`를 같은 설계에서 Claude 에이전트 팀으로 다시 구현한 저장소다.
+
+## 범위
+
+1~3단계만: 로그인, 캡처 원본·썸네일 보관과 메타데이터, 날짜별·종목별 조회와 검색. AI·OCR, 거래 원장·손익 계산, 로고, NAS·Vercel 배포는 하지 않는다.
+
+공통 계약은 `docs/api-contract.md`. 구현과 계약이 다르면 계약이 기준이고, 계약이 틀렸으면 Lead가 계약을 고친다.
+
+## 팀
+
+| 역할 | 정의 | 소유 |
+|---|---|---|
+| Lead | 메인 Claude Code 세션 | 계약, 루트 설정, `docs/`, `tools/`, 통합, Git |
+| Frontend | `.claude/agents/moa-frontend.md` | `web/` |
+| Backend | `.claude/agents/moa-backend.md` | `app/` |
+| Reviewer | `.claude/agents/moa-reviewer.md` | `tests/`, `docs/review.md` |
+
+세 담당은 Herdr `매매모아 Claude` 탭의 Claude Code 세션이다(`claude --agent moa-frontend` 등). 각자 `D:\project\maemae-moa-claude-worktrees\{mobile,server,review}` worktree의 `work/mobile`, `work/server`, `work/review` 브랜치에서 자기 소유 파일만 고치고 커밋한다. `main` 병합과 통합 검증은 Lead가 한다. worktree의 `.venv`는 메인 저장소 가상환경으로 연결된 폴더다. 작업 지시는 `docs/tasks/`에 둔다.
+
+## 규칙
+
+- 실제 캡처(`D:\Downloads\주식캡처`), 계정 정보, `data/`는 Git과 외부 서비스에 넣지 않는다. 원본 폴더는 읽기만 한다.
+- 화면과 테스트 데이터에 가짜 금융 수치를 넣지 않는다.
+- 다른 프로젝트 폴더와 NAS 설정은 건드리지 않는다.
+- 사용자에게 보이는 문구는 한국어.
+
+## 명령
+
+```powershell
+.\setup.ps1                                              # 가상환경과 의존성
+.\start.ps1                                              # http://localhost:8765
+.\.venv\Scripts\python.exe -m unittest discover -s tests # 계약 테스트
+node --check web/app.js
+```
