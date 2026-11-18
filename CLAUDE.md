@@ -18,7 +18,7 @@
 | Reviewer | `.claude/agents/moa-reviewer.md` | `tests/`, `docs/review.md` |
 | NAS | `.claude/agents/moa-nas.md` | `docs/nas-deploy.md`, `deploy/` |
 
-담당들은 Herdr `매매모아 Claude` 탭의 Claude Code 세션이다(`claude --agent moa-frontend` 등). 각자 `D:\project\maemae-moa-claude-worktrees\{mobile,server,review}` worktree의 `work/mobile`, `work/server`, `work/review` 브랜치에서 자기 소유 파일만 고치고 커밋한다. `main` 병합과 통합 검증은 Lead가 한다. worktree의 `.venv`는 메인 저장소 가상환경으로 연결된 폴더다. 작업 지시는 `docs/tasks/`에 둔다.
+담당들은 Herdr `매매모아 Claude` 탭의 Claude Code 세션이다(`claude --agent moa-frontend` 등). 각자 `D:\project\maemae-moa-claude-worktrees\{mobile,server,review,nas}` worktree의 `work/mobile`, `work/server`, `work/review`, `work/nas` 브랜치에서 자기 소유 파일만 고치고 커밋한다. `main` 병합과 통합 검증은 Lead가 한다. worktree의 `.venv`는 메인 저장소 가상환경으로 연결된 폴더다. 작업 지시는 `docs/tasks/`에 둔다.
 
 ## 규칙
 
