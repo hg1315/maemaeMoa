@@ -3,13 +3,16 @@
 // - 진행 상황은 해당 행의 글자·진행 막대만 바꾼다. 목록을 다시 그리지 않으므로
 //   다른 행에서 입력 중인 폼이 닫히거나 포커스를 잃지 않는다.
 // - 401이 나면 그 장을 다시 '대기'로 돌리고 멈춘다. 다시 로그인하면 이어서 올린다.
+// - 자동 인식: 저장된 사진의 analysis가 pending·running이면 그 사진만 간격을 늘려 가며 다시 읽는다.
+//   끝나거나, 행을 빼거나, 로그아웃하거나, 10분이 지나면 멈춘다. 대기열은 화면을 옮겨도 남으므로
+//   다른 화면에 있는 동안에도 가장 긴 간격으로 계속 읽고, 브라우저 탭이 숨겨지면 쉰다.
 
 import { h } from './dom.js';
-import { uploadFile } from './api.js';
+import { api, uploadFile } from './api.js';
 import { bumpData } from './state.js';
-import { listEditor, metaForm } from './components.js';
+import { assetSummary, confirmButton, listEditor, metaForm } from './components.js';
 import { assetHash, formatBytes, thumbUrl } from './format.js';
-import { formatDateWeekday } from './dates.js';
+import { analysisLine, analysisOf, isAnalyzing } from './analysis.js';
 
 // 서버 제한(파일당 15MB)을 넘는 것이 분명한 파일만 미리 막는다. 형식은 서버가 판정한다.
 const MAX_BYTES = 15 * 1024 * 1024;
@@ -44,20 +47,21 @@ function metaSummary(meta) {
   return parts.join(' · ');
 }
 
-function infoText(item) {
-  if (item.asset && (item.state === 'done' || item.state === 'duplicate')) {
-    const asset = item.asset;
-    const dates = Array.isArray(asset.dates) ? asset.dates : [];
-    const instruments = Array.isArray(asset.instruments) ? asset.instruments : [];
-    const parts = [];
-    parts.push(dates.length ? dates.map(formatDateWeekday).join(' · ') : '기록 날짜 없음');
-    if (instruments.length) parts.push(instruments.join(' · '));
-    return parts.join(' / ');
+function stored(item) {
+  return Boolean(item.asset) && (item.state === 'done' || item.state === 'duplicate');
+}
+
+/** 행의 요약 줄. 저장된 사진이면 날짜·종목·유형(자동 표시 포함), 아니면 파일 크기. */
+function infoNodes(item) {
+  if (stored(item)) {
+    // 인식이 끝나기 전에는 아직 비어 있는 값을 '없음'으로 단정하지 않는다.
+    if (isAnalyzing(item.asset)) return [];
+    return assetSummary(item.asset);
   }
   const parts = [formatBytes(item.file.size)];
   const summary = metaSummary(item.meta);
   if (summary) parts.push(`함께 저장: ${summary}`);
-  return parts.filter(Boolean).join(' · ');
+  return [parts.filter(Boolean).join(' · ')];
 }
 
 function statusText(item) {
@@ -75,25 +79,56 @@ function statusText(item) {
   }
 }
 
+function analysisText(item) {
+  if (!stored(item)) return '';
+  if (item.confirmed) return '확인했습니다.';
+  if (item.watchNote) return item.watchNote;
+  return analysisLine(item.asset);
+}
+
+function renderConfirm(item) {
+  const e = item.els;
+  const show = stored(item) && !item.confirmed && item.asset.status === 'needs_review' && !isAnalyzing(item.asset);
+  if (!show) {
+    e.confirmBox.replaceChildren();
+    return;
+  }
+  e.confirmBox.replaceChildren(
+    confirmButton(item.asset, {
+      onDone: (updated) => {
+        item.asset = updated;
+        item.confirmed = true;
+        if (item.form) item.form.refresh(updated);
+        updateRow(item);
+        if (e.openLink.isConnected) e.openLink.focus();
+      },
+    }),
+  );
+}
+
 /** 한 행의 상태 표시만 고친다. 행 안의 폼과 다른 행은 건드리지 않는다. */
 function updateRow(item) {
   const e = item.els;
   const state = item.state;
-  const finished = state === 'done' || state === 'duplicate';
+  const finished = stored(item);
+  const analysis = finished ? analysisOf(item.asset) : null;
   item.row.dataset.state = state;
+  item.row.dataset.analysis = analysis ? analysis.state : '';
   e.status.textContent = statusText(item);
-  e.info.textContent = infoText(item);
+  e.info.replaceChildren(...infoNodes(item));
+  e.analysis.textContent = analysisText(item);
   e.bar.hidden = state !== 'uploading';
   e.percent.hidden = state !== 'uploading';
   e.cancelBtn.hidden = state !== 'uploading';
   e.removeBtn.hidden = state === 'uploading';
   e.retryBtn.hidden = !(state === 'error' && !item.final);
-  e.openLink.hidden = !(finished && item.asset);
+  e.openLink.hidden = !finished;
   e.editBtn.hidden = !(state === 'done' && item.asset);
-  if (finished && item.asset) {
+  if (finished) {
     e.openLink.setAttribute('href', assetHash(item.asset.id));
     e.openLink.textContent = state === 'duplicate' ? '기존 사진 열기' : '사진 열기';
   }
+  renderConfirm(item);
 }
 
 function setProgress(item, loaded, total) {
@@ -113,7 +148,7 @@ function toggleForm(item) {
       compact: true,
       onSaved: (updated) => {
         item.asset = updated;
-        e.info.textContent = infoText(item);
+        updateRow(item);
       },
     });
     e.formBox.append(item.form.el);
@@ -144,8 +179,10 @@ function buildRow(item) {
     thumb,
     status: h('p', { class: 'q-status', role: 'status' }),
     info: h('p', { class: 'q-info' }),
+    analysis: h('p', { class: 'q-analysis', role: 'status' }),
     bar: h('progress', { class: 'q-bar', max: 100, value: 0, 'aria-label': '올리기 진행률' }),
     percent: h('span', { class: 'q-percent', 'aria-hidden': 'true' }, '0%'),
+    confirmBox: h('span', { class: 'q-confirm' }),
     openLink: h('a', { class: 'btn btn-small', href: '#/upload' }, '사진 열기'),
     editBtn: h(
       'button',
@@ -169,11 +206,136 @@ function buildRow(item) {
       e.info,
       h('div', { class: 'q-progress' }, e.bar, e.percent),
       e.status,
-      h('div', { class: 'q-actions' }, e.openLink, e.editBtn, e.retryBtn, e.cancelBtn, e.removeBtn),
+      e.analysis,
+      h('div', { class: 'q-actions' }, e.confirmBox, e.openLink, e.editBtn, e.retryBtn, e.cancelBtn, e.removeBtn),
     ),
     e.formBox,
   );
   updateRow(item);
+}
+
+// ---------- 자동 인식 결과 기다리기 ----------
+
+const WATCH_FIRST = 1500;
+const WATCH_MAX = 10000;
+const WATCH_LIMIT = 10 * 60 * 1000;
+const WATCH_BATCH = 4;
+const watching = [];
+let watchTimer = null;
+let watchDelay = WATCH_FIRST;
+let watchBusy = false;
+
+function uploadVisible() {
+  return Boolean(ui) && !ui.root.closest('[hidden]');
+}
+
+function watch(item) {
+  if (!stored(item) || !isAnalyzing(item.asset) || watching.includes(item)) return;
+  item.watchSince = Date.now();
+  item.watchNote = '';
+  watching.push(item);
+  watchDelay = WATCH_FIRST;
+  if (watchTimer) {
+    clearTimeout(watchTimer);
+    watchTimer = null;
+  }
+  scheduleWatch();
+}
+
+function unwatch(item) {
+  const index = watching.indexOf(item);
+  if (index >= 0) watching.splice(index, 1);
+}
+
+function scheduleWatch() {
+  if (watchTimer || watchBusy || paused || !watching.length) return;
+  // 올리기 화면이 아니면 가장 긴 간격으로만 읽는다.
+  const delay = uploadVisible() ? watchDelay : WATCH_MAX;
+  watchTimer = setTimeout(watchTick, delay);
+}
+
+function onVisible() {
+  if (document.hidden) return;
+  document.removeEventListener('visibilitychange', onVisible);
+  scheduleWatch();
+}
+
+/** 인식 결과를 행에 반영한다. 상태가 바뀌었으면 true. */
+function applyAsset(item, asset) {
+  const before = analysisOf(item.asset);
+  item.asset = asset;
+  if (item.form) item.form.refresh(asset);
+  const after = analysisOf(asset);
+  const changed = (before && before.state) !== (after && after.state);
+  if (!isAnalyzing(asset)) {
+    unwatch(item);
+    // 자동으로 채운 값이 달력·종목·통계에 보이도록 다른 화면의 캐시를 비운다.
+    if (changed) bumpData();
+  }
+  updateRow(item);
+  if (changed) notify();
+  return changed;
+}
+
+async function watchTick() {
+  watchTimer = null;
+  if (paused || !watching.length) return;
+  if (document.hidden) {
+    document.addEventListener('visibilitychange', onVisible);
+    return;
+  }
+  watchBusy = true;
+  let changed = false;
+  const batch = watching.slice(0, WATCH_BATCH);
+  try {
+    for (const item of batch) {
+      if (paused) break;
+      if (item.removed || !watching.includes(item)) continue;
+      if (Date.now() - item.watchSince > WATCH_LIMIT) {
+        unwatch(item);
+        item.watchNote = '인식 결과를 아직 받지 못했습니다. 사진을 열어 확인하세요.';
+        updateRow(item);
+        continue;
+      }
+      try {
+        const asset = await api.getAsset(item.asset.id);
+        if (item.removed) continue;
+        changed = applyAsset(item, asset) || changed;
+      } catch (err) {
+        if (err.status === 401) {
+          // 로그인 화면은 api.js가 띄운다. 다시 로그인하면 resumeUploads()가 이어서 읽는다.
+          paused = true;
+          refreshWaiting();
+          notify();
+          break;
+        }
+        if (err.status === 404) {
+          unwatch(item);
+          item.watchNote = '이 사진은 삭제되었습니다.';
+          updateRow(item);
+        }
+        // 그 밖의 오류는 다음 차례에 다시 읽는다.
+      }
+    }
+  } finally {
+    watchBusy = false;
+  }
+  // 읽은 행은 뒤로 보내 다른 행도 차례가 오게 한다.
+  for (const item of batch) {
+    if (watching.includes(item)) {
+      unwatch(item);
+      watching.push(item);
+    }
+  }
+  watchDelay = changed ? WATCH_FIRST : Math.min(WATCH_MAX, Math.round(watchDelay * 1.4));
+  scheduleWatch();
+}
+
+function stopWatching() {
+  if (watchTimer) clearTimeout(watchTimer);
+  watchTimer = null;
+  watching.length = 0;
+  document.removeEventListener('visibilitychange', onVisible);
 }
 
 // ---------- 대기열 ----------
@@ -187,6 +349,8 @@ function notify() {
     if (counts.done) parts.push(`완료 ${counts.done}`);
     if (counts.duplicate) parts.push(`중복 ${counts.duplicate}`);
     if (counts.error) parts.push(`오류 ${counts.error}`);
+    const analyzing = items.filter((item) => stored(item) && isAnalyzing(item.asset)).length;
+    if (analyzing) parts.push(`인식 중 ${analyzing}`);
     ui.summary.textContent = items.length ? parts.join(' · ') : '아직 고른 사진이 없습니다.';
     ui.clearBtn.hidden = counts.done + counts.duplicate === 0;
     ui.retryAllBtn.hidden = !items.some((item) => item.state === 'error' && !item.final);
@@ -245,7 +409,7 @@ async function uploadOne(item) {
   }
 
   if (item.removed) return;
-  if (item.asset && (item.state === 'done' || item.state === 'duplicate')) {
+  if (stored(item)) {
     // 미리보기(원본 크기 blob)를 서버 썸네일로 바꿔 메모리를 돌려준다.
     item.els.thumb.classList.remove('is-broken');
     item.els.thumb.src = thumbUrl(item.asset);
@@ -254,6 +418,7 @@ async function uploadOne(item) {
   updateRow(item);
   if (paused) refreshWaiting();
   if (item.state === 'done') bumpData();
+  watch(item);
 }
 
 async function pump() {
@@ -302,6 +467,7 @@ function removeItem(item) {
   if (index < 0) return;
   items.splice(index, 1);
   item.removed = true;
+  unwatch(item);
   releasePreview(item);
   item.row.remove();
   resume();
@@ -322,10 +488,13 @@ function addFiles(fileList) {
       message: '',
       final: false,
       removed: false,
+      confirmed: false,
       asset: null,
       xhr: null,
       form: null,
       previewUrl: null,
+      watchSince: 0,
+      watchNote: '',
       row: null,
       els: null,
     };
@@ -407,19 +576,21 @@ export function initUpload(container) {
     h(
       'p',
       { class: 'hint' },
-      '여기에 넣은 날짜·종목·태그를 지금부터 고르는 사진에 같이 저장합니다. 이미 등록된 사진에는 적용하지 않습니다.',
+      '여기에 넣은 날짜·종목·태그를 지금부터 고르는 사진에 같이 저장합니다. 이미 등록된 사진에는 적용하지 않습니다. 자동 인식은 여기서 비워 둔 항목만 채웁니다.',
     ),
     dates.el,
     instruments.el,
     tags.el,
   );
 
+  const ocr = h('p', { class: 'hint ocr-line', role: 'status' });
   const drop = h(
     'div',
     { class: 'dropzone' },
     pickBtn,
     fileInput,
     h('p', { class: 'hint' }, '여러 장을 한 번에 고를 수 있습니다. JPEG·PNG·WebP, 한 장에 15MB까지.'),
+    ocr,
   );
   drop.addEventListener('dragover', (event) => {
     event.preventDefault();
@@ -455,38 +626,77 @@ export function initUpload(container) {
     }
   });
 
-  ui = { summary, notice, list, retryAllBtn, clearBtn, common, dates, instruments, tags };
-
-  container.replaceChildren(
+  const root = h(
+    'section',
+    { class: 'view' },
+    h('h1', { class: 'view-title' }, '기록 올리기'),
+    drop,
+    common,
     h(
       'section',
-      { class: 'view' },
-      h('h1', { class: 'view-title' }, '기록 올리기'),
-      drop,
-      common,
-      h(
-        'section',
-        { class: 'queue' },
-        h('h2', { class: 'section-title' }, '올리기 목록'),
-        summary,
-        notice,
-        h('div', { class: 'queue-actions' }, retryAllBtn, clearBtn),
-        list,
-      ),
+      { class: 'queue' },
+      h('h2', { class: 'section-title' }, '올리기 목록'),
+      summary,
+      notice,
+      h('div', { class: 'queue-actions' }, retryAllBtn, clearBtn),
+      list,
     ),
   );
+  ui = { root, summary, notice, list, retryAllBtn, clearBtn, common, dates, instruments, tags, ocr };
+
+  container.replaceChildren(root);
   notify();
 }
 
-/** 다시 로그인한 뒤: 멈췄던 대기열을 이어서 올린다. */
+let ocrToken = 0;
+
+/**
+ * 올리기 화면을 보여 줄 때 부른다. 자동 인식을 쓸 수 있는지 한 줄로 알린다.
+ * 구버전 서버(엔드포인트 없음)나 오류면 아무것도 보이지 않는다.
+ */
+export async function showUploadScreen() {
+  if (!ui) return;
+  ocrToken += 1;
+  const token = ocrToken;
+  // 다른 화면에 있는 동안 늘려 둔 간격을 줄인다.
+  if (watching.length && !paused) {
+    watchDelay = WATCH_FIRST;
+    if (watchTimer) {
+      clearTimeout(watchTimer);
+      watchTimer = null;
+    }
+    scheduleWatch();
+  }
+  let status;
+  try {
+    status = await api.analysisStatus();
+  } catch {
+    status = null;
+  }
+  if (token !== ocrToken || !ui) return;
+  let text = '';
+  if (status && status.enabled === false) {
+    const reason = typeof status.reason === 'string' && status.reason.trim() ? ` (${status.reason.trim()})` : '';
+    text = `자동 인식을 쓸 수 없습니다${reason}. 사진은 그대로 올라가고, 정보는 직접 입력하면 됩니다.`;
+  } else if (status && status.enabled === true) {
+    text = '올리면 서버에서 글자를 읽어 날짜·종목·유형을 자동으로 채웁니다. 사진은 외부로 보내지 않습니다.';
+  }
+  ui.ocr.textContent = text;
+  ui.ocr.classList.toggle('is-off', Boolean(status && status.enabled === false));
+}
+
+/** 다시 로그인한 뒤: 멈췄던 대기열을 이어서 올리고, 인식 결과도 다시 읽는다. */
 export function resumeUploads() {
   paused = false;
   refreshWaiting();
   resume();
+  watchDelay = WATCH_FIRST;
+  scheduleWatch();
 }
 
 /** 로그아웃할 때: 대기열을 모두 비운다. */
 export function clearUploads() {
+  stopWatching();
   for (const item of [...items]) {
     item.removed = true;
     if (item.xhr) item.xhr.abort();
@@ -500,6 +710,7 @@ export function clearUploads() {
     ui.dates.set([]);
     ui.instruments.set([]);
     ui.tags.set([]);
+    ui.ocr.textContent = '';
   }
   notify();
 }
