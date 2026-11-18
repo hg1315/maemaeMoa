@@ -1,0 +1,72 @@
+// 열거값 한국어 이름과 표시용 변환.
+
+export const KINDS = ['trade', 'holdings', 'profit', 'memo', 'other'];
+export const SIDES = ['buy', 'sell', 'none'];
+export const STATUSES = ['needs_review', 'confirmed'];
+
+export const KIND_LABEL = {
+  trade: '거래',
+  holdings: '보유 현황',
+  profit: '손익',
+  memo: '메모',
+  other: '기타',
+};
+
+export const SIDE_LABEL = {
+  buy: '매수',
+  sell: '매도',
+  none: '해당 없음',
+};
+
+export const STATUS_LABEL = {
+  needs_review: '확인 필요',
+  confirmed: '확인됨',
+};
+
+/** 종목·태그 이름: NFC, 앞뒤 공백 제거, 연속 공백 하나로(서버 정규화와 같은 규칙). */
+export function normalizeName(value) {
+  return String(value ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+}
+
+/** 대소문자만 다른 이름을 같은 것으로 보기 위한 비교 키. */
+export function foldName(value) {
+  return normalizeName(value).toLowerCase();
+}
+
+/** 바이트 수를 읽기 쉬운 단위로. 숫자가 아니면 빈 문자열(가짜 값을 만들지 않는다). */
+export function formatBytes(size) {
+  if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) return '';
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function assetPath(asset, suffix) {
+  return `/api/assets/${encodeURIComponent(String(asset.id))}/${suffix}`;
+}
+
+// 서버가 준 URL은 같은 출처의 /api/ 경로일 때만 쓴다. 아니면 id로 직접 만든다.
+function sameOriginApi(url) {
+  return typeof url === 'string' && url.startsWith('/api/');
+}
+
+export function thumbUrl(asset) {
+  return sameOriginApi(asset.thumbnail_url) ? asset.thumbnail_url : assetPath(asset, 'thumbnail');
+}
+
+export function originalUrl(asset) {
+  return sameOriginApi(asset.original_url) ? asset.original_url : assetPath(asset, 'original');
+}
+
+export function downloadUrl(asset) {
+  const url = originalUrl(asset);
+  return `${url}${url.includes('?') ? '&' : '?'}download=1`;
+}
+
+export function assetHash(id) {
+  return `#/asset/${encodeURIComponent(String(id))}`;
+}
+
+export function assetName(asset) {
+  return asset.title || asset.filename || '이름 없는 사진';
+}
