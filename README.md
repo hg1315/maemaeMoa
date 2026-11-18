@@ -6,7 +6,7 @@
 
 ## 팀
 
-Herdr `매매모아 Claude` 탭에서 세 Claude Code 세션이 역할을 나눈다.
+Herdr `매매모아 Claude` 탭에서 네 Claude Code 세션이 역할을 나눈다. 진행 상황은 `tools/team_graph.ps1`(Team Graph 패널)로 본다.
 
 | 역할 | Herdr 이름 | worktree / 브랜치 | 정의 |
 |---|---|---|---|
@@ -14,6 +14,7 @@ Herdr `매매모아 Claude` 탭에서 세 Claude Code 세션이 역할을 나눈
 | Frontend | `claude-frontend` | `maemae-moa-claude-worktrees\mobile` / `work/mobile` | `.claude/agents/moa-frontend.md` |
 | Backend | `claude-backend` | `maemae-moa-claude-worktrees\server` / `work/server` | `.claude/agents/moa-backend.md` |
 | Reviewer | `claude-reviewer` | `maemae-moa-claude-worktrees\review` / `work/review` | `.claude/agents/moa-reviewer.md` |
+| NAS | `claude-nas` | `maemae-moa-claude-worktrees\nas` / `work/nas` | `.claude/agents/moa-nas.md` |
 
 세 담당은 사용자 요청에 따라 `--dangerously-skip-permissions`로 실행한다. Herdr 0.9.5의 `config.toml`에는 에이전트 실행 인자를 정하는 항목이 없어서 시작할 때 옵션으로 넘긴다. 각 worktree의 빈 셸 패널에서:
 

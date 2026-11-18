@@ -4,7 +4,7 @@
 
 ## 범위
 
-1~3단계만: 로그인, 캡처 원본·썸네일 보관과 메타데이터, 날짜별·종목별 조회와 검색. AI·OCR, 거래 원장·손익 계산, 로고, NAS·Vercel 배포는 하지 않는다.
+1~3단계만: 로그인, 캡처 원본·썸네일 보관과 메타데이터, 날짜별·종목별 조회와 검색. AI·OCR, 거래 원장·손익 계산, 로고, Vercel 배포는 하지 않는다. NAS는 구축 방안 설계까지만 하고 실제 NAS 설정은 바꾸지 않는다.
 
 공통 계약은 `docs/api-contract.md`. 구현과 계약이 다르면 계약이 기준이고, 계약이 틀렸으면 Lead가 계약을 고친다.
 
@@ -16,12 +16,13 @@
 | Frontend | `.claude/agents/moa-frontend.md` | `web/` |
 | Backend | `.claude/agents/moa-backend.md` | `app/` |
 | Reviewer | `.claude/agents/moa-reviewer.md` | `tests/`, `docs/review.md` |
+| NAS | `.claude/agents/moa-nas.md` | `docs/nas-deploy.md`, `deploy/` |
 
-세 담당은 Herdr `매매모아 Claude` 탭의 Claude Code 세션이다(`claude --agent moa-frontend` 등). 각자 `D:\project\maemae-moa-claude-worktrees\{mobile,server,review}` worktree의 `work/mobile`, `work/server`, `work/review` 브랜치에서 자기 소유 파일만 고치고 커밋한다. `main` 병합과 통합 검증은 Lead가 한다. worktree의 `.venv`는 메인 저장소 가상환경으로 연결된 폴더다. 작업 지시는 `docs/tasks/`에 둔다.
+담당들은 Herdr `매매모아 Claude` 탭의 Claude Code 세션이다(`claude --agent moa-frontend` 등). 각자 `D:\project\maemae-moa-claude-worktrees\{mobile,server,review}` worktree의 `work/mobile`, `work/server`, `work/review` 브랜치에서 자기 소유 파일만 고치고 커밋한다. `main` 병합과 통합 검증은 Lead가 한다. worktree의 `.venv`는 메인 저장소 가상환경으로 연결된 폴더다. 작업 지시는 `docs/tasks/`에 둔다.
 
 ## 규칙
 
-- 실제 캡처(`D:\Downloads\주식캡처`), 계정 정보, `data/`는 Git과 외부 서비스에 넣지 않는다. 원본 폴더는 읽기만 한다.
+- 실제 캡처(`D:\Downloads\주식캡처`), 계정 정보, `data/`는 Git과 외부 서비스에 넣지 않는다. 원본 폴더는 읽기만 하고, 실자료 검증은 Reviewer가 `docs/tasks/R2-reviewer.md`에 따라 한다.
 - 화면과 테스트 데이터에 가짜 금융 수치를 넣지 않는다.
 - 다른 프로젝트 폴더와 NAS 설정은 건드리지 않는다.
 - 사용자에게 보이는 문구는 한국어.

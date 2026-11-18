@@ -72,10 +72,11 @@
 | Backend | `app/` | `app/main.py`가 `app`과 `create_app(data_dir=None)`을 제공. 경로는 pathlib로 저장소 기준, 데이터는 `MOA_DATA_DIR` 또는 `data/`. import만으로 데이터 폴더를 만들지 않는다. |
 | Frontend | `web/index.html`, `web/app.js`, `web/styles.css` (필요하면 `web/` 안에 모듈 추가) | 프레임워크·CDN·원격 글꼴 없음. 인라인 script/style·`style=""` 속성 없음(CSP). 사용자 문자열은 textContent로만 넣는다. |
 | Reviewer | `tests/`, `docs/review.md` | 표준 unittest + FastAPI TestClient. pytest 의존 없음. Pillow로 만든 이미지와 임시 폴더만 사용. |
+| NAS | `docs/nas-deploy.md`, `deploy/` | 설계와 배포 파일 초안. NAS 접속·설정 변경은 하지 않는다. |
 | Lead | 그 밖의 루트 파일, `docs/`, `tools/`, 통합 수정, Git | |
 
 - 서로의 파일을 고치지 않는다. 계약이 틀렸거나 모호하면 추측으로 바꾸지 말고 보고에 적는다.
-- 담당별 worktree와 브랜치: Frontend `..\maemae-moa-claude-worktrees\mobile` `work/mobile`, Backend `...\server` `work/server`, Reviewer `...\review` `work/review`. 자기 브랜치에만 커밋한다. `main` 병합은 Lead만 하고, 푸시·배포는 아무도 하지 않는다. Lead가 요청하면 `git merge main`으로 통합본을 받는다.
+- 담당별 worktree와 브랜치: Frontend `..\maemae-moa-claude-worktrees\mobile` `work/mobile`, Backend `...\server` `work/server`, Reviewer `...\review` `work/review`, NAS `...\nas` `work/nas`. 자기 브랜치에만 커밋한다. `main` 병합은 Lead만 하고, 푸시·배포는 아무도 하지 않는다. Lead가 요청하면 `git merge main`으로 통합본을 받는다.
 - 의존성은 `requirements.txt`에 이미 있는 것만 쓴다(fastapi, uvicorn, python-multipart, Pillow, httpx, tzdata). 추가가 필요하면 보고한다.
 - 보안: 비밀번호는 scrypt 또는 PBKDF2 + 무작위 salt. 기본 계정·비밀번호 없음. 최초 계정 생성 요청이 동시에 와도 소유자는 한 명.
 
