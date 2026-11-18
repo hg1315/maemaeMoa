@@ -4,6 +4,7 @@ import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
 import { isValidYmd, formatDateWeekday, formatDateTime } from './dates.js';
+import { analysisOf, autoFields, autoMark, isAnalyzing, textIsAuto, AUTO_TEXT_NOTE } from './analysis.js';
 import {
   KINDS,
   SIDES,
@@ -102,22 +103,23 @@ function selectEl(options, value) {
   );
 }
 
-function field(label, control, hint) {
+function field(label, control, hint, mark) {
   if (!control.id) control.id = uid('f');
   return h(
     'div',
     { class: 'field' },
-    h('label', { class: 'field-label', for: control.id }, label),
+    h('label', { class: 'field-label', for: control.id }, label, mark || null),
     control,
-    hint ? h('p', { class: 'field-hint' }, hint) : null,
+    hint || null,
   );
 }
 
 /**
  * 날짜·종목·태그처럼 여러 값을 넣고 빼는 편집기.
  * 값은 입력 칸의 change로 바로 들어가지 않고, '추가' 버튼(또는 Enter)으로만 들어간다.
+ * mark: 제목 옆에 붙일 노드('자동' 표시).
  */
-export function listEditor({ kind, label, values = [], max, maxLength = 60, datalist, placeholder, emptyText }) {
+export function listEditor({ kind, label, values = [], max, maxLength = 60, datalist, placeholder, emptyText, mark }) {
   let items = [...values];
   const labelId = uid('lbl');
   const inputId = uid('in');
@@ -239,7 +241,7 @@ export function listEditor({ kind, label, values = [], max, maxLength = 60, data
   const el = h(
     'div',
     { class: 'field' },
-    h('label', { class: 'field-label', id: labelId, for: inputId }, label),
+    h('label', { class: 'field-label', id: labelId, for: inputId }, label, mark || null),
     chips,
     h('div', { class: 'adder' }, input, addBtn),
     msg,
@@ -249,10 +251,20 @@ export function listEditor({ kind, label, values = [], max, maxLength = 60, data
   return {
     el,
     values: () => [...items],
-    set(next) {
+    /** 목록을 바꾼다. keepInput이면 입력 칸에 쓰던 값과 안내는 그대로 둔다. */
+    set(next, { keepInput = false } = {}) {
       items = [...next];
-      input.value = '';
-      say('');
+      if (!keepInput) {
+        input.value = '';
+        say('');
+      }
+      renderChips();
+    },
+    /** 값 하나를 목록에 넣는다(이미 있으면 그대로). */
+    include(value) {
+      if (items.includes(value)) return;
+      items.push(value);
+      if (isDate) items.sort();
       renderChips();
     },
     /** 입력 칸에 아직 넣지 않은 값이 있는가 */
@@ -290,13 +302,27 @@ function snapshot(asset) {
   };
 }
 
+const TEXT_HINT = '사진 속 글자를 적어 두면 검색됩니다.';
+
 /**
  * 사진 정보 수정 폼. 바뀐 필드만 PATCH로 보낸다.
  * compact: 올리기 목록의 행 안에서 쓰는 짧은 폼(제목·상태·검색용 본문 제외).
+ * 자동 인식으로 채운 필드에는 제목 옆에 '자동' 표시를 붙인다.
  */
 export function metaForm(asset, { compact = false, onSaved } = {}) {
   const id = asset.id;
+  let current = asset;
   let base = snapshot(asset);
+  let saving = false;
+  let refreshedWhileSaving = false;
+
+  const marks = {
+    dates: autoMark(),
+    instruments: autoMark(),
+    kind: autoMark(),
+    side: autoMark(),
+    text: autoMark(),
+  };
 
   const titleIn = compact
     ? null
@@ -307,6 +333,7 @@ export function metaForm(asset, { compact = false, onSaved } = {}) {
     values: base.dates,
     max: 50,
     emptyText: '연결된 날짜가 없습니다.',
+    mark: marks.dates,
   });
   const instruments = listEditor({
     kind: 'text',
@@ -316,6 +343,7 @@ export function metaForm(asset, { compact = false, onSaved } = {}) {
     datalist: 'dl-instruments',
     placeholder: '종목 이름',
     emptyText: '연결된 종목이 없습니다.',
+    mark: marks.instruments,
   });
   const tags = listEditor({
     kind: 'text',
@@ -331,6 +359,7 @@ export function metaForm(asset, { compact = false, onSaved } = {}) {
   const statusSel = compact ? null : selectEl(STATUSES.map((key) => [key, STATUS_LABEL[key]]), base.status);
   const noteIn = h('textarea', { class: 'input', rows: 3, maxlength: 5000, value: base.note });
   const textIn = compact ? null : h('textarea', { class: 'input', rows: 5, maxlength: 20000, value: base.text });
+  const textHint = h('p', { class: 'field-hint' });
 
   const msg = h('p', { class: 'form-msg', role: 'status' });
   const saveBtn = h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, '저장');
@@ -342,19 +371,64 @@ export function metaForm(asset, { compact = false, onSaved } = {}) {
     dates.el,
     instruments.el,
     tags.el,
-    h('div', { class: 'field-pair' }, field('자료 유형', kindSel), field('매수/매도', sideSel)),
+    h(
+      'div',
+      { class: 'field-pair' },
+      field('자료 유형', kindSel, null, marks.kind),
+      field('매수/매도', sideSel, null, marks.side),
+    ),
     statusSel ? field('상태', statusSel) : null,
     field('메모', noteIn),
-    textIn
-      ? field('검색용 본문', textIn, '사진 속 글자를 직접 적어 두면 검색됩니다. 자동으로 읽어 오지 않습니다.')
-      : null,
+    textIn ? field('검색용 본문', textIn, textHint, marks.text) : null,
     saveBtn,
   );
   const form = h('form', { class: 'form meta-form', novalidate: true }, fields, msg);
 
+  function renderMarks() {
+    const auto = autoFields(current);
+    for (const [key, mark] of Object.entries(marks)) mark.hidden = !auto.has(key);
+    const autoText = textIsAuto(current);
+    textHint.textContent = autoText ? AUTO_TEXT_NOTE : TEXT_HINT;
+    textHint.classList.toggle('is-auto', autoText);
+  }
+  renderMarks();
+
   function say(message, isError = false) {
     msg.textContent = message;
     msg.classList.toggle('is-error', Boolean(message) && isError);
+  }
+
+  // 필드별 읽기·쓰기. 폼에 없는 필드(compact)는 빠진다.
+  const controls = {
+    dates: { get: () => dates.values(), set: (v) => dates.set(v, { keepInput: true }) },
+    instruments: { get: () => instruments.values(), set: (v) => instruments.set(v, { keepInput: true }) },
+    tags: { get: () => tags.values(), set: (v) => tags.set(v, { keepInput: true }) },
+    kind: { get: () => kindSel.value, set: (v) => { kindSel.value = v; } },
+    side: { get: () => sideSel.value, set: (v) => { sideSel.value = v; } },
+    note: { get: () => noteIn.value, set: (v) => { noteIn.value = v; } },
+  };
+  if (titleIn) controls.title = { get: () => titleIn.value, set: (v) => { titleIn.value = v; } };
+  if (statusSel) controls.status = { get: () => statusSel.value, set: (v) => { statusSel.value = v; } };
+  if (textIn) controls.text = { get: () => textIn.value, set: (v) => { textIn.value = v; } };
+
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+  /**
+   * 서버의 새 값(자동 인식 완료, 확인 처리, 후보 날짜 추가)을 폼에 반영한다.
+   * 사용자가 아직 저장하지 않고 고친 칸은 그대로 두고, 손대지 않은 칸만 새 값으로 바꾼다.
+   */
+  function refresh(updated) {
+    if (saving) {
+      refreshedWhileSaving = true;
+      return;
+    }
+    const next = snapshot(updated);
+    for (const [key, control] of Object.entries(controls)) {
+      if (same(control.get(), base[key]) && !same(next[key], base[key])) control.set(next[key]);
+    }
+    base = next;
+    current = updated;
+    renderMarks();
   }
 
   function collect() {
@@ -375,6 +449,7 @@ export function metaForm(asset, { compact = false, onSaved } = {}) {
 
   function apply(updated) {
     base = snapshot(updated);
+    current = updated;
     if (titleIn) titleIn.value = base.title;
     dates.set(base.dates);
     instruments.set(base.instruments);
@@ -384,6 +459,7 @@ export function metaForm(asset, { compact = false, onSaved } = {}) {
     if (statusSel) statusSel.value = base.status;
     noteIn.value = base.note;
     if (textIn) textIn.value = base.text;
+    renderMarks();
   }
 
   form.addEventListener('submit', async (event) => {
@@ -409,6 +485,8 @@ export function metaForm(asset, { compact = false, onSaved } = {}) {
     }
 
     fields.disabled = true;
+    saving = true;
+    refreshedWhileSaving = false;
     say('저장하는 중…');
     try {
       const updated = await api.patchAsset(id, patch);
@@ -420,17 +498,73 @@ export function metaForm(asset, { compact = false, onSaved } = {}) {
       say(err.message, true);
     } finally {
       fields.disabled = false;
+      saving = false;
+    }
+    // 저장하는 사이에 인식이 끝났으면, 저장 응답이 그보다 오래된 값일 수 있으므로 한 번 더 읽는다.
+    if (refreshedWhileSaving) {
+      refreshedWhileSaving = false;
+      try {
+        const latest = await api.getAsset(id);
+        refresh(latest);
+        if (onSaved) onSaved(latest);
+      } catch {
+        // 다음에 화면을 열 때 다시 읽는다.
+      }
     }
   });
 
   return {
     el: form,
-    /** 폼 밖에서 상태를 바꿨을 때(확인 처리) 폼의 값과 기준을 맞춘다. */
-    setStatus(status) {
-      base.status = status;
-      if (statusSel) statusSel.value = status;
-    },
+    refresh,
+    /** 날짜 하나를 편집 칸에 넣는다(후보 날짜를 추가한 뒤 저장하지 않은 편집과 합칠 때). */
+    includeDate: (date) => dates.include(date),
   };
+}
+
+// ---------- 자동 인식 요약 ----------
+
+/** '2026-02-02 (월) 자동 · 기아 자동 · 거래 자동 · 매수 자동' 같은 한 줄. */
+export function assetSummary(asset) {
+  const auto = autoFields(asset);
+  const dates = list(asset.dates);
+  const instruments = list(asset.instruments);
+  const parts = [];
+  const push = (nodes, key) => {
+    if (parts.length) parts.push(' · ');
+    parts.push(...nodes);
+    if (key && auto.has(key)) parts.push(autoMark());
+  };
+  if (dates.length) push([dates.map(formatDateWeekday).join(', ')], 'dates');
+  else push([h('span', { class: 'is-missing' }, '기록 날짜 없음')]);
+  if (instruments.length) push([instruments.join(', ')], 'instruments');
+  if (asset.kind && asset.kind !== 'other' && KIND_LABEL[asset.kind]) push([KIND_LABEL[asset.kind]], 'kind');
+  if (asset.side === 'buy' || asset.side === 'sell') push([SIDE_LABEL[asset.side]], 'side');
+  return parts;
+}
+
+/**
+ * '확인' 버튼 하나(status → confirmed). 인식 중이면 누를 수 없다는 안내를 대신 보여 준다.
+ * onDone(updated)는 확인에 성공했을 때 부른다.
+ */
+export function confirmButton(asset, { onDone, label = '확인' } = {}) {
+  if (isAnalyzing(asset)) {
+    return h('p', { class: 'hint' }, '인식이 끝나면 확인할 수 있습니다.');
+  }
+  const msg = h('span', { class: 'form-msg is-error', role: 'alert' });
+  const btn = h('button', { type: 'button', class: 'btn btn-primary' }, label);
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    msg.textContent = '';
+    try {
+      const updated = await api.patchAsset(asset.id, { status: 'confirmed' });
+      bumpData();
+      if (onDone) onDone(updated);
+    } catch (err) {
+      msg.textContent = err.message;
+      btn.disabled = false;
+    }
+  });
+  return h('span', { class: 'confirm-box' }, btn, msg);
 }
 
 // ---------- 사진 카드와 목록 ----------
@@ -479,8 +613,14 @@ function pills(names, className, prefix = '') {
   return nodes;
 }
 
-/** 목록의 사진 한 줄. 누르면 상세로 간다. */
-export function assetCard(asset, { q = '', showUpload = false } = {}) {
+/**
+ * 목록의 사진 한 줄. 누르면 상세로 간다.
+ * confirmable: 카드에서 바로 '확인'(status → confirmed). onConfirmed(updated)를 부른다.
+ */
+export function assetCard(asset, opts = {}) {
+  const { q = '', showUpload = false, confirmable = false, onConfirmed, justConfirmed = false } = opts;
+  const auto = autoFields(asset);
+  const analysis = analysisOf(asset);
   const img = h('img', {
     class: 'thumb',
     src: thumbUrl(asset),
@@ -496,23 +636,32 @@ export function assetCard(asset, { q = '', showUpload = false } = {}) {
   const instruments = list(asset.instruments);
   const tags = list(asset.tags);
 
+  const mark = (key) => (auto.has(key) ? autoMark() : null);
+
   const badges = [];
   if (asset.kind !== 'other' && KIND_LABEL[asset.kind]) {
-    badges.push(h('span', { class: 'badge' }, KIND_LABEL[asset.kind]));
+    badges.push(h('span', { class: 'badge' }, KIND_LABEL[asset.kind], mark('kind')));
   }
-  if (asset.side === 'buy') badges.push(h('span', { class: 'badge badge-buy' }, SIDE_LABEL.buy));
-  if (asset.side === 'sell') badges.push(h('span', { class: 'badge badge-sell' }, SIDE_LABEL.sell));
+  if (asset.side === 'buy') badges.push(h('span', { class: 'badge badge-buy' }, SIDE_LABEL.buy, mark('side')));
+  if (asset.side === 'sell') badges.push(h('span', { class: 'badge badge-sell' }, SIDE_LABEL.sell, mark('side')));
   if (asset.status === 'needs_review') badges.push(h('span', { class: 'badge badge-warn' }, STATUS_LABEL.needs_review));
+  if (analysis && (analysis.state === 'pending' || analysis.state === 'running')) {
+    badges.push(h('span', { class: 'badge badge-info' }, '인식 중…'));
+  } else if (analysis && analysis.state === 'failed') {
+    badges.push(h('span', { class: 'badge badge-warn' }, '인식 실패'));
+  }
 
   const uploaded = showUpload ? formatDateTime(asset.uploaded_at) : '';
-  const names = [...pills(instruments, 'pill pill-inst'), ...pills(tags, 'pill', '#')];
+  const instPills = pills(instruments, 'pill pill-inst');
+  if (instPills.length && auto.has('instruments')) instPills.push(autoMark());
+  const names = [...instPills, ...pills(tags, 'pill', '#')];
 
   const body = h(
     'div',
     { class: 'asset-body' },
     h('p', { class: 'asset-title' }, assetName(asset)),
     dates.length
-      ? h('p', { class: 'asset-dates' }, datesText(dates))
+      ? h('p', { class: 'asset-dates' }, datesText(dates), mark('dates'))
       : h('p', { class: 'asset-dates is-missing' }, '기록 날짜 없음'),
     uploaded ? h('p', { class: 'asset-sub' }, `올린 시각 ${uploaded}`) : null,
     names.length ? h('p', { class: 'pill-row' }, names) : null,
@@ -520,7 +669,28 @@ export function assetCard(asset, { q = '', showUpload = false } = {}) {
     snippet(asset, q),
   );
 
-  return h('li', { class: 'asset' }, h('a', { class: 'asset-link', href: assetHash(asset.id) }, img, body));
+  const li = h('li', { class: 'asset' }, h('a', { class: 'asset-link', href: assetHash(asset.id) }, img, body));
+
+  if (justConfirmed) {
+    li.append(h('div', { class: 'asset-actions' }, h('p', { class: 'done-note', role: 'status' }, '확인했습니다.')));
+  } else if (confirmable && asset.status === 'needs_review') {
+    li.append(
+      h(
+        'div',
+        { class: 'asset-actions' },
+        confirmButton(asset, {
+          onDone: (updated) => {
+            const next = assetCard(updated, { ...opts, justConfirmed: true });
+            li.replaceWith(next);
+            const link = next.querySelector('.asset-link');
+            if (link) link.focus();
+            if (onConfirmed) onConfirmed(updated);
+          },
+        }),
+      ),
+    );
+  }
+  return li;
 }
 
 const PAGE_SIZE = 60;
@@ -537,9 +707,33 @@ export function assetPager({ query, card, groupBy, renderEmpty, onFirst }) {
   const el = h('div', { class: 'pager' }, body, status, retryBtn, moreBtn);
 
   let offset = 0;
+  let total = null;
   let busy = false;
   let listEl = null;
   let groupKey;
+
+  // 카드에서 확인하면 그 사진은 '확인 필요' 조건에서 빠진다. 다음 쪽을 건너뛰지 않게 offset을 줄인다.
+  const cardOpts = { ...card };
+  if (card && card.confirmable) {
+    cardOpts.onConfirmed = (updated) => {
+      if (query.status === 'needs_review') {
+        offset = Math.max(0, offset - 1);
+        if (total !== null) total = Math.max(0, total - 1);
+        renderMore(null);
+      }
+      if (card.onConfirmed) card.onConfirmed(updated);
+    };
+  }
+
+  function renderMore(lastCount) {
+    const remaining = total === null ? null : Math.max(0, total - offset);
+    let hasMore;
+    if (remaining !== null) hasMore = remaining > 0;
+    else if (lastCount !== null) hasMore = lastCount === PAGE_SIZE;
+    else hasMore = !moreBtn.hidden;
+    moreBtn.hidden = !hasMore;
+    moreBtn.textContent = remaining ? `더 보기 (남은 ${remaining}장)` : '더 보기';
+  }
 
   function append(items) {
     for (const asset of items) {
@@ -554,7 +748,7 @@ export function assetPager({ query, card, groupBy, renderEmpty, onFirst }) {
         listEl = h('ul', { class: 'asset-list' });
         body.append(listEl);
       }
-      listEl.append(assetCard(asset, card));
+      listEl.append(assetCard(asset, cardOpts));
     }
   }
 
@@ -567,18 +761,17 @@ export function assetPager({ query, card, groupBy, renderEmpty, onFirst }) {
     try {
       const res = await api.listAssets({ ...query, limit: PAGE_SIZE, offset });
       const items = Array.isArray(res.items) ? res.items : [];
-      const total = typeof res.total === 'number' ? res.total : null;
-      if (offset === 0 && onFirst) onFirst(total, items);
+      const first = offset === 0 && !listEl;
+      total = typeof res.total === 'number' ? res.total : null;
+      if (first && onFirst) onFirst(total, items);
       append(items);
       offset += items.length;
       status.textContent = '';
-      if (offset === 0) {
+      if (first && items.length === 0) {
         body.replaceChildren(renderEmpty ? renderEmpty() : h('p', { class: 'empty' }, '사진이 없습니다.'));
       }
-      const remaining = total === null ? null : Math.max(0, total - offset);
-      const hasMore = items.length > 0 && (remaining === null ? items.length === PAGE_SIZE : remaining > 0);
-      moreBtn.hidden = !hasMore;
-      moreBtn.textContent = remaining ? `더 보기 (남은 ${remaining}장)` : '더 보기';
+      if (items.length === 0) moreBtn.hidden = true;
+      else renderMore(items.length);
     } catch (err) {
       status.textContent = err.message;
       retryBtn.hidden = false;

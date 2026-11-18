@@ -17,7 +17,14 @@ import { renderInstruments } from './view-instruments.js';
 import { renderSearch } from './view-search.js';
 import { renderInbox } from './view-inbox.js';
 import { renderAsset } from './view-asset.js';
-import { clearUploads, initUpload, onUploadChange, resumeUploads, uploadCounts } from './upload.js';
+import {
+  clearUploads,
+  initUpload,
+  onUploadChange,
+  resumeUploads,
+  showUploadScreen,
+  uploadCounts,
+} from './upload.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -195,6 +202,7 @@ async function route({ force = false, keepDetail = false } = {}) {
     show('upload');
     updateNav(r.name);
     window.scrollTo(0, uploadView.scrollY);
+    showUploadScreen();
     return;
   }
 

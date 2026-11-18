@@ -106,6 +106,9 @@ export const api = {
   calendar: (month, basis) =>
     request('GET', '/api/calendar', { query: { month, date_basis: basis } }),
   stats: () => request('GET', '/api/stats'),
+
+  analysisStatus: () => request('GET', '/api/analysis/status'),
+  analyze: (id) => request('POST', `${assetPath(id)}/analyze`),
 };
 
 /**
