@@ -1,0 +1,75 @@
+# 매매모아 NAS 실행 정의. 미검증 초안이다(docs/nas-deploy.md "배포 파일" 참고).
+#
+# 같은 폴더의 .env (nas.env.example 을 복사해 채운 것)를 읽는다.
+#   sudo docker-compose up -d         # DSM 7.1.1 Docker 패키지
+#   sudo docker compose up -d         # Container Manager (DSM 7.2 이상)
+#
+# 형식 2.4: 오래된 docker-compose(v1)에서도 mem_limit 을 그대로 쓸 수 있다.
+# 이미지는 여기서 빌드하지 않는다. 태그만 바꿔 올리고 되돌릴 수 있게 하기 위해서다.
+version: "2.4"
+
+services:
+  app:
+    image: "maemae-moa:${MOA_IMAGE_TAG:?MOA_IMAGE_TAG 를 .env 에 넣으세요}"
+    container_name: maemae-moa
+    # NAS 전용 계정(관리자 아님)의 UID:GID. 비워 두면 시작하지 않는다.
+    user: "${MOA_UID:?MOA_UID 를 .env 에 넣으세요}:${MOA_GID:?MOA_GID 를 .env 에 넣으세요}"
+    restart: unless-stopped
+
+    # 격리: 읽기 전용 루트, 권한 상승 금지, 리눅스 capability 전부 제거.
+    # Docker 소켓과 다른 공유 폴더는 연결하지 않는다.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    # 메모리 상한. 스왑까지 같은 값으로 묶어 NAS 전체가 느려지기 전에 이 컨테이너만 멈추게 한다.
+    mem_limit: "${MOA_MEM_LIMIT:-768m}"
+    memswap_limit: "${MOA_MEM_LIMIT:-768m}"
+
+    environment:
+      MOA_DATA_DIR: /data
+      MOA_SECURE_COOKIE: "${MOA_SECURE_COOKIE:-0}"
+      MOA_ALLOWED_ORIGINS: "${MOA_ALLOWED_ORIGINS:-}"
+      MOA_ALLOW_EMPTY_DATA: "${MOA_ALLOW_EMPTY_DATA:-0}"
+      # uvicorn 이 X-Forwarded-For 를 믿을 프록시 주소. 프록시를 쓸 때만 바꾼다.
+      FORWARDED_ALLOW_IPS: "${MOA_TRUSTED_PROXY:-127.0.0.1}"
+      TZ: Asia/Seoul
+
+    ports:
+      - "${MOA_BIND:-0.0.0.0}:${MOA_PORT:-8765}:8765"
+
+    volumes:
+      - "${MOA_DATA_PATH:?MOA_DATA_PATH 를 .env 에 넣으세요}:/data"
+      - "${MOA_BACKUP_PATH:?MOA_BACKUP_PATH 를 .env 에 넣으세요}:/backup"
+
+    # /tmp 는 작게만 둔다. tmpfs 는 메모리 상한에 포함되므로 업로드 임시 파일은
+    # 시작 스크립트가 /data/.spool (디스크)로 보낸다.
+    tmpfs:
+      - /tmp:size=16m
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u, sys; sys.exit(0 if u.urlopen('http://127.0.0.1:8765/api/auth/status', timeout=5).status == 200 else 1)"
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+    stop_grace_period: 30s
+
+    networks:
+      - moa
+
+networks:
+  moa:
+    driver: bridge
+    ipam:
+      config:
+        # 고정해 두면 프록시를 쓸 때 MOA_TRUSTED_PROXY 에 게이트웨이 주소를 그대로 적을 수 있다.
+        - subnet: "${MOA_SUBNET:-172.30.87.0/24}"
+          gateway: "${MOA_GATEWAY:-172.30.87.1}"
