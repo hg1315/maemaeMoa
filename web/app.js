@@ -12,6 +12,7 @@ import {
   getTags,
 } from './state.js';
 import { closeModals, confirmDialog, toast } from './components.js';
+import { renderDashboard } from './view-dashboard.js';
 import { renderDates } from './view-dates.js';
 import { renderInstruments } from './view-instruments.js';
 import { renderSearch } from './view-search.js';
@@ -50,17 +51,18 @@ const els = {
 };
 
 const VIEWS = {
+  dashboard: renderDashboard,
   dates: renderDates,
   instruments: renderInstruments,
   search: renderSearch,
   inbox: renderInbox,
 };
-const TAB_NAMES = ['dates', 'instruments', 'search'];
+const TAB_NAMES = ['dashboard', 'dates', 'instruments', 'search'];
 
 let active = false; // 앱 화면이 보이는 중(로그인됨)
 let expired = false; // 쓰던 중에 로그인이 끊김
 let shown = null; // 'main' | 'detail' | 'upload'
-let activeTab = 'dates';
+let activeTab = 'dashboard';
 let historyIndex = 0;
 let detailToken = 0;
 const main = { key: null, version: -1, scrollY: 0 };
@@ -79,14 +81,14 @@ function safeDecode(value) {
 }
 
 function parseHash() {
-  const raw = location.hash.replace(/^#/, '') || '/dates';
+  const raw = location.hash.replace(/^#/, '') || '/dashboard';
   const cut = raw.indexOf('?');
   const path = cut < 0 ? raw : raw.slice(0, cut);
   const query = cut < 0 ? '' : raw.slice(cut + 1);
   const segments = path.split('/').filter(Boolean).map(safeDecode);
   return {
     key: raw,
-    name: segments[0] || 'dates',
+    name: segments[0] || 'dashboard',
     args: segments.slice(1),
     params: new URLSearchParams(query),
   };
@@ -121,7 +123,7 @@ const ctx = {
     location.hash = hash;
     if (location.href === before) route({ force: true });
   },
-  back(fallback = '#/dates') {
+  back(fallback = '#/dashboard') {
     if (historyIndex > 0) history.back();
     else replaceAndRoute(fallback);
   },
@@ -208,7 +210,7 @@ async function route({ force = false, keepDetail = false } = {}) {
 
   const render = VIEWS[r.name];
   if (!render) {
-    replaceAndRoute('#/dates');
+    replaceAndRoute('#/dashboard');
     return;
   }
 
@@ -344,7 +346,7 @@ function leaveApp() {
   detail.id = null;
   detail.ok = false;
   for (const name of TAB_NAMES) delete lastTabHash[name];
-  activeTab = 'dates';
+  activeTab = 'dashboard';
   els.inboxDot.hidden = true;
   $('dl-instruments').replaceChildren();
   $('dl-tags').replaceChildren();
