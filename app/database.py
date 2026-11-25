@@ -7,6 +7,8 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from . import migrations
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -76,8 +78,23 @@ CREATE TABLE IF NOT EXISTS asset_tags (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS asset_tags_by_tag ON asset_tags (tag_id, asset_seq);
 
-PRAGMA user_version = 1;
+-- 2판: 사진마다 자동 인식 상태 한 행. job은 인식을 다시 요청할 때마다 늘어,
+-- 오래된 작업의 결과가 새 요청을 덮어쓰지 못하게 한다. queued_seq는 처리 순서.
+CREATE TABLE IF NOT EXISTS asset_analysis (
+    asset_seq INTEGER PRIMARY KEY REFERENCES assets(seq) ON DELETE CASCADE,
+    state TEXT NOT NULL,
+    job INTEGER NOT NULL DEFAULT 0,
+    queued_seq INTEGER NOT NULL DEFAULT 0,
+    engine TEXT,
+    analyzed_at TEXT,
+    error TEXT,
+    applied TEXT NOT NULL DEFAULT '[]',
+    suggested TEXT
+);
+CREATE INDEX IF NOT EXISTS asset_analysis_by_state ON asset_analysis (state, queued_seq);
 """
+
+SCHEMA_VERSION = 2
 
 
 class Database:
@@ -93,7 +110,22 @@ class Database:
 
     def initialize(self) -> None:
         with closing(self._open()) as connection:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
             connection.executescript(SCHEMA)
+            if version >= SCHEMA_VERSION:
+                return
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                # 같은 폴더를 다른 앱이 먼저 올렸을 수 있으므로 잠금 안에서 다시 확인한다.
+                version = connection.execute("PRAGMA user_version").fetchone()[0]
+                if version < SCHEMA_VERSION:
+                    migrations.upgrade(connection, version)
+                    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                connection.execute("COMMIT")
+            except BaseException:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
 
     @contextmanager
     def read(self) -> Iterator[sqlite3.Connection]:

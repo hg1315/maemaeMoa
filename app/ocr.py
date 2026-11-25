@@ -1,0 +1,182 @@
+"""이 PC·NAS 안의 Tesseract로 글자를 읽는다. 캡처를 밖으로 보내지 않는다."""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image, ImageOps, ImageStat
+
+from . import config
+
+logger = logging.getLogger("moa")
+
+# 프로세스 전체에서 Tesseract는 한 번에 하나만 돈다(RAM 2GB 장비, 앱을 여러 개 만든 테스트 포함).
+# pytesseract는 실행 파일 경로를 모듈 전역으로, 인식 데이터 위치를 환경 변수로 받으므로 이 잠금 안에서만 바꾼다.
+_TESSERACT_LOCK = threading.Lock()
+
+# 표·목록 화면은 한 덩어리 블록(psm 6)으로 읽어야 열이 흩어지지 않는다(실제 캡처로 비교해 정했다).
+_TESSERACT_CONFIG = "--oem 1 --psm 6"
+# 이보다 어두우면 어두운 테마 화면으로 보고 밝기를 뒤집는다.
+_DARK_MEAN = 110
+
+
+class RecognitionError(Exception):
+    """사용자에게 보여 줄 한국어 문장. 내부 경로·명령을 담지 않는다."""
+
+
+@dataclass(frozen=True)
+class EngineStatus:
+    enabled: bool
+    label: str | None
+    reason: str | None
+
+
+def _windows_default() -> Path | None:
+    root = os.environ.get("ProgramFiles")
+    return Path(root) / "Tesseract-OCR" / "tesseract.exe" if root else None
+
+
+def find_command() -> tuple[str | None, str | None]:
+    """(실행 파일, 못 찾았을 때 이유). MOA_TESSERACT_CMD → PATH → Windows 기본 설치 경로."""
+    configured = config.env_text(config.ENV_TESSERACT_CMD)
+    if configured is not None:
+        if Path(configured).is_file():
+            return configured, None
+        return None, "MOA_TESSERACT_CMD에 지정한 Tesseract 실행 파일을 찾을 수 없습니다."
+    found = shutil.which("tesseract")
+    if found:
+        return found, None
+    default = _windows_default()
+    if default is not None and default.is_file():
+        return str(default), None
+    return None, "Tesseract를 찾을 수 없습니다. 설치하거나 MOA_TESSERACT_CMD로 위치를 알려 주세요."
+
+
+def find_tessdata() -> tuple[Path | None, str | None]:
+    """(인식 데이터 폴더 또는 None=Tesseract 기본값, 이유). MOA_TESSDATA_DIR → 저장소 .tools/tessdata → 기본값."""
+    configured = config.env_text(config.ENV_TESSDATA_DIR)
+    if configured is not None:
+        path = Path(configured).expanduser()
+        if path.is_dir():
+            return path, None
+        return None, "MOA_TESSDATA_DIR에 지정한 인식 데이터 폴더를 찾을 수 없습니다."
+    if config.REPO_TESSDATA_DIR.is_dir():
+        return config.REPO_TESSDATA_DIR, None
+    return None, None
+
+
+@contextmanager
+def _tesseract(command: str, tessdata: Path | None) -> Iterator[None]:
+    import pytesseract
+
+    with _TESSERACT_LOCK:
+        previous_command = pytesseract.pytesseract.tesseract_cmd
+        previous_prefix = os.environ.get("TESSDATA_PREFIX")
+        pytesseract.pytesseract.tesseract_cmd = command
+        # --tessdata-dir "…"는 Windows에서 따옴표가 그대로 넘어가 실패한다. 환경 변수로 넘긴다.
+        if tessdata is not None:
+            os.environ["TESSDATA_PREFIX"] = str(tessdata)
+        try:
+            yield
+        finally:
+            pytesseract.pytesseract.tesseract_cmd = previous_command
+            if tessdata is not None:
+                if previous_prefix is None:
+                    os.environ.pop("TESSDATA_PREFIX", None)
+                else:
+                    os.environ["TESSDATA_PREFIX"] = previous_prefix
+
+
+def prepare_image(path: Path) -> Image.Image:
+    """인식용 회색조 이미지. 긴 변 2600px 이하로 줄이고 EXIF 방향을 적용한다. 원본 파일은 건드리지 않는다."""
+    edge = config.OCR_MAX_EDGE
+    with Image.open(path) as image:
+        if image.format == "JPEG":
+            # JPEG는 디코딩할 때부터 줄여서 메모리를 아낀다.
+            image.draft("L", (edge, edge))
+        image.load()
+        work = ImageOps.exif_transpose(image)
+        work = work.convert("L") if work.mode != "L" else work.copy()
+    if max(work.size) > edge:
+        work.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+    if ImageStat.Stat(work).mean[0] < _DARK_MEAN:
+        work = ImageOps.invert(work)
+    return work
+
+
+class TesseractEngine:
+    def __init__(self, command: str, tessdata: Path | None, lang: str, label: str) -> None:
+        self.command = command
+        self.tessdata = tessdata
+        self.lang = lang
+        self.label = label
+
+    def __call__(self, path: Path) -> str:
+        import pytesseract
+
+        try:
+            image = prepare_image(path)
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise RecognitionError("사진을 읽지 못했습니다.") from exc
+        try:
+            with _tesseract(self.command, self.tessdata):
+                return pytesseract.image_to_string(
+                    image, lang=self.lang, config=_TESSERACT_CONFIG, timeout=config.OCR_TIMEOUT_SECONDS
+                )
+        except RuntimeError as exc:
+            if "timeout" in str(exc).lower():
+                raise RecognitionError(
+                    f"인식 시간이 {config.OCR_TIMEOUT_SECONDS}초를 넘어 중단했습니다."
+                ) from exc
+            raise RecognitionError("글자 인식 중 오류가 났습니다.") from exc
+        except (pytesseract.TesseractError, pytesseract.TesseractNotFoundError, OSError) as exc:
+            raise RecognitionError("글자 인식 중 오류가 났습니다.") from exc
+        finally:
+            image.close()
+
+
+_probe_lock = threading.Lock()
+_probe_cache: dict[tuple[str, str, str], tuple[TesseractEngine | None, EngineStatus]] = {}
+
+
+def probe(lang: str | None = None) -> tuple[TesseractEngine | None, EngineStatus]:
+    """Tesseract와 인식 데이터를 찾고 버전·언어를 확인한다. 같은 설정이면 프로세스 안에서 한 번만 묻는다."""
+    lang = lang or config.env_text(config.ENV_OCR_LANG) or config.DEFAULT_OCR_LANG
+    command, reason = find_command()
+    if command is None:
+        return None, EngineStatus(False, None, reason)
+    tessdata, reason = find_tessdata()
+    if reason is not None:
+        return None, EngineStatus(False, None, reason)
+    key = (command, str(tessdata or ""), lang)
+    with _probe_lock:
+        if key not in _probe_cache:
+            _probe_cache[key] = _probe(command, tessdata, lang)
+        return _probe_cache[key]
+
+
+def _probe(command: str, tessdata: Path | None, lang: str) -> tuple[TesseractEngine | None, EngineStatus]:
+    import pytesseract
+
+    try:
+        with _tesseract(command, tessdata):
+            version = pytesseract.get_tesseract_version()
+            available = set(pytesseract.get_languages(config=""))
+    except Exception:
+        logger.warning("Tesseract를 실행하지 못했습니다.", exc_info=True)
+        return None, EngineStatus(False, None, "Tesseract를 실행할 수 없습니다.")
+    missing = [part for part in lang.split("+") if part and part not in available]
+    if missing:
+        return None, EngineStatus(
+            False, None, f"인식 데이터({', '.join(missing)})를 찾을 수 없습니다. MOA_TESSDATA_DIR을 확인해 주세요."
+        )
+    shown = f"{version.major}.{version.minor}.{version.micro}" if hasattr(version, "major") else str(version)
+    label = f"tesseract {shown} ({lang})"
+    return TesseractEngine(command, tessdata, lang, label), EngineStatus(True, label, None)

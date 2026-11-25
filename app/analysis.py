@@ -1,0 +1,294 @@
+"""자동 인식 작업자.
+
+- 앱마다 작업자 스레드는 많아야 하나이고 한 장씩 처리한다. 할 일이 없으면 스레드는 스스로 끝난다
+  (앱을 여러 개 만드는 테스트에서도 스레드가 쌓이지 않는다). 새 일이 들어오면 다시 띄운다.
+- 상태는 DB(asset_analysis)에 있다. 재시작하면 pending·running이던 사진을 다시 처리한다.
+- 인식은 트랜잭션 밖에서 하고, 반영은 쓰기 트랜잭션 안에서 그 시점의 값을 다시 읽어 한다.
+  그사이 사진이 지워졌거나 다시 인식을 요청했으면(job이 바뀜) 결과를 버린다.
+- 실패해도 원본과 메타데이터는 건드리지 않는다.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from . import library
+from .config import OCR_TIMEOUT_SECONDS
+from .database import Database
+from .ocr import EngineStatus, RecognitionError
+from .suggest import NameDictionary, default_dictionary, suggest
+
+logger = logging.getLogger("moa")
+
+Recognizer = Callable[[Path], str]
+
+_UNSET: dict[str, Any] = {"dates": [], "instruments": [], "kind": "other", "side": "none", "text": ""}
+_GENERIC_FAILURE = "글자 인식 중 오류가 났습니다."
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def decide(current: dict[str, Any], previous: Iterable[str], suggested: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """반영할 변경과 새 applied.
+
+    사용자가 정하지 않은 필드(빈 배열, other, none, 빈 문자열)와 이전에 자동으로 채운 필드만 바꾼다.
+    이전에 자동으로 채운 필드는 새 결과로 교체한다(새 결과가 비었으면 기본값으로 되돌린다)."""
+    previous = set(previous)
+    changes: dict[str, Any] = {}
+    applied: list[str] = []
+    for field in library.AUTO_FIELDS:
+        if field not in previous and current[field] != _UNSET[field]:
+            continue  # 사용자가 정한 값
+        value = suggested[field]
+        if value == _UNSET[field]:
+            if field in previous:
+                changes[field] = _UNSET[field]
+            continue
+        changes[field] = value
+        applied.append(field)
+    return changes, applied
+
+
+@dataclass(frozen=True)
+class _Job:
+    seq: int
+    job: int
+    asset_id: str
+    path: Path
+    upload_date: date
+
+
+class Analyzer:
+    def __init__(
+        self,
+        database: Database,
+        original_path: Callable[[str, str], Path],
+        recognizer: Recognizer | None,
+        status: EngineStatus,
+        *,
+        sync: bool = False,
+        dictionary: NameDictionary | None = None,
+    ) -> None:
+        self._database = database
+        self._original_path = original_path
+        self._recognizer = recognizer
+        self._status = status
+        self._sync = sync
+        self._dictionary = dictionary
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._wanted = False
+        self._stopping = False
+
+    # ── 상태 ────────────────────────────────────────────────────────
+
+    @property
+    def enabled(self) -> bool:
+        return self._recognizer is not None
+
+    @property
+    def reason(self) -> str | None:
+        return self._status.reason
+
+    def initial_state(self) -> str:
+        return "pending" if self.enabled else "skipped"
+
+    def status(self) -> dict[str, Any]:
+        with self._database.read() as connection:
+            pending = connection.execute(
+                "SELECT COUNT(*) FROM asset_analysis WHERE state IN ('pending', 'running')"
+            ).fetchone()[0]
+        return {
+            "enabled": self.enabled,
+            "engine": self._status.label if self.enabled else None,
+            "pending": int(pending),
+            "reason": None if self.enabled else self._status.reason,
+        }
+
+    # ── 일 넣기 ─────────────────────────────────────────────────────
+
+    def recover(self) -> None:
+        """시작할 때: 중간에 끊긴 작업을 대기열로 돌리고, 인식을 쓸 수 없으면 대기열을 건너뜀으로 바꾼다."""
+        with self._database.write() as connection:
+            connection.execute("UPDATE asset_analysis SET state = 'pending' WHERE state = 'running'")
+            if not self.enabled:
+                connection.execute("UPDATE asset_analysis SET state = 'skipped' WHERE state = 'pending'")
+        self.start()
+
+    def start(self) -> None:
+        with self._lock:
+            self._stopping = False
+        if self._sync:
+            self.drain()
+        else:
+            self.kick()
+
+    def after_upload(self, asset_ids: Iterable[str]) -> None:
+        if not self.enabled:
+            return
+        if self._sync:
+            for asset_id in asset_ids:
+                self._process(self._claim(asset_id))
+        else:
+            self.kick()
+
+    def request(self, asset_id: str) -> bool:
+        """다시 인식. 사진이 없으면 False. 인식 중이던 작업의 결과는 버려진다(job이 바뀐다)."""
+        with self._database.write() as connection:
+            row = connection.execute("SELECT seq FROM assets WHERE id = ?", (asset_id,)).fetchone()
+            if row is None:
+                return False
+            connection.execute(
+                "INSERT INTO asset_analysis (asset_seq, state) VALUES (?, 'pending') "
+                "ON CONFLICT(asset_seq) DO NOTHING",
+                (row["seq"],),
+            )
+            connection.execute(
+                "UPDATE asset_analysis SET state = 'pending', job = job + 1, error = NULL, "
+                "queued_seq = (SELECT COALESCE(MAX(queued_seq), 0) + 1 FROM asset_analysis) WHERE asset_seq = ?",
+                (row["seq"],),
+            )
+        if self._sync:
+            self._process(self._claim(asset_id))
+        else:
+            self.kick()
+        return True
+
+    # ── 작업자 스레드 ───────────────────────────────────────────────
+
+    def kick(self) -> None:
+        if not self.enabled or self._sync:
+            return
+        with self._lock:
+            if self._stopping:
+                return
+            self._wanted = True
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._run, name="moa-analysis", daemon=True)
+                self._thread.start()
+
+    def stop(self, timeout: float = OCR_TIMEOUT_SECONDS + 10) -> None:
+        """새 일을 받지 않고, 지금 하던 한 장이 끝날 때까지 기다린다."""
+        with self._lock:
+            self._stopping = True
+            thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
+
+    def drain(self) -> None:
+        while not self._stopping:
+            job = self._claim()
+            if job is None:
+                return
+            self._process(job)
+
+    def _run(self) -> None:
+        try:
+            while True:
+                with self._lock:
+                    if self._stopping:
+                        return
+                    self._wanted = False
+                job = self._claim()
+                if job is not None:
+                    self._process(job)
+                    continue
+                with self._lock:
+                    # 비어 있는 것을 확인하는 사이에 들어온 일이 있으면 한 번 더 돈다.
+                    if self._stopping or not self._wanted:
+                        return
+        except Exception:
+            logger.exception("자동 인식 작업자가 멈췄습니다.")
+        finally:
+            with self._lock:
+                if self._thread is threading.current_thread():
+                    self._thread = None
+
+    # ── 한 장 처리 ──────────────────────────────────────────────────
+
+    def _claim(self, asset_id: str | None = None) -> _Job | None:
+        sql = (
+            "SELECT x.asset_seq, x.job, a.id, a.format, a.upload_date FROM asset_analysis x "
+            "JOIN assets a ON a.seq = x.asset_seq WHERE x.state = 'pending'"
+        )
+        with self._database.write() as connection:
+            if asset_id is None:
+                row = connection.execute(sql + " ORDER BY x.queued_seq, x.asset_seq LIMIT 1").fetchone()
+            else:
+                row = connection.execute(sql + " AND a.id = ?", (asset_id,)).fetchone()
+            if row is None:
+                return None
+            connection.execute("UPDATE asset_analysis SET state = 'running' WHERE asset_seq = ?", (row["asset_seq"],))
+        return _Job(
+            seq=row["asset_seq"],
+            job=row["job"],
+            asset_id=row["id"],
+            path=self._original_path(row["id"], row["format"]),
+            upload_date=date.fromisoformat(row["upload_date"]),
+        )
+
+    def _process(self, job: _Job | None) -> None:
+        if job is None or self._recognizer is None:
+            return
+        raw: str | None = None
+        error: str | None = None
+        try:
+            result = self._recognizer(job.path)
+            if isinstance(result, str):
+                raw = result
+            else:
+                error = "인식 결과가 올바르지 않습니다."
+        except RecognitionError as exc:
+            error = str(exc)
+        except Exception:
+            # 주입한 인식기나 Tesseract의 예외 내용에는 경로가 들어 있을 수 있어 그대로 보이지 않는다.
+            logger.warning("사진 %s 인식에 실패했습니다.", job.asset_id, exc_info=True)
+            error = _GENERIC_FAILURE
+        try:
+            self._finish(job, raw, error)
+        except Exception:
+            logger.exception("사진 %s 인식 결과를 반영하지 못했습니다.", job.asset_id)
+            self._finish(job, None, _GENERIC_FAILURE)
+
+    def _finish(self, job: _Job, raw: str | None, error: str | None) -> None:
+        with self._database.write() as connection:
+            row = connection.execute(
+                "SELECT state, job, applied FROM asset_analysis WHERE asset_seq = ?", (job.seq,)
+            ).fetchone()
+            if row is None or row["job"] != job.job or row["state"] != "running":
+                return  # 지워졌거나, 다시 인식을 요청받았거나, 다른 앱이 대기열로 돌렸다
+            label = self._status.label
+            if raw is None:
+                connection.execute(
+                    "UPDATE asset_analysis SET state = 'failed', engine = ?, analyzed_at = ?, error = ?, "
+                    "suggested = NULL WHERE asset_seq = ?",
+                    (label, _now(), error or _GENERIC_FAILURE, job.seq),
+                )
+                return
+            previous = json.loads(row["applied"])
+            current = library.current_values(connection, job.seq)
+            user_dates = current["dates"] if "dates" not in previous else []
+            suggested = suggest(
+                raw,
+                job.upload_date,
+                dictionary=self._dictionary or default_dictionary(),
+                db_names=library.instrument_names(connection),
+                known_dates=user_dates,
+            )
+            changes, applied = decide(current, previous, suggested)
+            if changes:
+                library.apply_changes(connection, job.seq, changes)
+            connection.execute(
+                "UPDATE asset_analysis SET state = 'done', engine = ?, analyzed_at = ?, error = NULL, "
+                "applied = ?, suggested = ? WHERE asset_seq = ?",
+                (label, _now(), json.dumps(applied), json.dumps(suggested, ensure_ascii=False), job.seq),
+            )
