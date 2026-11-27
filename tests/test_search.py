@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from moa_testkit import MAX_FILES, MoaTestCase, unique_png  # noqa: E402
+from moa_testkit import MAX_FILES, MoaTestCase, requires, unique_png  # noqa: E402
 
 
 class QueryTextTests(MoaTestCase):
@@ -228,9 +228,6 @@ class ExactFilterTests(MoaTestCase):
             ("naver", [self.c]),
             ("Naver", [self.c]),
             ("  nAvEr ", [self.c]),
-            ("삼성 전자", [self.a, self.c]),     # 공백을 무시한다(계약 5f50bb0)
-            ("삼성전 자", [self.a, self.c]),
-            ("N A V E R", [self.c]),
             ("삼성", []),
             ("성전자", []),
             ("NAVE", []),
@@ -240,14 +237,24 @@ class ExactFilterTests(MoaTestCase):
             with self.subTest(value):
                 self.assert_found(expected, instrument=value)
 
+    @requires("spaceless_names")
+    def test_instrument_match_ignores_every_space(self):
+        """계약 5f50bb0: 공백을 무시한다."""
+        for value, expected in (
+            ("삼성 전자", [self.a, self.c]),
+            ("삼성전 자", [self.a, self.c]),
+            ("N A V E R", [self.c]),
+            ("삼성 전자 우", [self.b]),
+            ("삼 성", []),
+        ):
+            with self.subTest(value):
+                self.assert_found(expected, instrument=value)
+
     def test_tag_is_an_exact_normalized_case_insensitive_match(self):
         for value, expected in (
             ("분할매수", [self.a]),
             ("분할매수 계획", [self.b]),
             ("분할매수   계획", [self.b]),
-            ("분할매수계획", [self.b]),
-            ("분할 매수", [self.a]),
-            ("E T F", [self.c]),
             ("ETF", [self.c]),
             ("etf", [self.c]),
             (" Etf ", [self.c]),
@@ -255,6 +262,17 @@ class ExactFilterTests(MoaTestCase):
             ("분할", []),
             ("ET", []),
             ("없는태그", []),
+        ):
+            with self.subTest(value):
+                self.assert_found(expected, tag=value)
+
+    @requires("spaceless_names")
+    def test_tag_match_ignores_every_space(self):
+        for value, expected in (
+            ("분할매수계획", [self.b]),
+            ("분할 매수", [self.a]),
+            ("E T F", [self.c]),
+            ("분 할", []),
         ):
             with self.subTest(value):
                 self.assert_found(expected, tag=value)
@@ -320,6 +338,8 @@ class ExactFilterTests(MoaTestCase):
 
 class SideFilterTests(MoaTestCase):
     """계약 5f50bb0: side=buy는 buy와 both, sell은 sell과 both, both는 both만, none은 none만."""
+
+    REQUIRES = ("side_both", "spaceless_names")
 
     def setUp(self):
         super().setUp()

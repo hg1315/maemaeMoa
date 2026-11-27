@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from moa_testkit import OK, MoaTestCase, parse_uploaded_at  # noqa: E402
+from moa_testkit import OK, MoaTestCase, has_feature, parse_uploaded_at, requires  # noqa: E402
 
 TRADE_KEYS = {
     "id", "asset_id", "date", "instrument", "side", "quantity", "price", "amount", "realized_pnl",
@@ -53,7 +53,13 @@ class LedgerCase(MoaTestCase):
         return body
 
     def assert_trade_shape(self, trade):
-        self.assertEqual(set(trade), TRADE_KEYS)
+        # "통계·보유·내보내기 › Trade 추가 필드": tags. 그 기능이 들어오면 모든 Trade에 있어야 한다.
+        expected = TRADE_KEYS | {"tags"} if has_feature("trade_tags") else TRADE_KEYS
+        self.assertEqual(set(trade), expected)
+        if "tags" in expected:
+            self.assertIsInstance(trade["tags"], list)
+            for tag in trade["tags"]:
+                self.assertIsInstance(tag, str)
         uuid.UUID(trade["id"])
         self.assertRegex(trade["date"], r"^\d{4}-\d{2}-\d{2}$")
         self.assertIn(trade["side"], ("buy", "sell"))
@@ -175,6 +181,14 @@ class TradeCreateTests(LedgerCase):
         self.assertEqual(self.trade(**base, note="가" * 1000)["note"], "가" * 1000)
 
     def test_instrument_uses_the_photo_name_rules(self):
+        self.make_asset(instruments=["NAVER"])
+        self.assertEqual(self.trade(date="2026-02-02", side="buy", instrument="naver")["instrument"], "NAVER")
+        self.assertEqual(self.trade(date="2026-02-02", side="buy", instrument="  삼성   전자 ")["instrument"], "삼성 전자")
+        self.assertEqual(self.trade(date="2026-02-02", side="buy", instrument="삼성 전자")["instrument"], "삼성 전자")
+
+    @requires("spaceless_names")
+    def test_instrument_ignores_every_space_like_photos(self):
+        """계약 5f50bb0: 사진의 종목과 같은 규칙. 'KODEX 200'이 있으면 'kodex200'은 'KODEX 200'."""
         self.make_asset(instruments=["KODEX 200"])
         self.assertEqual(self.trade(date="2026-02-02", side="buy", instrument="kodex200")["instrument"], "KODEX 200")
         self.assertEqual(self.trade(date="2026-02-02", side="buy", instrument="  삼성   전자 ")["instrument"], "삼성 전자")
@@ -309,7 +323,7 @@ class TradeListTests(LedgerCase):
         self.t2 = self.trade(date="2026-02-01", side="sell", instrument="KODEX 200", quantity=1)
         self.t3 = self.trade(date="2026-02-01", side="buy", instrument=None, quantity=1, status="needs_review",
                              asset_id=self.asset["id"])
-        self.t4 = self.trade(date="2026-02-28", side="buy", instrument="kodex200", quantity=1)
+        self.t4 = self.trade(date="2026-02-28", side="buy", instrument="kodex 200", quantity=1)
         self.t5 = self.trade(date="2026-03-01", side="sell", quantity=1)
 
     def ids(self, *trades):
@@ -328,8 +342,7 @@ class TradeListTests(LedgerCase):
             ({"from_": "2026-02-28"}, (self.t5, self.t4)),
             ({"to": "2026-01-31"}, (self.t1,)),
             ({"instrument": "KODEX 200"}, (self.t4, self.t2)),
-            ({"instrument": "kodex200"}, (self.t4, self.t2)),
-            ({"instrument": "기 아"}, (self.t1,)),
+            ({"instrument": " kodex  200 "}, (self.t4, self.t2)),
             ({"instrument": "KODEX"}, ()),
             ({"instrument": ""}, (self.t5, self.t4, self.t3, self.t2, self.t1)),
             ({"no_instrument": "1"}, (self.t5, self.t3)),
@@ -338,6 +351,22 @@ class TradeListTests(LedgerCase):
             ({"status": "needs_review"}, (self.t3,)),
             ({"status": "confirmed", "side": "buy"}, (self.t4, self.t1)),
             ({"asset_id": self.asset["id"]}, (self.t3,)),
+        ):
+            with self.subTest(str(params)):
+                body = self.trades(**params)
+                self.assertEqual([item["id"] for item in body["items"]], self.ids(*expected))
+                self.assertEqual(body["total"], len(expected))
+
+    def test_case_variant_is_stored_with_the_first_spelling(self):
+        self.assertEqual(self.t4["instrument"], "KODEX 200")
+
+    @requires("spaceless_names")
+    def test_instrument_filter_ignores_every_space(self):
+        t6 = self.trade(date="2026-03-02", side="buy", instrument="KODEX200", quantity=1)
+        self.assertEqual(t6["instrument"], "KODEX 200")
+        for params, expected in (
+            ({"instrument": "kodex200"}, (t6, self.t4, self.t2)),
+            ({"instrument": "기 아"}, (self.t1,)),
         ):
             with self.subTest(str(params)):
                 body = self.trades(**params)

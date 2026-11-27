@@ -26,6 +26,7 @@ from moa_testkit import (  # noqa: E402
     MoaTestCase,
     encode_image,
     png_bytes,
+    skip_unless_features,
     unique_png,
 )
 
@@ -84,6 +85,7 @@ def not_feb29(day):
 
 class AnalysisCase(MoaTestCase):
     ENV = {"MOA_OCR": "auto"}
+    REQUIRES = ("analysis",)
     SYNC = True
 
     def setUp(self):
@@ -192,6 +194,8 @@ class StateTests(AnalysisCase):
 
 class OcrOffTests(MoaTestCase):
     """MOA_OCR=off(테스트 도구 기본)이고 ocr을 넣지 않은 앱."""
+
+    REQUIRES = ("analysis",)
 
     def test_new_assets_are_skipped(self):
         asset = self.upload_one()
@@ -598,7 +602,10 @@ def _korean_font(size):
 
 
 class RealTesseractTests(MoaTestCase):
+    REQUIRES = ("analysis",)
+
     def setUp(self):
+        skip_unless_features(self, self.REQUIRES)
         tessdata = _find_korean_tessdata()
         if _find_tesseract() is None or tessdata is None:
             self.skipTest("Tesseract 실행 파일이나 한국어 인식 데이터가 없습니다.")

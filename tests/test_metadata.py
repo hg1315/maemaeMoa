@@ -15,6 +15,7 @@ from moa_testkit import (  # noqa: E402
     media_type,
     png_bytes,
     read_all_files,
+    requires,
     unique_png,
 )
 
@@ -143,12 +144,17 @@ class PatchRulesTests(MoaTestCase):
     def test_every_enum_value_is_accepted(self):
         for field, values in (
             ("kind", ("trade", "holdings", "profit", "memo", "other")),
-            ("side", ("buy", "sell", "both", "none")),
+            ("side", ("buy", "sell", "none")),
             ("status", ("confirmed", "needs_review")),
         ):
             for value in values:
                 with self.subTest(field=field, value=value):
                     self.assertEqual(self.patch_ok(self.id, {field: value})[field], value)
+
+    @requires("side_both")
+    def test_side_both_is_accepted(self):
+        self.assertEqual(self.patch_ok(self.id, {"side": "both"})["side"], "both")
+        self.assertEqual(self.get_asset(self.id)["side"], "both")
 
     def test_invalid_enum_or_type_is_422(self):
         full = self.patch_ok(self.id, FULL)
@@ -332,10 +338,19 @@ class NameNormalizationTests(MoaTestCase):
         """A14: 같은 요청 안에서는 먼저 나온 표기를 쓴다."""
         for field, endpoint in self.FIELDS:
             with self.subTest(field):
-                asset = self.make_asset(**{field: ["Kodex", "KODEX", " kodex ", "Ko dex", "기아", "기아", " 기 아 "]})
+                asset = self.make_asset(**{field: ["Kodex", "KODEX", " kodex ", "기아", "기아"]})
                 self.assertCountEqual(asset[field], ["Kodex", "기아"])
                 self.assertCountEqual(self.names(endpoint), [("Kodex", 1), ("기아", 1)])
 
+    @requires("spaceless_names")
+    def test_space_variants_inside_one_request_become_one_name(self):
+        for field, endpoint in self.FIELDS:
+            with self.subTest(field):
+                asset = self.make_asset(**{field: ["Kodex", "Ko dex", "기아", " 기 아 "]})
+                self.assertCountEqual(asset[field], ["Kodex", "기아"])
+                self.assertCountEqual(self.names(endpoint), [("Kodex", 1), ("기아", 1)])
+
+    @requires("spaceless_names")
     def test_space_variants_link_to_the_first_stored_spelling(self):
         """계약 5f50bb0: 같은 이름인지 비교할 때 대소문자와 모든 공백을 무시한다(실자료 D-1)."""
         for field, endpoint, first, variants in (
