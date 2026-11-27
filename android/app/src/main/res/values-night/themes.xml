@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Moa" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">@color/moa_blue</item>
+        <item name="android:colorAccent">@color/moa_blue</item>
+        <item name="android:windowBackground">@color/moa_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:textColorPrimary">@color/moa_text</item>
+    </style>
+</resources>

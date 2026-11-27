@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- web/icons/logo-maskable.svg와 같은 그림. 512 좌표를 108dp 안전 영역 안으로 줄였다(x' = x * 0.175 + 9.2). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.175"
+        android:scaleY="0.175"
+        android:translateX="9.2"
+        android:translateY="9.2">
+        <path
+            android:fillColor="@color/moa_icon_white"
+            android:pathData="M136,96H206A40,40 0,0 1,246 136V206A40,40 0,0 1,206 246H136A40,40 0,0 1,96 206V136A40,40 0,0 1,136 96Z" />
+        <path
+            android:fillColor="@color/moa_icon_white"
+            android:pathData="M306,96H376A40,40 0,0 1,416 136V206A40,40 0,0 1,376 246H306A40,40 0,0 1,266 206V136A40,40 0,0 1,306 96Z" />
+        <path
+            android:fillColor="@color/moa_icon_white"
+            android:pathData="M136,266H206A40,40 0,0 1,246 306V376A40,40 0,0 1,206 416H136A40,40 0,0 1,96 376V306A40,40 0,0 1,136 266Z" />
+        <path
+            android:fillColor="@color/moa_icon_dot"
+            android:pathData="M224,320A96,96 0,1 1,416 320A96,96 0,1 1,224 320Z" />
+        <group>
+            <clip-path android:pathData="M224,320A96,96 0,1 1,416 320A96,96 0,1 1,224 320Z" />
+            <path
+                android:fillColor="@color/moa_icon_dot_light"
+                android:pathData="M306,96H376A40,40 0,0 1,416 136V206A40,40 0,0 1,376 246H306A40,40 0,0 1,266 206V136A40,40 0,0 1,306 96Z" />
+            <path
+                android:fillColor="@color/moa_icon_dot_light"
+                android:pathData="M136,266H206A40,40 0,0 1,246 306V376A40,40 0,0 1,206 416H136A40,40 0,0 1,96 376V306A40,40 0,0 1,136 266Z" />
+        </group>
+    </group>
+</vector>

@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="@dimen/page_padding">
+
+        <ImageView
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:layout_marginTop="16dp"
+            android:importantForAccessibility="no"
+            android:src="@mipmap/ic_launcher" />
+
+        <TextView
+            style="@style/Moa.Body"
+            android:layout_marginTop="16dp"
+            android:text="@string/pair_title"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <TextView
+            style="@style/Moa.Muted"
+            android:layout_marginTop="8dp"
+            android:text="@string/pair_intro" />
+
+        <TextView
+            android:id="@+id/notice"
+            style="@style/Moa.Body"
+            android:layout_marginTop="16dp"
+            android:text="@string/pair_notice_disconnected"
+            android:textColor="@color/moa_warn"
+            android:visibility="gone" />
+
+        <TextView
+            style="@style/Moa.Label"
+            android:text="@string/pair_server" />
+
+        <EditText
+            android:id="@+id/server"
+            style="@style/Moa.Field"
+            android:autofillHints="url"
+            android:hint="@string/pair_server_hint"
+            android:imeOptions="actionNext"
+            android:inputType="textUri" />
+
+        <TextView
+            style="@style/Moa.Muted"
+            android:text="@string/pair_server_help" />
+
+        <TextView
+            android:id="@+id/server_hint"
+            style="@style/Moa.Muted"
+            android:textColor="@color/moa_warn"
+            android:visibility="gone" />
+
+        <TextView
+            style="@style/Moa.Label"
+            android:labelFor="@id/username"
+            android:text="@string/pair_username" />
+
+        <EditText
+            android:id="@+id/username"
+            style="@style/Moa.Field"
+            android:autofillHints="username"
+            android:imeOptions="actionNext"
+            android:inputType="text" />
+
+        <TextView
+            style="@style/Moa.Label"
+            android:labelFor="@id/password"
+            android:text="@string/pair_password" />
+
+        <EditText
+            android:id="@+id/password"
+            style="@style/Moa.Field"
+            android:autofillHints="password"
+            android:imeOptions="actionNext"
+            android:inputType="textPassword" />
+
+        <TextView
+            style="@style/Moa.Label"
+            android:labelFor="@id/device_name"
+            android:text="@string/pair_device_name" />
+
+        <EditText
+            android:id="@+id/device_name"
+            style="@style/Moa.Field"
+            android:importantForAutofill="no"
+            android:imeOptions="actionDone"
+            android:inputType="text"
+            android:maxLength="40" />
+
+        <TextView
+            android:id="@+id/error"
+            style="@style/Moa.Body"
+            android:layout_marginTop="12dp"
+            android:textColor="@color/moa_error"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/connect"
+                style="@style/Moa.Button"
+                android:text="@string/pair_connect" />
+
+            <ProgressBar
+                android:id="@+id/progress"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="16dp"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

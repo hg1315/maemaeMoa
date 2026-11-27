@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 알림 줄 아이콘(한 가지 색). 로고의 네모 셋과 동그라미. 겹친 곳은 비워 로고의 밝은 겹침을 흉내 낸다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@color/moa_icon_white"
+        android:fillType="evenOdd"
+        android:pathData="M6.4,4.5h3.2a1.9,1.9 0,0 1,1.9 1.9v3.2a1.9,1.9 0,0 1,-1.9 1.9h-3.2a1.9,1.9 0,0 1,-1.9 -1.9v-3.2a1.9,1.9 0,0 1,1.9 -1.9zM14.4,4.5h3.2a1.9,1.9 0,0 1,1.9 1.9v3.2a1.9,1.9 0,0 1,-1.9 1.9h-3.2a1.9,1.9 0,0 1,-1.9 -1.9v-3.2a1.9,1.9 0,0 1,1.9 -1.9zM6.4,12.5h3.2a1.9,1.9 0,0 1,1.9 1.9v3.2a1.9,1.9 0,0 1,-1.9 1.9h-3.2a1.9,1.9 0,0 1,-1.9 -1.9v-3.2a1.9,1.9 0,0 1,1.9 -1.9zM10.5,15a4.5,4.5 0,1 1,9 0a4.5,4.5 0,1 1,-9 0z" />
+</vector>

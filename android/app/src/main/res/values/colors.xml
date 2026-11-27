@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="moa_blue">#2B5CF6</color>
+    <color name="moa_bg">#F2F3F5</color>
+    <color name="moa_text">#1B1D22</color>
+    <color name="moa_muted">#5F6673</color>
+    <color name="moa_warn">#A0480A</color>
+    <color name="moa_error">#C4312B</color>
+    <color name="moa_line">#DDE0E5</color>
+    <color name="moa_icon_bg">#2B5CF6</color>
+    <color name="moa_icon_white">#FFFFFF</color>
+    <color name="moa_icon_dot">#FFC83D</color>
+    <color name="moa_icon_dot_light">#FFE9A8</color>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  http는 앱 코드(core/ServerAddress.kt)가 사설 주소·localhost·Tailscale 대역일 때만 받는다.
+  이 설정 파일은 IP 대역을 지정할 수 없어서 기본값에서 평문을 열어 두고, 판정은 코드가 한다.
+  인증서는 시스템 인증서만 믿는다(사용자가 설치한 인증서와 자체 서명 인증서는 믿지 않는다).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

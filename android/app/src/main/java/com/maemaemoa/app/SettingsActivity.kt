@@ -1,0 +1,260 @@
+package com.maemaemoa.app
+
+import android.Manifest
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.WebStorage
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import com.maemaemoa.app.core.AppChoice
+import com.maemaemoa.app.core.AppChoices
+import com.maemaemoa.app.core.MoaApi
+import com.maemaemoa.app.core.PhotoAccess
+import com.maemaemoa.app.core.QueueItem
+import com.maemaemoa.app.core.UploadPolicy
+import java.net.URI
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/** 자동 올리기 설정: 권한, 켜기·Wi-Fi, 올릴 앱 고르기, 대기열, 절전, 연결 해제. */
+class SettingsActivity : ComponentActivity() {
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private lateinit var connection: Connection
+    private lateinit var settings: AppSettings
+    private var photoAsked = false
+    private var notifyAsked = false
+
+    private val askPhotos = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        photoAsked = true
+        refresh()
+        if (MediaScanner.access(this) == PhotoAccess.FULL) Scheduler.schedule(this, replace = false)
+        loadApps()
+    }
+
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notifyAsked = true
+        refresh()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        connection = ConnectionStore(this).load() ?: return finish()
+        settings = AppSettings(this)
+        setContentView(R.layout.activity_settings)
+        fitSystemBars(findViewById(R.id.root))
+        findViewById<ImageButton>(R.id.back).setOnClickListener { finish() }
+
+        val host = runCatching { URI(connection.origin).authority }.getOrNull() ?: connection.origin
+        findViewById<TextView>(R.id.connection_info).text = getString(R.string.settings_connection_info, host, connection.deviceName)
+
+        findViewById<Switch>(R.id.auto_upload).apply {
+            isChecked = settings.autoUpload
+            setOnCheckedChangeListener { _, checked ->
+                settings.autoUpload = checked
+                refresh()
+            }
+        }
+        findViewById<Switch>(R.id.wifi_only).apply {
+            isChecked = settings.wifiOnly
+            setOnCheckedChangeListener { _, checked ->
+                settings.wifiOnly = checked
+                Scheduler.schedule(this@SettingsActivity, replace = true)
+            }
+        }
+        findViewById<Button>(R.id.photo_button).setOnClickListener { askPhotoAccess() }
+        findViewById<Button>(R.id.notify_button).setOnClickListener { askNotificationAccess() }
+        findViewById<Button>(R.id.upload_now).setOnClickListener {
+            Scheduler.runNow(this)
+            Toast.makeText(this, R.string.settings_upload_now_started, Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.backlog).setOnClickListener { confirmBacklog() }
+        findViewById<Button>(R.id.battery_button).setOnClickListener {
+            open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+        findViewById<Button>(R.id.unpair).setOnClickListener { confirmUnpair() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!::connection.isInitialized) return
+        refresh()
+        loadApps()
+    }
+
+    override fun onDestroy() {
+        executor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun refresh() {
+        val access = MediaScanner.access(this)
+        findViewById<TextView>(R.id.photo_status).setText(
+            when (access) {
+                PhotoAccess.FULL -> R.string.photo_full
+                PhotoAccess.PARTIAL -> R.string.photo_partial
+                PhotoAccess.NONE -> R.string.photo_none
+            },
+        )
+        findViewById<Button>(R.id.photo_button).apply {
+            visibility = if (access == PhotoAccess.FULL) View.GONE else View.VISIBLE
+            setText(if (access == PhotoAccess.PARTIAL || photoAsked) R.string.photo_open_settings else R.string.photo_allow)
+        }
+
+        val notifySection = findViewById<View>(R.id.notify_section)
+        if (Build.VERSION.SDK_INT >= 33) {
+            notifySection.visibility = View.VISIBLE
+            val allowed = Notifier.canNotify(this)
+            findViewById<TextView>(R.id.notify_status).setText(if (allowed) R.string.notify_on else R.string.notify_off)
+            findViewById<Button>(R.id.notify_button).apply {
+                visibility = if (allowed) View.GONE else View.VISIBLE
+                setText(if (notifyAsked) R.string.photo_open_settings else R.string.notify_allow)
+            }
+        } else {
+            notifySection.visibility = View.GONE
+        }
+
+        val queue = settings.loadQueue().all()
+        findViewById<TextView>(R.id.queue_status).text = getString(
+            R.string.settings_queue_status,
+            queue.count { it.state == QueueItem.State.WAITING },
+            queue.count { it.state == QueueItem.State.UPLOADED },
+        )
+        val last = settings.lastResult
+        findViewById<TextView>(R.id.last_result).apply {
+            text = last
+            visibility = if (last.isEmpty()) View.GONE else View.VISIBLE
+        }
+
+        val ignoring = getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
+        findViewById<TextView>(R.id.battery_status).setText(if (ignoring) R.string.battery_ignored else R.string.battery_optimized)
+    }
+
+    private fun askPhotoAccess() {
+        if (MediaScanner.access(this) == PhotoAccess.PARTIAL || photoAsked) openAppDetails() else askPhotos.launch(MediaScanner.imagePermissions())
+    }
+
+    private fun askNotificationAccess() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (notifyAsked) {
+            open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        } else {
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    /** 최근 스크린샷에서 앱 이름을 모아 고르게 한다. */
+    private fun loadApps() {
+        val list = findViewById<LinearLayout>(R.id.app_list)
+        val empty = findViewById<TextView>(R.id.app_empty)
+        val access = MediaScanner.access(this)
+        val selected = settings.selectedApps
+        executor.execute {
+            val recent = if (access == PhotoAccess.FULL) MediaScanner.screenshots(this, 0, RECENT_LIMIT, newestFirst = true) else emptyList()
+            val choices = AppChoices.from(recent, selected)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                list.removeAllViews()
+                choices.forEach { list.addView(choiceView(it)) }
+                empty.setText(if (access == PhotoAccess.FULL) R.string.apps_empty else R.string.apps_need_permission)
+                empty.visibility = if (choices.isEmpty()) View.VISIBLE else View.GONE
+            }
+        }
+    }
+
+    private fun choiceView(choice: AppChoice): View = CheckBox(this).apply {
+        val name = if (choice.key == UploadPolicy.NO_APP) getString(R.string.apps_no_name) else choice.key
+        text = if (choice.count > 0) getString(R.string.apps_choice, name, choice.count) else name
+        isChecked = choice.selected
+        minHeight = resources.getDimensionPixelSize(R.dimen.touch_target)
+        setOnCheckedChangeListener { _, checked ->
+            settings.selectedApps = if (checked) settings.selectedApps + choice.key else settings.selectedApps - choice.key
+        }
+    }
+
+    private fun confirmBacklog() {
+        val upload = settings.uploadSettings(connection)
+        if (upload.selectedApps.isEmpty()) {
+            Toast.makeText(this, R.string.backlog_need_apps, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (MediaScanner.access(this) != PhotoAccess.FULL) {
+            Toast.makeText(this, R.string.apps_need_permission, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val queue = settings.loadQueue()
+        executor.execute {
+            val count = MediaScanner.screenshots(this, 0, BACKLOG_LIMIT, newestFirst = false)
+                .count { UploadPolicy.shouldUpload(it, upload, includeOlder = true) && !queue.hasSeen(it.mediaId) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (count == 0) {
+                    Toast.makeText(this, R.string.backlog_none, Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+                AlertDialog.Builder(this)
+                    .setMessage(getString(R.string.backlog_confirm, count))
+                    .setPositiveButton(R.string.backlog_ok) { _, _ ->
+                        settings.requestBacklog()
+                        Scheduler.runNow(this)
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        }
+    }
+
+    private fun confirmUnpair() {
+        AlertDialog.Builder(this)
+            .setMessage(R.string.unpair_confirm)
+            .setPositiveButton(R.string.unpair) { _, _ -> unpair() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun unpair() {
+        val current = connection
+        executor.execute {
+            val serverDone = runCatching { MoaApi(current.origin, current.token).unpairSelf(current.deviceId) }.isSuccess
+            runOnUiThread {
+                Scheduler.cancelAll(this)
+                ConnectionStore(this).clear()
+                settings.clearAll()
+                CookieManager.getInstance().removeAllCookies(null)
+                WebStorage.getInstance().deleteAllData()
+                if (!serverDone) Toast.makeText(this, R.string.unpair_server_failed, Toast.LENGTH_LONG).show()
+                startActivity(Intent(this, PairActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                finish()
+            }
+        }
+    }
+
+    private fun openAppDetails() = open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+
+    private fun open(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.settings_open_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private companion object {
+        const val RECENT_LIMIT = 300
+        const val BACKLOG_LIMIT = 5000
+    }
+}

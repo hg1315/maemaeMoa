@@ -1,0 +1,111 @@
+package com.maemaemoa.app.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+class UploadPolicyTest {
+    private val paired = 1_800_000_000_000L
+    private val after = paired + 60_000
+    private val settings = UploadSettings(enabled = true, selectedApps = setOf("M-STOCK"), pairedAtMillis = paired)
+
+    private fun shot(name: String, path: String = "DCIM/Screenshots/", added: Long = after, id: Long = 1) =
+        ScreenshotCandidate(id, name, path, added)
+
+    @Test
+    fun nothingIsUploadedBeforeTheUserPicksAnApp() {
+        val fresh = UploadSettings(enabled = true, selectedApps = emptySet(), pairedAtMillis = paired)
+        assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_M-STOCK.jpg"), fresh))
+        assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500.jpg"), fresh))
+        assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_M-STOCK.jpg"), fresh, includeOlder = true))
+    }
+
+    @Test
+    fun onlyPickedAppsPass() {
+        assertTrue(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_M-STOCK.jpg"), settings))
+        assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_카카오톡.jpg"), settings))
+        assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500.jpg"), settings))
+        // 앱 이름은 정확히 같아야 한다(접두어·대소문자 차이는 다른 앱).
+        assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_M-STOCK Pro.jpg"), settings))
+        assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_m-stock.jpg"), settings))
+    }
+
+    @Test
+    fun filesWithoutAppNameArePickedAsOneGroup() {
+        val noName = settings.copy(selectedApps = setOf(UploadPolicy.NO_APP))
+        assertTrue(UploadPolicy.shouldUpload(shot("Screenshot_2026-11-28-02-15-00.png"), noName))
+        assertTrue(UploadPolicy.shouldUpload(shot("Screenshot_20261128-021500.png"), noName))
+        assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_M-STOCK.jpg"), noName))
+    }
+
+    @Test
+    fun filesSavedBeforePairingAreLeftUnlessAsked() {
+        val old = shot("Screenshot_20261128_021500_M-STOCK.jpg", added = paired - 1)
+        assertFalse(UploadPolicy.shouldUpload(old, settings))
+        assertTrue(UploadPolicy.shouldUpload(old, settings, includeOlder = true))
+        assertTrue(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_M-STOCK.jpg", added = paired), settings))
+    }
+
+    @Test
+    fun turnedOffUploadsNothing() {
+        assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_M-STOCK.jpg"), settings.copy(enabled = false)))
+    }
+
+    @Test
+    fun picturesOutsideScreenshotFoldersNeverPass() {
+        val name = "Screenshot_20261128_021500_M-STOCK.jpg"
+        val everything = settings.copy(selectedApps = setOf("M-STOCK", UploadPolicy.NO_APP))
+        for (path in listOf("DCIM/Camera/", "Download/", "Pictures/", "Download/Screenshots/", "Pictures/KakaoTalk/", "DCIM/", "", "Screenshots/")) {
+            assertFalse(path, UploadPolicy.shouldUpload(shot(name, path), everything))
+            assertFalse(path, UploadPolicy.shouldUpload(shot(name, path), everything, includeOlder = true))
+        }
+        assertFalse(UploadPolicy.shouldUpload(shot("IMG_20261128_021500.jpg", "DCIM/Camera/"), everything))
+    }
+
+    @Test
+    fun screenshotFoldersOfCommonMakersPass() {
+        val name = "Screenshot_20261128_021500_M-STOCK.jpg"
+        for (path in listOf("DCIM/Screenshots/", "Pictures/Screenshots/", "DCIM/Screenshots", "dcim/screenshots/", "Pictures/Screenshots/2026/")) {
+            assertTrue(path, UploadPolicy.shouldUpload(shot(name, path), settings))
+        }
+    }
+
+    @Test
+    fun nonImagesInScreenshotFolderDoNotPass() {
+        assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_M-STOCK.mp4"), settings))
+    }
+
+    @Test
+    fun originCarriesAppTimeAndFolder() {
+        val seoul = ZoneId.of("Asia/Seoul")
+        val origin = UploadPolicy.origin(shot("Screenshot_20261128_021500_M-STOCK.jpg"), seoul)
+        assertEquals(mapOf("app" to "M-STOCK", "captured_at" to "2026-11-28T02:15:00+09:00", "path" to "DCIM/Screenshots"), origin)
+    }
+
+    @Test
+    fun originWithoutAppUsesSavedTime() {
+        val seoul = ZoneId.of("Asia/Seoul")
+        val saved = LocalDateTime.of(2026, 11, 28, 9, 30, 5).atZone(seoul).toInstant().toEpochMilli() + 789
+        val origin = UploadPolicy.origin(shot("Screenshot.png", added = saved), seoul)
+        assertEquals(mapOf("captured_at" to "2026-11-28T09:30:05+09:00", "path" to "DCIM/Screenshots"), origin)
+    }
+
+    @Test
+    fun originValuesStayWithinTheServerLimit() {
+        val longApp = "가".repeat(300)
+        val origin = UploadPolicy.origin(shot("Screenshot_20261128_021500_$longApp.jpg", path = "DCIM/Screenshots/" + "a".repeat(300) + "/"), ZoneId.of("UTC"))
+        assertTrue(origin.values.all { it.length <= 200 })
+    }
+
+    @Test
+    fun legacyAbsolutePathsBecomeRelative() {
+        assertEquals("DCIM/Screenshots/", MediaPaths.relativeFromAbsolute("/storage/emulated/0/DCIM/Screenshots/a.jpg", "/storage/emulated/0"))
+        assertEquals("Pictures/Screenshots/", MediaPaths.relativeFromAbsolute("/storage/emulated/0/Pictures/Screenshots/a.jpg", "/storage/emulated/0/"))
+        // SD 카드처럼 다른 저장소의 경로는 맨 앞 /storage/... 를 남겨 스크린샷 폴더로 보지 않는다.
+        val sd = MediaPaths.relativeFromAbsolute("/storage/1234-ABCD/DCIM/Screenshots/a.jpg", "/storage/emulated/0")
+        assertFalse(UploadPolicy.isScreenshotFolder(sd))
+    }
+}

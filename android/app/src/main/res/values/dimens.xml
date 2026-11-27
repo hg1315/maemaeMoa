@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="touch_target">48dp</dimen>
+    <dimen name="page_padding">20dp</dimen>
+    <dimen name="top_bar">52dp</dimen>
+</resources>
