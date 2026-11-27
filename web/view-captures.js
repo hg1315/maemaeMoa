@@ -13,6 +13,7 @@ import { formatMonth, isValidYmd, monthRange, parseMonth } from './dates.js';
 import { captureGrid, createSelection, SELECT_LIMIT } from './grid.js';
 import { KIND_TITLES, openCollectionPicker, openKindPicker } from './collections.js';
 import { icon } from './icons.js';
+import { reportButton } from './issues.js';
 
 const FILTER_KEYS = ['q', 'from', 'to', 'instrument', 'tag', 'kind', 'side', 'status'];
 const STATUS_OPTION = { needs_review: '확인 필요', confirmed: '확인됨', undated: '날짜 없음' };
@@ -110,9 +111,21 @@ function tidyChips() {
   getStats()
     .then((stats) => {
       const chips = [];
-      for (const [key, label] of [['needs_review', '확인 필요'], ['undated', '날짜 없음']]) {
+      // 칸 귀퉁이의 점과 같은 점을 붙여 뜻을 알려 준다.
+      for (const [key, label, mark] of [['needs_review', '확인 필요', 'mark-review'], ['undated', '날짜 없음', 'mark-undated']]) {
         const n = stats && typeof stats[key] === 'number' ? stats[key] : 0;
-        if (n > 0) chips.push(h('a', { class: 'chip-btn', href: collectionHash(`state:${key}`) }, label, ' ', h('span', { class: 'chip-count' }, groupDigits(n))));
+        if (n > 0) {
+          chips.push(
+            h(
+              'a',
+              { class: 'chip-btn', href: collectionHash(`state:${key}`) },
+              h('span', { class: `cap-mark ${mark}`, 'aria-hidden': 'true' }),
+              label,
+              ' ',
+              h('span', { class: 'chip-count' }, groupDigits(n)),
+            ),
+          );
+        }
       }
       row.replaceChildren(...chips);
       row.hidden = chips.length === 0;
@@ -541,7 +554,7 @@ async function renderCollection(container, id, ctx) {
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': '모음 지우기', onclick: () => deleteCollection(parsed.value, ctx) }, icon('trash', { size: 22 })),
     );
   }
-  actions.push(sel.startBtn);
+  actions.push(sel.startBtn, reportButton());
 
   grid = captureGrid({
     query,

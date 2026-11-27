@@ -31,7 +31,7 @@
 
   <main id="auth" class="auth" hidden>
     <div class="auth-card">
-      <img class="auth-logo" src="/static/icons/icon-192.png" alt="" width="64" height="64">
+      <img class="auth-logo" src="/static/icons/logo.svg" alt="" width="72" height="72">
       <h1 class="auth-brand">매매모아</h1>
       <p id="auth-lead" class="auth-lead"></p>
 
@@ -76,7 +76,7 @@
 
   <div id="app" class="app" hidden>
     <div class="chrome">
-      <a class="side-brand" href="#/home">매매모아</a>
+      <a class="side-brand" href="#/home"><img class="brand-logo" src="/static/icons/logo.svg" alt="" width="32" height="32"><span>매매모아</span></a>
       <nav class="tabbar" aria-label="주요 화면">
         <a class="tab" data-tab="home" href="#/home">
           <svg class="icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"
@@ -118,6 +118,14 @@
         </a>
       </nav>
       <div class="side-links">
+        <button class="side-link" id="side-report" type="button">
+          <svg class="icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V16.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z"/>
+            <path d="M12 8v3.5M12 14h.01"/>
+          </svg>
+          <span>제보</span>
+        </button>
         <a class="side-link" id="settings-link" href="#/settings">
           <svg class="icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"
                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -128,6 +136,26 @@
         </a>
       </div>
     </div>
+
+    <header class="topbar">
+      <a class="brand" href="#/home"><img class="brand-logo" src="/static/icons/logo.svg" alt="" width="28" height="28"><span>매매모아</span></a>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="report-btn" type="button" aria-label="버그 제보·기능 요청">
+          <svg class="icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V16.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z"/>
+            <path d="M12 8v3.5M12 14h.01"/>
+          </svg>
+        </button>
+        <a class="icon-btn" id="top-settings" href="#/settings" aria-label="설정">
+          <svg class="icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/>
+            <path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/>
+          </svg>
+        </a>
+      </div>
+    </header>
 
     <main class="content">
       <div id="view"></div>

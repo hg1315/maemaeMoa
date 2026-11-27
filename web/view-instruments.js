@@ -5,6 +5,7 @@ import { h } from './dom.js';
 import { getDashboard, getInstruments } from './state.js';
 import { captureGrid } from './grid.js';
 import { icon } from './icons.js';
+import { reportButton } from './issues.js';
 import { foldName, formatCount, formatWon, groupDigits, isNum } from './format.js';
 import { formatDateWeekday, isValidYmd } from './dates.js';
 import { openTradeDialog, pnlNode, tradePager } from './trades.js';
@@ -171,6 +172,7 @@ async function renderOne(container, name) {
       { class: 'view-head is-sub' },
       h('a', { class: 'btn icon-btn', href: '#/instruments', 'aria-label': '종목 목록' }, icon('back')),
       h('h1', { class: 'view-title' }, name),
+      h('div', { class: 'head-actions' }, reportButton()),
     ),
     summary,
     h(

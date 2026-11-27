@@ -1,4 +1,5 @@
-// 설정(#/settings): 테마, 거래 CSV 내보내기·가져오기, 전체 백업, 비밀번호 변경, 홈 화면 설치, 로그아웃.
+// 설정(#/settings): 테마, 거래 CSV 내보내기·가져오기, 전체 백업, 비밀번호 변경, 홈 화면 설치, 로그아웃,
+// 버그 제보·기능 요청과 내 제보, 맨 아래 앱 버전.
 // 계약: docs/api-contract.md "통계·보유·내보내기 › 내보내기·가져오기, 계정, 설치(PWA)·테마".
 
 import { h, uid } from './dom.js';
@@ -10,6 +11,7 @@ import { THEMES, readTheme, setTheme } from './theme.js';
 import { canPromptInstall, isStandalone, onInstallChange, promptInstall, swSupported } from './pwa.js';
 import { dataTable } from './table.js';
 import { icon } from './icons.js';
+import { getVersion, openIssueSheet, versionLabel } from './issues.js';
 
 const ERROR_ROWS = 50;
 
@@ -348,6 +350,35 @@ function installCard() {
   return card('홈 화면에 설치', body);
 }
 
+// ---------- 제보·버전 ----------
+
+function reportCard() {
+  return card(
+    '버그 제보·기능 요청',
+    h('p', { class: 'hint' }, '쓰다가 이상한 것을 보거나 있었으면 하는 기능이 있으면 알려 주세요. 이 서버에만 저장됩니다.'),
+    h(
+      'div',
+      { class: 'settings-actions' },
+      h('button', { type: 'button', class: 'btn', onclick: () => openIssueSheet({}) }, icon('report', { size: 20 }), '버그 제보·기능 요청'),
+      h('a', { class: 'btn', href: '#/issues' }, icon('list', { size: 20 }), '내 제보 보기'),
+    ),
+  );
+}
+
+/** 설정 맨 아래: '버전 0.7.0 · 0806c27'(GET /api/version). 모르면 줄을 숨긴다. */
+function versionLine() {
+  const line = h('p', { class: 'version-line', hidden: true });
+  getVersion()
+    .then((v) => {
+      const label = versionLabel(v);
+      if (!label) return;
+      line.textContent = `버전 ${label}`;
+      line.hidden = false;
+    })
+    .catch(() => {});
+  return line;
+}
+
 // ---------- 화면 ----------
 
 export async function renderSettings(container, route, ctx) {
@@ -372,6 +403,8 @@ export async function renderSettings(container, route, ctx) {
         h('p', { class: 'hint' }, session.username ? `‘${session.username}’(으)로 로그인했습니다.` : '로그인했습니다.'),
         logoutBtn,
       ),
+      reportCard(),
+      versionLine(),
     ),
   );
 }
