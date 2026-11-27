@@ -6,7 +6,7 @@ param(
     [int]$FrameMs = 200,
     [int]$AgentSeconds = 2,
     [int]$GitSeconds = 6,
-    [int]$HistorySeconds = 30,
+    [int]$HistoryMinutes = 30,
     [int]$Width = 0,
     [int]$Height = 0,
     [switch]$Once,
@@ -18,6 +18,7 @@ $repoDir = Split-Path -Parent $PSScriptRoot
 $worktreeDir = Join-Path (Split-Path -Parent $repoDir) ((Split-Path -Leaf $repoDir) + '-worktrees')
 $progressFile = Join-Path $repoDir '.team\progress.json'
 $labelFile = Join-Path $PSScriptRoot 'team_graph.labels.json'
+$historyFile = Join-Path $repoDir '.team\graph_history.json'
 
 $E = [string][char]27
 function Rgb([int]$r, [int]$g, [int]$b) { return "${E}[38;2;${r};${g};${b}m" }
@@ -38,6 +39,7 @@ $col = @{
     Done   = (Rgb 166 227 161)
     Block  = (Rgb 243 139 168)
     Hash   = (Rgb 180 190 254)
+    Faint  = (Rgb 49 50 68)
 }
 $g = @{
     TL = (Glyph 0x256D); TR = (Glyph 0x256E); BR = (Glyph 0x256F); BL = (Glyph 0x2570)
@@ -45,6 +47,7 @@ $g = @{
     CL = (Glyph 0x250C); CR = (Glyph 0x2510); Heavy = (Glyph 0x2501)
     Ring = (Glyph 0x25CB); Dia = (Glyph 0x25C6); Check = (Glyph 0x2714)
     Bar = (Glyph 0x258C); Mid = (Glyph 0x00B7); Full = (Glyph 0x2588); Shade = (Glyph 0x2591)
+    Sq = (Glyph 0x25A0); Dots = (Glyph 0x2026)
 }
 $spinner = @(0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F | ForEach-Object { [string][char]$_ })
 
@@ -65,6 +68,7 @@ $L = @{
     metric = @{ web = 'web {0:N0} ln'; app = 'app {0:N0} ln'; tests = 'tests {0:N0}'; nas = 'plan {0:N0} ln +{1}'; ledger = 'ledger {0:N0} ln'; empty = '-' }
     ahead = '+{0}'; dirty = '~{0}'; noWorktree = 'worktree not created'
     pipeline = 'PIPELINE'; commits = 'COMMITS'; quit = 'Ctrl+C'
+    timeline = 'LAST {0} MIN - 1 CELL = 1 MIN'; now = 'now'; mergeFrom = 'merge {0}'
     herdrDown = 'herdr not reachable - retrying'
     units = @{ s = 's'; m = 'm'; h = 'h'; d = 'd' }
     ago = ''
@@ -88,6 +92,7 @@ $script:HerdrOk = $true
 $script:Agents = @{}
 $script:State = @{}
 $script:History = @{}
+$script:HistorySaved = [long]0
 $script:Git = @{}
 $script:Commits = @()
 $script:Progress = $null
@@ -243,6 +248,40 @@ function Get-ElapsedOf([string]$key) {
     return ''
 }
 
+function Get-CellColor([string]$status) {
+    switch ($status) {
+        'working' { return $col.Work }
+        'blocked' { return $col.Block }
+        'done'    { return $col.Done }
+        'idle'    { return $col.Gray }
+        default   { return $col.Dim }
+    }
+}
+
+# Shorten text so it reads as a deliberate abbreviation instead of a cut-off line.
+function Get-ShortText([string]$s, [int]$max) {
+    if ($max -le 0 -or [string]::IsNullOrEmpty($s)) { return '' }
+    if ((Get-TextWidth $s) -le $max) { return $s }
+    $cut = Fit $s ($max - 1)
+    $sp = $cut.LastIndexOf(' ')
+    if ($sp -gt [int]($cut.Length / 2)) { $cut = $cut.Substring(0, $sp) }
+    $open = $cut.LastIndexOf('(')
+    if ($open -gt 0 -and $cut.IndexOf(')', $open) -lt 0) { $cut = $cut.Substring(0, $open) }
+    return ($cut.TrimEnd([char[]]@(' ', ',', ':', [char]0x00B7)) + $g.Dots)
+}
+
+function Get-ShortSubject([string]$s, [int]$max) {
+    if ([string]::IsNullOrEmpty($s)) { return '' }
+    $text = $s.Trim()
+    $m = [regex]::Match($text, "^Merge (?:remote-tracking )?branch '([^']+)'")
+    if ($m.Success) { $text = ($L.mergeFrom -f $m.Groups[1].Value) }
+    while ($text -match '\s*\([^()]*\)\s*$') { $text = ($text -replace '\s*\([^()]*\)\s*$', '') }
+    if ((Get-TextWidth $text) -le $max) { return $text }
+    $first = ($text -split ',\s')[0]
+    if ($first.Length -lt $text.Length -and ((Get-TextWidth $first) + 1) -le $max) { return ($first + $g.Dots) }
+    return (Get-ShortText $text $max)
+}
+
 # ---------- data ----------
 
 function Update-Agents {
@@ -269,13 +308,60 @@ function Update-Agents {
     }
 }
 
+# Activity log: one entry per wall-clock minute and agent, holding the strongest status seen in that minute.
+function Get-NowMinute { return [long][Math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() / 60) }
+
+function Get-StatusRank([string]$status) {
+    switch ($status) {
+        'blocked' { return 4 }
+        'working' { return 3 }
+        'done'    { return 2 }
+        'idle'    { return 1 }
+        default   { return 0 }
+    }
+}
+
+function Save-ActivityLog {
+    try {
+        $out = @{}
+        foreach ($k in $script:History.Keys) {
+            $row = @{}
+            foreach ($m in $script:History[$k].Keys) { $row[[string]$m] = [string]$script:History[$k][$m] }
+            $out[[string]$k] = $row
+        }
+        [IO.File]::WriteAllText($historyFile, ($out | ConvertTo-Json -Depth 4 -Compress), (New-Object System.Text.UTF8Encoding $false))
+    }
+    catch { }
+}
+
+function Read-ActivityLog {
+    if (-not (Test-Path -LiteralPath $historyFile)) { return }
+    try {
+        $data = (Get-Content -LiteralPath $historyFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+        $nowMinute = Get-NowMinute
+        foreach ($p in $data.PSObject.Properties) {
+            $row = @{}
+            foreach ($q in $p.Value.PSObject.Properties) {
+                $m = [long]$q.Name
+                if ($m -gt ($nowMinute - $HistoryMinutes) -and $m -le $nowMinute) { $row[$m] = [string]$q.Value }
+            }
+            $script:History[[string]$p.Name] = $row
+        }
+    }
+    catch { }
+}
+
 function Update-History {
+    $minute = Get-NowMinute
     foreach ($role in $roles) {
         $k = $role.Name
-        if (-not $script:History.ContainsKey($k)) { $script:History[$k] = New-Object System.Collections.Generic.List[string] }
-        $script:History[$k].Add((Get-StatusOf $k))
-        while ($script:History[$k].Count -gt 40) { $script:History[$k].RemoveAt(0) }
+        if (-not $script:History.ContainsKey($k)) { $script:History[$k] = @{} }
+        $log = $script:History[$k]
+        $st = Get-StatusOf $k
+        if (-not $log.ContainsKey($minute) -or (Get-StatusRank $st) -gt (Get-StatusRank ([string]$log[$minute]))) { $log[$minute] = $st }
+        foreach ($old in @($log.Keys | Where-Object { $_ -le ($minute - $HistoryMinutes) })) { $log.Remove($old) }
     }
+    if ($live -and $minute -ne $script:HistorySaved) { Save-ActivityLog; $script:HistorySaved = $minute }
 }
 
 function Get-LineCount($files) {
@@ -460,7 +546,7 @@ function Draw-Scene {
         if ($st -eq 'offline') { $boxColor = $col.Dim }
         if ($st -eq 'blocked') { $boxColor = $col.Block }
         $inner = $bw - 3
-        Put-Box 8 $bx $bw 6 $boxColor
+        Put-Box 8 $bx $bw 5 $boxColor
         Put 8 $centers[$i] $g.TU $boxColor
         Put 9 ($bx + 2) (Fit $role.Label $inner) ($Bold + $role.Color)
         Put 10 ($bx + 2) $style.Icon $style.Color
@@ -470,70 +556,94 @@ function Draw-Scene {
         $elapsed = Get-ElapsedOf $role.Name
         Put 11 ($bx + 2) (Fit $elapsed $inner) $col.Gray
         if ($pane -and ((Get-TextWidth $pane) + (Get-TextWidth $elapsed) + 1) -le $inner) { PutRight 11 ($bx + $bw - 2) $pane $col.Dim }
-        # activity strip: one cell per history sample, newest on the right
-        if ($script:History.ContainsKey($role.Name)) {
-            $hist = $script:History[$role.Name]
-            for ($k = 0; $k -lt $inner; $k++) {
-                $idx = $hist.Count - $inner + $k
-                $cell = $g.Mid
-                $cc = $col.Dim
-                if ($idx -ge 0) {
-                    switch ($hist[$idx]) {
-                        'working' { $cell = $g.Full; $cc = $col.Work }
-                        'blocked' { $cell = $g.Full; $cc = $col.Block }
-                        'done'    { $cell = $g.Full; $cc = $col.Done }
-                        'idle'    { $cell = $g.Shade; $cc = $col.Gray }
-                        default   { $cell = $g.Mid; $cc = $col.Dim }
-                    }
-                }
-                Put 12 ($bx + 2 + $k) $cell $cc
-            }
-        }
     }
 
-    # agent cards
-    $y = 15
+    # activity timeline: one square per minute, newest on the right
+    $cells = $HistoryMinutes
+    $labelW = 6
+    $sx = 1 + $labelW + 1
+    $gapEvery = 10
+    $stripW = $cells + [int][Math]::Floor(($cells - 1) / $gapEvery)
+    if (($sx + $stripW + 6) -gt $w) { $gapEvery = 0; $stripW = $cells }
+    $ty = 13
+    $nowMinute = Get-NowMinute
+    Put $ty 1 (Fit ($L.timeline -f $cells) ($sx + $stripW - 2 - (Get-TextWidth $L.now))) ($Bold + $col.Gray)
+    PutRight $ty ($sx + $stripW - 1) $L.now $col.Dim
+    for ($i = 0; $i -lt $n; $i++) {
+        $role = $roles[$i]
+        $ry = $ty + 1 + $i
+        Put $ry 1 (Fit $role.Label $labelW) ($Bold + $role.Color)
+        $log = $null
+        if ($script:History.ContainsKey($role.Name)) { $log = $script:History[$role.Name] }
+        $worked = 0
+        for ($k = 0; $k -lt $cells; $k++) {
+            [long]$mk = $nowMinute - ($cells - 1) + $k
+            $cc = $col.Faint
+            if ($log -and $log.ContainsKey($mk)) {
+                $cellStatus = [string]$log[$mk]
+                $cc = Get-CellColor $cellStatus
+                if ($cellStatus -eq 'working' -or $cellStatus -eq 'blocked') {
+                    $worked++
+                    if ($k -eq ($cells - 1) -and ([Math]::Floor($script:Frame / 3) % 2) -eq 0) { $cc = $Bold + $col.White }
+                }
+            }
+            $gx = 0
+            if ($gapEvery -gt 0) { $gx = [int][Math]::Floor($k / $gapEvery) }
+            Put $ry ($sx + $k + $gx) $g.Sq $cc
+        }
+        $wc = $col.Dim
+        if ($worked -gt 0) { $wc = $role.Color }
+        PutRight $ry ($w - 1) ('{0}{1}' -f $worked, $L.units.m) $wc
+    }
+    # legend: what each square colour means
+    $ly = $ty + 1 + $n
+    $lx = 1
+    foreach ($name in @('working', 'idle', 'done', 'blocked', 'offline')) {
+        $word = [string]$L.status[$name]
+        if (($lx + 2 + (Get-TextWidth $word)) -gt $w) { break }
+        Put $ly $lx $g.Sq (Get-CellColor $name)
+        Put $ly ($lx + 2) $word $col.Dim
+        $lx += 2 + (Get-TextWidth $word) + 2
+    }
+
+    # agent cards: two lines each - the task with pending counts, then the latest commit
+    $y = $ty + $n + 3
     $tasks = $null
     if ($script:Progress -and $script:Progress.tasks) { $tasks = $script:Progress.tasks }
     foreach ($role in $roles) {
-        if (($y + 2) -ge $h) { break }
-        $st = Get-StatusOf $role.Name
-        $style = Get-StatusStyle $st
+        if (($y + 1) -ge $h) { break }
         $info = $script:Git[$role.Name]
-        $right = ('{0} {1} {2}' -f $style.Icon, $style.Word, (Get-ElapsedOf $role.Name)).TrimEnd()
         $task = $role.Name
         if ($tasks -and $tasks.PSObject.Properties[$role.Name]) { $task = [string]$tasks.PSObject.Properties[$role.Name].Value }
+        $aheadText = ''
+        $dirtyText = ''
+        if ($null -ne $info) {
+            if ($info.Ahead -gt 0) { $aheadText = ($L.ahead -f $info.Ahead) }
+            if ($info.Dirty -gt 0) { $dirtyText = ($L.dirty -f $info.Dirty) }
+        }
+        $room = $w - 10
+        $rightWidth = 0
+        if ($aheadText) { $rightWidth += (Get-TextWidth $aheadText) + 1 }
+        if ($dirtyText) { $rightWidth += (Get-TextWidth $dirtyText) + 1 }
+        # the task text wins: drop the counts before cutting the task
+        if ($rightWidth -gt 0 -and ((Get-TextWidth $task) + $rightWidth + 1) -gt $room) { $aheadText = ''; $dirtyText = ''; $rightWidth = 0 }
         Put $y 0 $g.Bar $role.Color
         Put $y 2 $role.Label ($Bold + $role.Color)
-        Put $y 9 (Fit $task ($w - 9 - (Get-TextWidth $right) - 2)) $col.Text
-        PutRight $y ($w - 1) $right $style.Color
+        Put $y 9 (Get-ShortText $task ($room - $rightWidth)) $col.Text
+        $rx = $w - 1
+        if ($dirtyText) { PutRight $y $rx $dirtyText $col.Work; $rx -= (Get-TextWidth $dirtyText) + 1 }
+        if ($aheadText) { PutRight $y $rx $aheadText $col.Done }
         Put ($y + 1) 0 $g.Bar $role.Color
-        Put ($y + 2) 0 $g.Bar $role.Color
         if ($null -eq $info) {
             Put ($y + 1) 2 $L.noWorktree $col.Dim
         }
-        else {
-            $x = 2
-            Put ($y + 1) $x $role.Branch $col.Gray
-            $x += $role.Branch.Length + 2
-            $limit = $w - (Get-TextWidth $info.Metric) - 2
-            if ($info.Ahead -gt 0) {
-                $s = ($L.ahead -f $info.Ahead)
-                if (($x + (Get-TextWidth $s)) -le $limit) { Put ($y + 1) $x $s $col.Done; $x += (Get-TextWidth $s) + 2 }
-            }
-            if ($info.Dirty -gt 0) {
-                $s = ($L.dirty -f $info.Dirty)
-                if (($x + (Get-TextWidth $s)) -le $limit) { Put ($y + 1) $x $s $col.Work; $x += (Get-TextWidth $s) + 2 }
-            }
-            PutRight ($y + 1) ($w - 1) $info.Metric $col.Text
-            if ($info.Hash) {
-                $age = Format-Age $info.Time
-                Put ($y + 2) 2 $info.Hash $col.Hash
-                Put ($y + 2) (3 + $info.Hash.Length) (Fit $info.Subject ($w - 3 - $info.Hash.Length - (Get-TextWidth $age) - 2)) $col.Gray
-                PutRight ($y + 2) ($w - 1) $age $col.Dim
-            }
+        elseif ($info.Hash) {
+            $age = Format-Age $info.Time
+            Put ($y + 1) 2 $info.Hash $col.Hash
+            Put ($y + 1) (3 + $info.Hash.Length) (Get-ShortSubject $info.Subject ($w - 3 - $info.Hash.Length - (Get-TextWidth $age) - 2)) $col.Gray
+            PutRight ($y + 1) ($w - 1) $age $col.Dim
         }
-        $y += 3
+        $y += 2
     }
 
     # pipeline
@@ -541,7 +651,7 @@ function Draw-Scene {
     if ($script:Progress -and ($y + 1) -lt $h) {
         Put $y 0 $L.pipeline ($Bold + $col.Gray)
         $nx = (Get-TextWidth $L.pipeline) + 2
-        if ($script:Progress.note) { Put $y $nx (Fit ([string]$script:Progress.note) ($w - $nx)) $col.Text }
+        if ($script:Progress.note) { Put $y $nx (Get-ShortText ([string]$script:Progress.note) ($w - $nx)) $col.Text }
         $y += 1
         $x = 1
         foreach ($step in @($script:Progress.steps)) {
@@ -571,7 +681,7 @@ function Draw-Scene {
             $age = Format-Age $c.Time
             Put $y 1 $c.Hash $col.Hash
             Put $y 9 (Fit (Get-RefLabel $c.Ref) 6) (Get-RefColor $c.Ref)
-            Put $y 16 (Fit $c.Subject ($w - 16 - (Get-TextWidth $age) - 2)) $col.Gray
+            Put $y 16 (Get-ShortSubject $c.Subject ($w - 16 - (Get-TextWidth $age) - 2)) $col.Gray
             PutRight $y ($w - 1) $age $col.Dim
             $y += 1
         }
@@ -597,16 +707,15 @@ function Get-ViewSize {
 
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
 $live = (-not $Once)
+Read-ActivityLog
 if ($live) { [Console]::Write("${E}[?1049h${E}[?25l${E}[2J") }
 try {
     $lastAgents = [datetime]::MinValue
     $lastGit = [datetime]::MinValue
-    $lastHistory = [datetime]::MinValue
     $lastSize = ''
     while ($true) {
         $now = Get-Date
-        if (($now - $lastAgents).TotalSeconds -ge $AgentSeconds) { Update-Agents; Update-Progress; $lastAgents = Get-Date }
-        if (($now - $lastHistory).TotalSeconds -ge $HistorySeconds) { Update-History; $lastHistory = Get-Date }
+        if (($now - $lastAgents).TotalSeconds -ge $AgentSeconds) { Update-Agents; Update-History; Update-Progress; $lastAgents = Get-Date }
         if (($now - $lastGit).TotalSeconds -ge $GitSeconds) { Update-Git; $lastGit = Get-Date }
         $size = Get-ViewSize
         New-Canvas $size[1] $size[0]
