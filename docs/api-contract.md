@@ -260,12 +260,12 @@
 
 ### Trade 추가 필드
 
-- `tags`: 문자열 배열, 기본 `[]`. 최대 10개, 각 1~20자. 앞뒤 공백 제거, 대소문자·공백 무시로 같은 태그는 첫 번째만 남기고 순서를 유지한다. 쉼표·줄바꿈이 든 태그는 422.
-- `GET /api/trades`에 `tag`(정확히 일치, 대소문자·공백 무시) 필터 추가. `GET /api/tags` → `{items: [{name, trades}]}`(많이 쓴 순, 그다음 이름).
+- `tags`: 문자열 배열, 기본 `[]`. 최대 10개, 각 1~20자. 앞뒤 공백 제거, 대소문자·공백 무시로 같은 태그는 첫 번째만 남기고 순서를 유지한다. 쉼표·세미콜론·줄바꿈이 든 태그는 422(CSV에서 태그를 `;`로 잇는다).
+- `GET /api/trades`에 `tag`(정확히 일치, 대소문자·공백 무시) 필터 추가. `GET /api/trades/tags` → `{items: [{name, trades}]}`(많이 쓴 순, 그다음 이름). 사진 태그 목록인 `GET /api/tags`와는 다른 경로다.
 
-### `GET /api/stats`
+### `GET /api/trades/stats`
 
-쿼리는 대시보드와 같다(`from`, `to`, `scope`). 대상은 범위 안의 **실현손익이 적힌 매도**("청산 거래")다. 순서는 날짜 오름차순, 같은 날은 만든 시각 오름차순.
+사진 통계인 `GET /api/stats`와는 다른 경로다. 쿼리는 대시보드와 같다(`from`, `to`, `scope`, 기본은 확인 전 거래 포함). 대상은 범위 안의 **실현손익이 적힌 매도**("청산 거래")다. 순서는 날짜 오름차순, 같은 날은 만든 시각 오름차순.
 
 ```json
 {
@@ -284,12 +284,12 @@
 
 - `wins`: 실현손익 > 0, `losses`: < 0, `even`: = 0. `win_rate` = wins ÷ (wins + losses). 분모가 0이면 `null`.
 - `gross_profit`: 이익의 합(양수), `gross_loss`: 손실의 합(음수, 부호 유지). 해당 거래가 없으면 `null`. `profit_factor` = gross_profit ÷ |gross_loss|, 둘 중 하나라도 `null`이면 `null`.
-- `avg_win`·`avg_loss`: 평균(원). `payoff_ratio` = avg_win ÷ |avg_loss|.
+- `avg_win`·`avg_loss`: 평균(원). `payoff_ratio` = avg_win ÷ |avg_loss|(반올림하기 전의 평균끼리 나눈다).
 - `return_rate`(실현 수익률): 금액과 실현손익이 모두 있는 매도만으로 Σ실현손익 ÷ Σ(금액 − 실현손익). 분모가 0 이하면 `null`.
-- 비율은 소수 넷째 자리까지 반올림한 수(0.6667), 평균은 원 단위 정수(0.5는 0에서 먼 쪽으로).
+- 비율은 소수 넷째 자리까지 반올림한 수(0.6667), 평균은 원 단위 정수. 반올림은 모두 0.5를 0에서 먼 쪽으로.
 - `best`·`worst`: `{trade_id, date, instrument, realized_pnl}`. 실현손익이 가장 큰·작은 청산 거래, 같으면 앞선 것. 청산 거래가 없으면 `null`.
 - `streak`: `even`은 연속을 끊지 않고 건너뛴다. `current_kind`는 `win|loss|null`.
-- `equity`: 청산 거래가 있는 날만, 오름차순. `cumulative`는 범위 첫날부터의 누적. `max_drawdown`: 누적 손익이 앞선 최고점(시작값 0 포함)에서 가장 많이 내려간 폭(0 이하 정수), `equity`가 비면 `null`.
+- `equity`: 청산 거래가 있는 날만, 오름차순. `cumulative`는 범위 첫날부터의 누적. `max_drawdown`: 날짜 단위(`equity`)로, 누적 손익이 앞선 최고점(시작값 0 포함)에서 가장 많이 내려간 폭(0 이하 정수), `equity`가 비면 `null`.
 - `by_weekday`: 항상 7줄, `weekday` 0=월 … 6=일. `trades`는 그 요일의 모든 거래 수.
 - `by_instrument`: 청산 거래가 있는 종목만, 실현손익 내림차순, 그다음 이름. 종목 없는 거래는 `name: null` 한 줄로 맨 뒤.
 
@@ -310,8 +310,8 @@
 - 종목이 있는 거래만, 종목별로 날짜 오름차순·만든 시각 오름차순으로 **이동평균법** 계산.
   - 매수: 수량을 더하고, 원가에 `amount`(없으면 `price × quantity`)를 더한다.
   - 매도: 직전 평균 단가 × 수량만큼 원가를 빼고 수량을 뺀다.
-- `issues`(있으면 `complete: false`): `missing_quantity`(수량 없는 거래가 있어 건너뜀), `missing_price`(금액·단가가 모두 없는 매수가 있음 → `avg_price`·`cost`는 `null`), `sell_exceeds_buy`(기록된 보유보다 많이 팔았음 → 수량·원가를 0으로 두고 계속).
-- `avg_price`: 원 단위 반올림 정수. 수량이 0이거나 원가를 모르면 `null`.
+- `issues`(있으면 `complete: false`): `missing_quantity`(수량 없는 거래가 있어 건너뜀), `missing_price`(금액·단가가 모두 없는 매수가 지금 보유분에 섞여 있음 → `avg_price`·`cost`는 `null`. 그 뒤 수량이 0이 되면 원가를 다시 알 수 있으므로 사유를 지우고 그때부터 다시 계산한다), `sell_exceeds_buy`(기록된 보유보다 많이 팔았음 → 수량·원가를 0으로 두고 계속).
+- `avg_price`: 원 단위 반올림 정수. 수량이 0이거나 원가를 모르면 `null`. 수량이 0인 종목의 `cost`는 0.
 - 정렬: 수량 > 0인 종목 먼저, 그다음 `last_date` 내림차순, 이름. 수량이 0인 종목(정리됨)도 포함한다.
 - 현재가·평가손익은 없다(시세를 받지 않는다).
 
@@ -323,7 +323,9 @@
 - `POST /api/import/trades`: multipart `file`(CSV, 1MB·5000행 이하, UTF-8/UTF-8 BOM/CP949), 쿼리 `dry_run=1` 선택 → `{rows, valid, created, errors: [{row, field, message}]}`.
   - 위 내보내기 형식을 그대로 받는다. `상태`·`태그`·`메모` 열은 없어도 된다. 내보낼 때 붙인 `'`는 떼고 읽는다.
   - **전부 아니면 전무**: 오류가 한 줄이라도 있으면 아무것도 저장하지 않고 `created: 0`. `dry_run=1`이면 검사만 한다. `row`는 머리글 다음 줄이 1.
-  - 저장되는 거래는 `source: manual`, `asset_id: null`. 검증 규칙은 `POST /api/trades`와 같다.
+  - 저장되는 거래는 `source: manual`, `asset_id: null`. 검증 규칙은 `POST /api/trades`와 같다. 숫자의 천 단위 쉼표(`"1,200"`)는 받고 소수점은 받지 않는다.
+  - 줄 단위 오류는 200에 `errors`로 준다(`field`는 CSV 열 이름). 인코딩·머리글 오류와 알 수 없는 열은 422, 1MB(1,000,000바이트)·5000행 초과는 413.
+  - 알려진 한계: 원래 `'=`로 시작하던 메모는 왕복하면 앞의 `'`가 떨어진다.
 - `GET /api/export/backup` → 전체 백업 zip(`application/zip`): DB의 일관된 사본과 원본·썸네일 파일. 계정의 비밀번호 해시가 들어 있으므로 화면에서 "안전한 곳에만 보관"이라고 알린다. 복원은 서버를 멈추고 파일을 풀어 넣는 수동 절차(`docs/nas-deploy.md`)다.
 
 ### 계정
