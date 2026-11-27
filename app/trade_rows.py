@@ -2,9 +2,9 @@
 
 틀린 숫자가 조용히 대시보드에 들어가는 것이 가장 나쁘다. 그래서
 - 숫자는 쉼표 자리까지 맞는 꼴(1,234,567)만 받고, 다른 글자가 섞이면 버린다.
-- 단가·수량·금액은 '단가 × 수량'과 '금액'의 차이가 수량보다 작을 때(일평균 단가의 반올림 범위)만 받는다.
-  셋 중 무엇이 틀렸는지 알 수 없으면 셋 다 null로 둔다(고치지 않는다).
-- 실현손익은 매도에서, 화면의 수익률과 '손익 ÷ (금액 − 손익)'이 맞을 때만 받는다.
+- 단가·수량·금액이 '|단가 × 수량 − 금액| < 수량'(일평균 단가의 반올림 범위)일 때만 거래를 만든다.
+  어긋나면 무엇이 틀렸는지 알 수 없으므로 그 행은 만들지 않고 skipped로 센다(고치지 않는다).
+- 실현손익은 매도에서, 부호가 맞고 화면의 수익률이 '손익 ÷ (금액 − 손익)'과 정확히 맞을 때만 받는다.
 - 연도가 드러난 날짜와 매수/매도가 함께 읽힌 행만 거래 후보다. 연도 없는 날짜(2/2)는 후보로만 남는다.
 
 행 모양(미래에셋 종목별 체결 화면에서 확인):
@@ -18,7 +18,9 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import date
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from typing import Any
 
 from .suggest import EARLIEST, NameDictionary, find_instruments
@@ -29,9 +31,11 @@ _ROW_DATE = re.compile(
 _SIDE = re.compile(r"^(매수|매도)(?![가-힣])")
 # 0이거나, 0이 아닌 숫자로 시작해 쉼표 자리가 맞는 수. "1.076,448"처럼 쉼표를 마침표로 읽은 것은 받지 않는다.
 _NUMBER = re.compile(r"0|[1-9][0-9]{0,2}(?:,[0-9]{3})*")
+# 천 단위 구분자 자리에 마침표가 섞인 수(쉼표를 마침표로 읽은 것). 손익에서만, 수익률이 정확히 맞을 때만 구제한다.
+_MISREAD_NUMBER = re.compile(r"[1-9][0-9]{0,2}(?:[.,][0-9]{3})+")
 # 숫자 한가운데(마침표·쉼표·숫자 뒤)에서 시작하는 조각은 손익으로 읽지 않는다.
 _PNL = re.compile(
-    r"(?<![0-9.,])(?P<pnl>[+-]?[0-9][0-9,]*)\s*\(\s*(?P<rate>[+-]?[0-9]+(?:\.[0-9]+)?)\s*%\s*\)"
+    r"(?<![0-9.,])(?P<pnl>[+-]?[0-9][0-9.,]*)\s*\(\s*(?P<rate>[+-]?[0-9]+(?:\.[0-9]+)?)\s*%\s*\)"
 )
 _COLUMNS = ("price", "quantity", "amount")
 _HEADER_WORDS = {"price": "단가", "quantity": "수량", "amount": "금액"}
@@ -92,26 +96,58 @@ def _checked_numbers(tokens: list[str], order: tuple[str, ...]) -> dict[str, int
     return values
 
 
+def _rate_matches(pnl: int, cost: int, shown: str, min_places: int) -> bool:
+    """화면의 수익률이 손익 ÷ 원가 × 100을 화면의 자릿수로 반올림하거나 버린 값과 정확히 같은가.
+    소수 자릿수가 min_places보다 적으면 검산이 너무 느슨하므로 맞지 않는 것으로 본다."""
+    places = len(shown.split(".")[1]) if "." in shown else 0
+    if places < min_places:
+        return False
+    displayed = Decimal(shown)
+    step = Decimal(1).scaleb(displayed.as_tuple().exponent)
+    computed = Decimal(pnl) * 100 / Decimal(cost)
+    return displayed in (computed.quantize(step, ROUND_HALF_UP), computed.quantize(step, ROUND_DOWN))
+
+
 def _checked_pnl(line: str, amount: int | None) -> int | None:
-    """매도 둘째 줄의 '손익(수익률%)'. 수익률이 손익 ÷ (금액 − 손익)과 맞을 때만."""
+    """매도 둘째 줄의 '손익(수익률%)'. 부호가 일치하고 수익률이 손익 ÷ (금액 − 손익)과 정확히 맞을 때만.
+
+    천 단위 쉼표를 마침표로 읽은 손익("1.076,448")도 같은 검산이 정확히 맞으면 받는다. 자릿수는 그대로이고
+    구분자만 다른 것이라, 숫자를 고쳐 넣는 것이 아니다. 검산이 하나라도 어긋나면 null."""
     match = _PNL.search(line)
     if match is None or amount is None:
         return None
     raw = match["pnl"]
     sign = -1 if raw.startswith("-") else 1
-    value = _number(raw.lstrip("+-"))
-    if value is None:
+    token = raw.lstrip("+-")
+    value = _number(token)
+    # 정상 꼴이면 수익률 소수 한 자리 이상으로 검산, 마침표가 섞여 구제하는 것이면 소수 둘째 자리 이상으로만.
+    min_places = 1
+    if value is None and _MISREAD_NUMBER.fullmatch(token):
+        value = int(token.replace(",", "").replace(".", ""))
+        min_places = 2
+    if value is None or value >= _NUMBER_LIMIT:
         return None
     pnl = sign * value
-    rate = float(match["rate"])
-    if (pnl < 0) != (rate < 0) and pnl != 0 and rate != 0:
+    rate = match["rate"]
+    rate_sign = -1 if rate.startswith("-") else 1
+    if pnl != 0 and Decimal(rate.lstrip("+-")) != 0 and (pnl < 0) != (rate_sign < 0):
         return None
     cost = amount - pnl
-    if cost <= 0:
-        return None
-    if abs(pnl / cost * 100 - rate) > 0.0051 * max(1.0, abs(rate) / 100):
+    if cost <= 0 or not _rate_matches(pnl, cost, rate, min_places):
         return None
     return pnl
+
+
+@dataclass(frozen=True)
+class ReadRows:
+    trades: list[dict[str, Any]]
+    # 거래 행으로 보이는데(날짜로 시작하고 매수·매도나 숫자 둘 이상이 있음) 거래로 만들지 못한 행 수.
+    skipped: int
+
+
+def _looks_like_row(rest: list[str], side_found: bool) -> bool:
+    """화면 아래 '2026.02.02 15:41 기준' 같은 날짜 줄은 거래 행으로 세지 않는다."""
+    return side_found or sum(1 for token in rest if any(ch.isdigit() for ch in token)) >= 2
 
 
 def read_trades(
@@ -121,19 +157,18 @@ def read_trades(
     screen_instruments: list[str],
     dictionary: NameDictionary,
     db_names: list[str],
-) -> list[dict[str, Any]]:
-    """거래 후보 목록. 각 후보의 row_key는 같은 사진을 다시 읽어도 같은 행을 가리키는 키다."""
+) -> ReadRows:
+    """거래 후보와 만들지 못한 행 수. 각 후보의 row_key는 같은 사진을 다시 읽어도 같은 행을 가리키는 키다."""
     lines = [line.strip() for line in text.split("\n") if line.strip()]
     first_row = next((i for i, line in enumerate(lines) if _ROW_DATE.match(line)), None)
     if first_row is None:
-        return []
+        return ReadRows([], 0)
     order = _column_order(lines[:first_row])
-    if order is None:
-        return []
     # 화면에 종목이 하나만 보이면(종목별 체결 화면) 그 종목, 여럿이거나 없으면 행 안에서 찾고 없으면 null.
     screen_instrument = screen_instruments[0] if len(screen_instruments) == 1 else None
 
     trades: list[dict[str, Any]] = []
+    skipped = 0
     ordinal: dict[tuple[str, str], int] = {}
     index = first_row
     while index < len(lines):
@@ -154,17 +189,22 @@ def read_trades(
             if rest and rest[0] in _SIDES:
                 # 날짜와 구분이 한 줄에 있는 화면.
                 side_match, side_line, rest = _SIDE.match(rest[0]), " ".join(rest[1:]), rest[1:]
-        if day is None or side_match is None:
+        if not _looks_like_row(rest, side_match is not None):
+            continue
+        if day is None or side_match is None or order is None:
+            skipped += 1
             continue
         side = _SIDES[side_match.group(1)]
+        # 순번은 숫자를 못 읽은 행에도 매긴다. 그래야 다시 인식할 때 뒤 행들의 열쇠가 밀리지 않는다.
+        key = (day, side)
+        ordinal[key] = ordinal.get(key, 0) + 1
         numbers = _checked_numbers(_strip_noise(rest), order)
         if numbers["quantity"] is None and numbers["amount"] is None:
+            skipped += 1
             continue
         pnl = _checked_pnl(side_line, numbers["amount"]) if side == "sell" else None
         # 행 안에 종목명이 따로 보이면(여러 종목이 섞인 체결 목록) 그것을 쓴다.
         row_names = find_instruments(f"{first}\n{second}", dictionary, db_names)
-        key = (day, side)
-        ordinal[key] = ordinal.get(key, 0) + 1
         trades.append(
             {
                 "row_key": f"{day}|{side}|{ordinal[key]}",
@@ -177,4 +217,4 @@ def read_trades(
                 "realized_pnl": pnl,
             }
         )
-    return trades
+    return ReadRows(trades, skipped)

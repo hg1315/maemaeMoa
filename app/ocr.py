@@ -94,18 +94,37 @@ def _tesseract(command: str, tessdata: Path | None) -> Iterator[None]:
                     os.environ["TESSDATA_PREFIX"] = previous_prefix
 
 
+_ORIENTATION_TAG = 0x0112
+_TRANSPOSE = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
+
+
 def prepare_image(path: Path) -> Image.Image:
-    """인식용 회색조 이미지. 긴 변 2600px 이하로 줄이고 EXIF 방향을 적용한다. 원본 파일은 건드리지 않는다."""
+    """인식용 회색조 이미지. 긴 변 2600px 이하로 줄이고 EXIF 방향을 적용한다. 원본 파일은 건드리지 않는다.
+
+    메모리(NAS 컨테이너 768MB): 회색조로 먼저 바꾸고 원본 디코딩 결과를 닫은 뒤에 줄이고 돌린다.
+    4천만 화소 PNG(RGB)라도 동시에 들고 있는 것은 원본 1장 + 회색조 1장뿐이다. JPEG는 줄여서 디코딩한다."""
     edge = config.OCR_MAX_EDGE
     with Image.open(path) as image:
-        if image.format == "JPEG":
-            # JPEG는 디코딩할 때부터 줄여서 메모리를 아낀다.
+        try:
+            orientation = image.getexif().get(_ORIENTATION_TAG)
+        except Exception:  # EXIF만 깨진 사진: 방향 정보가 없는 것으로 본다
+            orientation = None
+        if image.format in {"JPEG", "MPO"}:
             image.draft("L", (edge, edge))
-        image.load()
-        work = ImageOps.exif_transpose(image)
-        work = work.convert("L") if work.mode != "L" else work.copy()
+        work = image.convert("L")
     if max(work.size) > edge:
         work.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+    method = _TRANSPOSE.get(orientation)
+    if method is not None:
+        work = work.transpose(method)
     if ImageStat.Stat(work).mean[0] < _DARK_MEAN:
         work = ImageOps.invert(work)
     return work
