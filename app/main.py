@@ -23,7 +23,7 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
-from . import collections_api, images, ledger, library
+from . import collections_api, images, issues, ledger, library
 from . import account, backup, pwa
 from .config import IMAGE_CACHE_CONTROL, MAX_JSON_BYTES, SESSION_COOKIE, SESSION_SECONDS, WEB_DIR
 from .errors import ApiError, install_error_handlers
@@ -392,6 +392,7 @@ def create_app(
     account.register(app, runtime)
     backup.register(app, runtime)
     pwa.register(app)
+    issues.register(app, runtime)
 
     # ── 화면 파일 (web/이 없어도 API는 동작한다) ─────────────────────
 

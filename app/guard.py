@@ -8,13 +8,14 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import ClientDisconnect, HTTPConnection
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .config import MAX_JSON_BYTES, MAX_UPLOAD_BYTES, SESSION_COOKIE
+from .config import MAX_ISSUE_UPLOAD_BYTES, MAX_JSON_BYTES, MAX_UPLOAD_BYTES, SESSION_COOKIE
 from .errors import error_response
 from .runtime import Runtime
 from .security import origin_allowed
@@ -34,6 +35,7 @@ SECURITY_HEADERS = (
 )
 
 _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_ISSUE_ATTACHMENT_PATH = re.compile(r"/api/issues/[0-9]+/attachments")
 _PUBLIC_API_PATHS = {"/api/auth/status", "/api/auth/setup", "/api/auth/login"}
 
 
@@ -54,7 +56,12 @@ class GuardMiddleware:
         path: str = scope["path"]
         method: str = scope["method"].upper()
         is_api = path == "/api" or path.startswith("/api/")
-        body_limit = MAX_UPLOAD_BYTES if (method, path) == ("POST", "/api/assets") else MAX_JSON_BYTES
+        if (method, path) == ("POST", "/api/assets"):
+            body_limit = MAX_UPLOAD_BYTES
+        elif method == "POST" and _ISSUE_ATTACHMENT_PATH.fullmatch(path):
+            body_limit = MAX_ISSUE_UPLOAD_BYTES
+        else:
+            body_limit = MAX_JSON_BYTES
         started = False
         received = 0
 
