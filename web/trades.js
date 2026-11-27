@@ -1,11 +1,11 @@
-// 거래 표시와 거래 추가·수정 창. 계약: docs/api-contract.md "거래와 대시보드".
-// - 숫자는 캡처에 보인 값만 넣는다. 금액을 수량×단가로 채우지 않는다.
-// - null은 '—'. 매수 거래의 실현손익은 항상 null.
+// 거래 표시, 거래 목록(더 보기), 거래 입력·수정 시트. 계약: docs/api-contract.md "거래와 대시보드".
+// - 숫자는 캡처에 보인 값만 넣는다. 금액을 수량×단가로 자동으로 채우지 않는다(사용자가 버튼을 눌러야 채운다).
+// - null은 '—'. 매수 거래의 실현손익은 항상 null(넣으면 서버가 422로 거절하고, 그 문장을 칸 옆에 보여 준다).
 
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
-import { openModal } from './components.js';
+import { confirmDialog, openModal, toast } from './components.js';
 import {
   NONE,
   TRADE_SIDE_LABEL,
@@ -17,9 +17,10 @@ import {
   isNum,
   normalizeName,
 } from './format.js';
-import { formatDateWeekday, isValidYmd, todayYmd } from './dates.js';
+import { formatDateLong, formatDateWeekday, isValidYmd, todayYmd } from './dates.js';
 
 const MAX_ABS = 1e13;
+const MAX_LIMIT = 500;
 
 /** 실현손익 글자(색과 부호). */
 export function pnlNode(n, className = '') {
@@ -27,52 +28,48 @@ export function pnlNode(n, className = '') {
   return h('span', { class: `num ${p.cls} ${className}`.trim() }, p.text);
 }
 
-function kv(label, valueNode) {
-  return h('div', { class: 'kv' }, h('dt', null, label), h('dd', null, valueNode));
+// ---------- 거래 한 줄 ----------
+
+function kv(label, value) {
+  return h('span', { class: 'kv' }, h('span', { class: 'kv-label' }, label), ' ', h('span', { class: 'kv-value num' }, value));
 }
 
 /**
- * 거래 한 건의 내용.
+ * 거래 한 건의 내용. 버튼 안에도 들어가므로 span만 쓴다.
  * showDate·showInstrument: 날짜별·종목별 화면처럼 이미 정해진 값은 뺀다.
  */
 export function tradeBody(trade, { showDate = true, showInstrument = true } = {}) {
-  const head = [];
-  if (showDate && isValidYmd(trade.date)) head.push(h('span', { class: 'trade-date' }, formatDateWeekday(trade.date)));
+  const sideKey = trade.side === 'sell' ? 'sell' : 'buy';
+  let inst = null;
   if (showInstrument) {
-    head.push(
-      trade.instrument
-        ? h('span', { class: 'trade-inst' }, trade.instrument)
-        : h('span', { class: 'trade-inst is-missing' }, '종목 없음'),
-    );
+    inst = trade.instrument
+      ? h('span', { class: 'trade-inst' }, trade.instrument)
+      : h('span', { class: 'trade-inst is-missing' }, '종목 없음');
   }
   const badges = [];
-  if (trade.status === 'needs_review') badges.push(h('span', { class: 'badge badge-warn' }, '확인 필요'));
+  if (trade.status === 'needs_review') badges.push(h('span', { class: 'badge badge-warn' }, '확인 전'));
   if (trade.source === 'auto') badges.push(h('span', { class: 'badge badge-info' }, '자동 인식'));
 
-  const pairs = [
-    kv('수량', formatShares(trade.quantity)),
-    kv('단가', formatWon(trade.price)),
-    kv('금액', formatWon(trade.amount)),
-  ];
+  const pairs = [kv('수량', formatShares(trade.quantity)), kv('단가', formatWon(trade.price)), kv('금액', formatWon(trade.amount))];
   if (trade.side === 'sell') pairs.push(kv('실현손익', pnlNode(trade.realized_pnl)));
 
   return h(
-    'div',
+    'span',
     { class: 'trade-body' },
     h(
-      'p',
+      'span',
       { class: 'trade-head' },
-      h('span', { class: `side side-${trade.side === 'sell' ? 'sell' : 'buy'}` }, TRADE_SIDE_LABEL[trade.side] || NONE),
-      head.length ? h('span', { class: 'trade-what' }, head) : null,
+      h('span', { class: `side side-${sideKey}` }, TRADE_SIDE_LABEL[trade.side] || NONE),
+      inst,
+      showDate && isValidYmd(trade.date) ? h('span', { class: 'trade-date' }, formatDateWeekday(trade.date)) : null,
     ),
-    badges.length ? h('p', { class: 'badge-row' }, badges) : null,
-    h('dl', { class: 'trade-kv' }, pairs),
-    trade.note ? h('p', { class: 'trade-note' }, trade.note) : null,
+    badges.length ? h('span', { class: 'badge-row' }, badges) : null,
+    h('span', { class: 'trade-kv' }, pairs),
+    trade.note ? h('span', { class: 'trade-note' }, trade.note) : null,
   );
 }
 
-function thumbFor(trade) {
-  if (!trade.asset_id) return null;
+function thumbLink(trade) {
   const img = h('img', {
     class: 'trade-thumb',
     src: `/api/assets/${encodeURIComponent(String(trade.asset_id))}/thumbnail`,
@@ -83,81 +80,286 @@ function thumbFor(trade) {
     height: 64,
   });
   img.addEventListener('error', () => img.classList.add('is-broken'), { once: true });
-  return img;
+  return h('a', { class: 'trade-thumb-link', href: assetHash(trade.asset_id), 'aria-label': '근거 캡처 보기' }, img);
 }
 
-/** 목록의 거래 한 줄. 근거 캡처가 있으면 썸네일과 함께 사진 상세로 간다. */
-export function tradeItem(trade, opts = {}) {
-  const thumb = opts.thumb ? thumbFor(trade) : null;
-  const body = tradeBody(trade, opts);
-  if (trade.asset_id && opts.link !== false) {
-    return h(
-      'li',
-      { class: 'trade' },
-      h('a', { class: `trade-link${thumb ? ' has-thumb' : ''}`, href: assetHash(trade.asset_id) }, thumb, body),
-    );
+/** 확인 전 거래 한 건을 확인한다. */
+function confirmTradeButton(trade, onDone) {
+  const msg = h('span', { class: 'form-msg is-error', role: 'alert' });
+  const btn = h('button', { type: 'button', class: 'btn btn-small btn-primary' }, '확인');
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    msg.textContent = '';
+    try {
+      await api.confirmTrades({ ids: [trade.id] });
+      bumpData();
+      if (onDone) onDone(trade);
+    } catch (err) {
+      msg.textContent = err.message;
+      btn.disabled = false;
+    }
+  });
+  return h('span', { class: 'confirm-box' }, btn, msg);
+}
+
+/**
+ * 목록의 거래 한 줄.
+ * - 줄을 누르면 onEdit(trade)(수정 시트). onEdit가 없으면 누를 수 없는 줄.
+ * - thumb: 근거 캡처 썸네일(누르면 사진 상세).
+ * - confirmable: 확인 전이면 '확인' 단추. onConfirmed(trade)를 부른다.
+ */
+export function tradeRow(trade, opts = {}) {
+  const { thumb = false, showDate = true, showInstrument = true, onEdit, confirmable = false, onConfirmed } = opts;
+  const body = tradeBody(trade, { showDate, showInstrument });
+  const main = onEdit
+    ? h(
+        'button',
+        { type: 'button', class: 'trade-main', onclick: () => onEdit(trade) },
+        body,
+        h('span', { class: 'trade-chev', 'aria-hidden': 'true' }, '›'),
+      )
+    : h('div', { class: 'trade-main is-static' }, body);
+  const withThumb = thumb && trade.asset_id;
+  const li = h('li', { class: `trade${withThumb ? ' has-thumb' : ''}`, 'data-trade-id': trade.id }, withThumb ? thumbLink(trade) : null, main);
+  if (confirmable && trade.status === 'needs_review') {
+    li.append(h('div', { class: 'trade-actions' }, confirmTradeButton(trade, onConfirmed)));
   }
-  return h('li', { class: 'trade' }, h('div', { class: `trade-link is-static${thumb ? ' has-thumb' : ''}` }, thumb, body));
+  return li;
 }
 
-// ---------- 추가·수정 창 ----------
+// ---------- 거래 목록 ----------
 
-function numberInput(value) {
-  return h('input', {
+/**
+ * GET /api/trades 결과를 pageSize씩 붙이는 목록.
+ * groupByDate: 날짜 제목 아래에 묶는다(서버 정렬: 날짜 내림차순).
+ * rowOpts: tradeRow 옵션. 줄을 누르면 수정 시트가 열리고, 고치거나 지우거나 확인하면 목록을 다시 읽는다.
+ * onFirst(total, items): 처음 읽었을 때와 다시 읽을 때마다 부른다. onChange(): 거래가 바뀐 뒤 부른다.
+ */
+export function tradePager({ query, pageSize = 50, groupByDate = false, rowOpts = {}, renderEmpty, onFirst, onChange }) {
+  const body = h('div', { class: 'tpager-body' });
+  const status = h('p', { class: 'list-status', role: 'status' });
+  const retryBtn = h('button', { type: 'button', class: 'btn', hidden: true }, '다시 시도');
+  const moreBtn = h('button', { type: 'button', class: 'btn btn-block', hidden: true }, '더 보기');
+  const el = h('div', { class: 'tpager' }, body, status, retryBtn, moreBtn);
+
+  let items = [];
+  let total = null;
+  let token = 0;
+  let busy = false;
+  let lastAction = 'first';
+  let listEl = null;
+  let groupKey = null;
+
+  function changed() {
+    refresh();
+    if (onChange) onChange();
+  }
+
+  function rowFor(trade) {
+    return tradeRow(trade, {
+      // 날짜 제목 아래에 묶으면 줄마다 날짜를 되풀이하지 않는다.
+      ...(groupByDate ? { showDate: false } : {}),
+      ...rowOpts,
+      onEdit: (t) => openTradeDialog({ trade: t, onSaved: changed, onDeleted: changed }),
+      onConfirmed: changed,
+    });
+  }
+
+  function resetBody() {
+    body.replaceChildren();
+    listEl = null;
+    groupKey = null;
+  }
+
+  function append(list) {
+    for (const trade of list) {
+      if (groupByDate) {
+        const key = isValidYmd(trade.date) ? trade.date : '';
+        if (!listEl || key !== groupKey) {
+          groupKey = key;
+          listEl = h('ul', { class: 'trade-list' });
+          body.append(
+            h('section', { class: 'group' }, h('h3', { class: 'group-title' }, key ? formatDateLong(key) : '날짜 없음'), listEl),
+          );
+        }
+      } else if (!listEl) {
+        listEl = h('ul', { class: 'trade-list' });
+        body.append(listEl);
+      }
+      listEl.append(rowFor(trade));
+    }
+  }
+
+  function renderMore() {
+    const remaining = total === null ? 0 : Math.max(0, total - items.length);
+    moreBtn.hidden = remaining <= 0;
+    moreBtn.textContent = `더 보기 (남은 ${groupDigits(remaining)}건)`;
+  }
+
+  async function fetchPage(limit, offset) {
+    const res = await api.listTrades({ ...query, limit, offset });
+    return {
+      list: Array.isArray(res.items) ? res.items : [],
+      count: typeof res.total === 'number' ? res.total : null,
+    };
+  }
+
+  /** 처음부터 다시 읽는다. 이미 펼친 만큼(최대 500건)은 그대로 보이게 한다. */
+  async function refresh() {
+    token += 1;
+    const mine = token;
+    lastAction = 'refresh';
+    retryBtn.hidden = true;
+    const limit = Math.min(MAX_LIMIT, Math.max(pageSize, items.length));
+    if (!items.length) status.textContent = '불러오는 중…';
+    try {
+      const { list, count } = await fetchPage(limit, 0);
+      if (mine !== token) return;
+      items = list;
+      total = count;
+      status.textContent = '';
+      resetBody();
+      if (!items.length) body.append(renderEmpty ? renderEmpty() : h('p', { class: 'empty' }, '거래가 없습니다.'));
+      else append(items);
+      renderMore();
+      if (onFirst) onFirst(total, items);
+    } catch (err) {
+      if (mine !== token) return;
+      status.textContent = `거래를 불러오지 못했습니다. ${err.message}`;
+      retryBtn.hidden = false;
+    }
+  }
+
+  async function more() {
+    if (busy) return;
+    busy = true;
+    token += 1;
+    const mine = token;
+    lastAction = 'more';
+    moreBtn.disabled = true;
+    retryBtn.hidden = true;
+    status.textContent = '불러오는 중…';
+    try {
+      const { list, count } = await fetchPage(pageSize, items.length);
+      if (mine !== token) return;
+      items = items.concat(list);
+      total = count;
+      status.textContent = '';
+      append(list);
+      if (!list.length) total = items.length;
+      renderMore();
+    } catch (err) {
+      if (mine === token) {
+        status.textContent = `거래를 더 불러오지 못했습니다. ${err.message}`;
+        retryBtn.hidden = false;
+      }
+    } finally {
+      busy = false;
+      moreBtn.disabled = false;
+    }
+  }
+
+  moreBtn.addEventListener('click', more);
+  retryBtn.addEventListener('click', () => (lastAction === 'more' ? more() : refresh()));
+
+  return { el, load: refresh, refresh, items: () => items };
+}
+
+// ---------- 입력·수정 시트 ----------
+
+/** '1,523,000' / '1523000원' → 1523000, 빈 칸 → null, 숫자가 아니면 NaN. */
+function parseDigits(text) {
+  const raw = String(text).replace(/[,\s]/g, '').replace(/[원주]$/, '');
+  if (!raw) return null;
+  if (!/^\d+$/.test(raw)) return Number.NaN;
+  return Number(raw);
+}
+
+function numberInput(value, label) {
+  const input = h('input', {
     type: 'text',
     class: 'input num-input',
     inputmode: 'numeric',
     autocomplete: 'off',
     enterkeyhint: 'next',
+    'aria-label': label,
     value: isNum(value) ? groupDigits(value) : '',
   });
+  // 칸을 떠날 때 천 단위 쉼표로 다시 쓴다(입력 중에는 건드리지 않는다).
+  input.addEventListener('blur', () => {
+    const n = parseDigits(input.value);
+    if (n !== null && Number.isSafeInteger(n)) input.value = groupDigits(n);
+  });
+  return input;
 }
 
-/** '1,523,000' → 1523000, 빈 칸 → null. 잘못되면 {error}. */
-function readInt(input, label, { min = 0 } = {}) {
-  const raw = input.value.replace(/[,\s]/g, '');
-  if (!raw) return { value: null };
-  if (!/^\d+$/.test(raw)) return { error: `${label}에는 숫자만 넣으세요.` };
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value >= MAX_ABS) return { error: `${label}이(가) 너무 큽니다.` };
-  if (value < min) return { error: `${label}은(는) ${min} 이상이어야 합니다.` };
-  return { value };
-}
+// 서버 오류 문장 → 칸. 매수 거래에 실현손익을 넣었다는 문장에는 '매수'도 들어 있으므로 실현손익을 먼저 본다.
+const ERROR_FIELDS = [
+  ['실현손익', 'pnl'],
+  ['수량', 'quantity'],
+  ['단가', 'price'],
+  ['금액', 'amount'],
+  ['날짜', 'date'],
+  ['종목', 'instrument'],
+  ['메모', 'note'],
+  ['매수·매도', 'side'],
+];
 
-function field(label, control, hint) {
-  if (!control.id) control.id = uid('t');
-  return h(
-    'div',
-    { class: 'field' },
-    h('label', { class: 'field-label', for: control.id }, label),
-    control,
-    hint ? h('p', { class: 'field-hint' }, hint) : null,
-  );
+function fieldForMessage(message) {
+  for (const [word, key] of ERROR_FIELDS) if (message.includes(word)) return key;
+  return null;
 }
 
 /**
- * 거래 추가(trade 없음) 또는 수정 창.
+ * 거래 입력(trade 없음) 또는 수정 시트.
  * assetId: 새 거래를 연결할 근거 캡처. defaults: {date, instrument, side}.
- * onSaved(trade)는 저장에 성공했을 때 부른다.
+ * onSaved(trade): 저장했을 때. onDeleted(trade): 지웠을 때.
  */
-export function openTradeDialog({ trade = null, assetId = null, defaults = {}, onSaved } = {}) {
-  const editing = Boolean(trade);
-  const base = trade || {};
+export function openTradeDialog({ trade = null, assetId = null, defaults = {}, onSaved, onDeleted } = {}) {
+  const editing = Boolean(trade && trade.id);
+  const base = editing ? trade : {};
   const titleId = uid('dlg');
+  let side = (editing ? base.side : defaults.side) === 'sell' ? 'sell' : 'buy';
+  let saving = false;
+  let asking = false;
 
+  const fields = {}; // key → {control, msg}
+
+  function fieldBox(key, label, control, { hint = null, extra = null, labelEl = null } = {}) {
+    if (!control.id) control.id = uid('t');
+    const msg = h('p', { class: 'field-msg is-error', id: uid('err'), role: 'alert' });
+    const hintEl = hint ? h('p', { class: 'field-hint', id: uid('hint') }, hint) : null;
+    const target = control.matches('input, select, textarea') ? control : control.querySelector('input, select, textarea, button');
+    if (target) target.setAttribute('aria-describedby', [msg.id, hintEl ? hintEl.id : null].filter(Boolean).join(' '));
+    fields[key] = { control: target || control, msg };
+    return h(
+      'div',
+      { class: 'field', 'data-field': key },
+      labelEl || h('label', { class: 'field-label', for: control.id }, label),
+      control,
+      extra,
+      hintEl,
+      msg,
+    );
+  }
+
+  // 날짜
   const dateIn = h('input', {
     type: 'date',
     class: 'input',
+    required: true,
     min: '1900-01-01',
     max: '9999-12-31',
-    value: base.date || defaults.date || todayYmd(),
+    value: editing ? base.date : isValidYmd(defaults.date) ? defaults.date : todayYmd(),
   });
-  const sideSel = h(
-    'select',
-    { class: 'input', value: base.side || defaults.side || 'buy' },
-    h('option', { value: 'buy' }, '매수'),
-    h('option', { value: 'sell' }, '매도'),
-  );
+
+  // 매수/매도
+  const sideLabelId = uid('lbl');
+  const buyBtn = h('button', { type: 'button', class: 'seg-btn side-pick side-pick-buy' }, '매수');
+  const sellBtn = h('button', { type: 'button', class: 'seg-btn side-pick side-pick-sell' }, '매도');
+  const sideGroup = h('div', { class: 'segmented segmented-fill side-seg', role: 'group', 'aria-labelledby': sideLabelId }, buyBtn, sellBtn);
+
+  // 종목
   const instIn = h('input', {
     type: 'text',
     class: 'input',
@@ -165,12 +367,19 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
     maxlength: 60,
     autocomplete: 'off',
     autocapitalize: 'off',
-    placeholder: '캡처에 종목명이 없으면 비워 두세요',
+    enterkeyhint: 'next',
+    placeholder: '종목 이름 (없으면 비워 두기)',
     value: editing ? base.instrument || '' : defaults.instrument || '',
   });
+
+  // 수량·단가·금액
   const qtyIn = numberInput(base.quantity);
   const priceIn = numberInput(base.price);
   const amountIn = numberInput(base.amount);
+  const fillBtn = h('button', { type: 'button', class: 'btn btn-small fill-btn', hidden: true });
+  let fillValue = null;
+
+  // 실현손익(매도만)
   const pnl = isNum(base.realized_pnl) ? base.realized_pnl : null;
   const pnlSign = h(
     'select',
@@ -179,88 +388,296 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
     h('option', { value: 'minus' }, '손실 (-)'),
   );
   const pnlIn = numberInput(pnl === null ? null : Math.abs(pnl));
-  if (!pnlIn.id) pnlIn.id = uid('t');
+  pnlIn.id = uid('t');
+  const pnlHint = h('p', { class: 'field-hint' });
+
+  // 메모
   const noteIn = h('textarea', { class: 'input', rows: 2, maxlength: 1000, value: base.note || '' });
 
-  const pnlField = h(
-    'div',
-    { class: 'field' },
-    h('label', { class: 'field-label', for: pnlIn.id }, '실현손익(원)'),
-    h('div', { class: 'pnl-input' }, pnlSign, pnlIn),
-    h('p', { class: 'field-hint' }, '매도 캡처에 실현손익이 보일 때만 넣으세요.'),
-  );
-  const syncSide = () => {
-    pnlField.hidden = sideSel.value !== 'sell';
-  };
-  sideSel.addEventListener('change', syncSide);
-  syncSide();
-
-  const msg = h('p', { class: 'form-msg is-error', role: 'alert' });
+  const formMsg = h('p', { class: 'form-msg is-error', role: 'alert' });
   const cancelBtn = h('button', { type: 'button', class: 'btn' }, '취소');
   const saveBtn = h('button', { type: 'submit', class: 'btn btn-primary' }, '저장');
-  const fields = h(
+  const deleteBtn = editing ? h('button', { type: 'button', class: 'btn btn-danger btn-block' }, '이 거래 삭제') : null;
+
+  const pnlField = fieldBox('pnl', '실현손익(원)', h('div', { class: 'pnl-input' }, pnlSign, pnlIn), {
+    labelEl: h('label', { class: 'field-label', for: pnlIn.id }, '실현손익(원)'),
+    extra: pnlHint,
+  });
+  // fieldBox가 고른 첫 입력은 부호 선택이므로, 오류 칸은 숫자 칸으로 바꾼다.
+  fields.pnl.control = pnlIn;
+  pnlIn.setAttribute('aria-describedby', fields.pnl.msg.id);
+
+  const evidence = [];
+  if (editing && base.asset_id) {
+    const link = h('a', { class: 'btn btn-small', href: assetHash(base.asset_id) }, '근거 캡처 보기');
+    link.addEventListener('click', async (event) => {
+      if (!isDirty()) return;
+      event.preventDefault();
+      if (await askDiscard()) {
+        close();
+        location.hash = assetHash(base.asset_id);
+      }
+    });
+    evidence.push(link);
+  }
+  const badges = [];
+  if (editing && base.status === 'needs_review') badges.push(h('span', { class: 'badge badge-warn' }, '확인 전'));
+  if (editing && base.source === 'auto') badges.push(h('span', { class: 'badge badge-info' }, '자동 인식'));
+
+  const fieldset = h(
     'fieldset',
     { class: 'fieldset' },
-    h('div', { class: 'field-pair' }, field('날짜', dateIn), field('매수/매도', sideSel)),
-    field('종목', instIn),
-    h('p', { class: 'hint' }, '캡처에 보이는 값만 넣으세요. 금액을 수량×단가로 계산해 채우지 않습니다. 모르는 칸은 비워 두면 —로 표시됩니다.'),
-    h('div', { class: 'field-pair' }, field('수량(주)', qtyIn), field('단가(원)', priceIn)),
-    field('금액(원)', amountIn),
+    h(
+      'div',
+      { class: 'field-pair' },
+      fieldBox('date', '날짜', dateIn),
+      fieldBox('side', '매수/매도', sideGroup, { labelEl: h('p', { class: 'field-label', id: sideLabelId }, '매수/매도') }),
+    ),
+    fieldBox('instrument', '종목', instIn),
+    h('div', { class: 'field-pair' }, fieldBox('quantity', '수량(주)', qtyIn), fieldBox('price', '단가(원)', priceIn)),
+    fieldBox('amount', '금액(원)', amountIn, {
+      extra: fillBtn,
+      hint: '캡처에 보이는 체결 금액을 넣으세요. 수수료·세금 때문에 수량×단가와 다를 수 있어 저절로 채우지 않습니다.',
+    }),
     pnlField,
-    field('메모', noteIn),
+    fieldBox('note', '메모', noteIn),
   );
   const form = h(
     'form',
-    { class: 'form', novalidate: true },
-    fields,
-    msg,
-    h('div', { class: 'dialog-actions' }, cancelBtn, saveBtn),
+    { class: 'form sheet-form', novalidate: true },
+    fieldset,
+    formMsg,
+    deleteBtn,
+    h('div', { class: 'dialog-actions sheet-actions' }, cancelBtn, saveBtn),
   );
+  const title = h('h2', { class: 'dialog-title', id: titleId, tabindex: '-1' }, editing ? '거래 수정' : '거래 입력');
   const dialog = h(
     'dialog',
-    { class: 'dialog dialog-sheet', 'aria-labelledby': titleId },
-    h('h2', { class: 'dialog-title', id: titleId }, editing ? '거래 수정' : '거래 추가'),
+    { class: 'dialog dialog-sheet trade-sheet', 'aria-labelledby': titleId },
+    h(
+      'div',
+      { class: 'sheet-head' },
+      title,
+      badges.length || evidence.length ? h('div', { class: 'sheet-meta' }, badges, evidence) : null,
+      editing ? null : h('p', { class: 'hint' }, '캡처에 보이는 값만 넣고, 모르는 칸은 비워 두세요. 빈 칸은 —로 보입니다.'),
+    ),
     form,
   );
 
-  const close = openModal(dialog);
-  cancelBtn.addEventListener('click', () => close());
+  // ----- 상태 -----
 
-  function collect() {
-    if (!isValidYmd(dateIn.value)) return { error: '날짜를 고르세요.' };
-    const side = sideSel.value === 'sell' ? 'sell' : 'buy';
-    const quantity = readInt(qtyIn, '수량', { min: 1 });
-    const price = readInt(priceIn, '단가');
-    const amount = readInt(amountIn, '금액');
-    for (const r of [quantity, price, amount]) if (r.error) return r;
-    let realized = null;
-    if (side === 'sell') {
-      const r = readInt(pnlIn, '실현손익');
-      if (r.error) return r;
-      realized = r.value === null ? null : pnlSign.value === 'minus' ? -r.value : r.value;
+  function syncSide() {
+    buyBtn.setAttribute('aria-pressed', String(side === 'buy'));
+    sellBtn.setAttribute('aria-pressed', String(side === 'sell'));
+    const hasPnl = pnlIn.value.trim() !== '';
+    pnlField.hidden = side !== 'sell' && !hasPnl;
+    pnlHint.textContent =
+      side === 'sell' ? '매도 캡처에 실현손익이 보일 때만 넣으세요.' : '매수 거래에는 실현손익을 넣지 않습니다. 칸을 비우거나 매도로 바꾸세요.';
+    pnlHint.classList.toggle('is-warn', side !== 'sell');
+  }
+
+  function setSide(next) {
+    if (side === next || saving) return;
+    side = next;
+    clearError('side');
+    syncSide();
+  }
+  buyBtn.addEventListener('click', () => setSide('buy'));
+  sellBtn.addEventListener('click', () => setSide('sell'));
+  pnlIn.addEventListener('blur', syncSide);
+
+  function updateFill() {
+    const q = parseDigits(qtyIn.value);
+    const p = parseDigits(priceIn.value);
+    fillValue = null;
+    if (Number.isSafeInteger(q) && Number.isSafeInteger(p) && q > 0 && p > 0) {
+      const product = q * p;
+      if (Number.isSafeInteger(product) && product < MAX_ABS && parseDigits(amountIn.value) !== product) fillValue = product;
     }
-    const instrument = normalizeName(instIn.value);
+    fillBtn.hidden = fillValue === null;
+    if (fillValue !== null) fillBtn.textContent = `수량×단가 = ${groupDigits(fillValue)}원 채우기`;
+  }
+  fillBtn.addEventListener('click', () => {
+    if (fillValue === null) return;
+    amountIn.value = groupDigits(fillValue);
+    clearError('amount');
+    updateFill();
+  });
+
+  // ----- 오류 -----
+
+  function setError(key, message) {
+    const f = fields[key];
+    if (!f) return false;
+    f.msg.textContent = message;
+    f.control.setAttribute('aria-invalid', 'true');
+    // 오류 문장이 같은 내용을 말하므로 매수 안내는 잠시 숨긴다.
+    if (key === 'pnl') pnlHint.hidden = true;
+    return true;
+  }
+
+  function clearError(key) {
+    const f = fields[key];
+    if (!f) return;
+    f.msg.textContent = '';
+    f.control.removeAttribute('aria-invalid');
+    if (key === 'pnl') pnlHint.hidden = false;
+  }
+
+  function clearErrors() {
+    for (const key of Object.keys(fields)) clearError(key);
+    formMsg.textContent = '';
+  }
+
+  function focusField(key) {
+    const f = fields[key];
+    if (!f) return;
+    if (key === 'pnl') pnlField.hidden = false;
+    f.control.focus();
+    f.control.scrollIntoView({ block: 'center' });
+  }
+
+  const watch = [
+    ['date', dateIn, 'change'],
+    ['instrument', instIn, 'input'],
+    ['quantity', qtyIn, 'input'],
+    ['price', priceIn, 'input'],
+    ['amount', amountIn, 'input'],
+    ['pnl', pnlIn, 'input'],
+    ['pnl', pnlSign, 'change'],
+    ['note', noteIn, 'input'],
+  ];
+  for (const [key, control, type] of watch) {
+    control.addEventListener(type, () => {
+      clearError(key);
+      formMsg.textContent = '';
+      if (key === 'quantity' || key === 'price' || key === 'amount') updateFill();
+    });
+  }
+
+  // ----- 값 -----
+
+  function digitsKey(input) {
+    return input.value.replace(/[,\s]/g, '');
+  }
+
+  function snapshot() {
+    return JSON.stringify([
+      dateIn.value,
+      side,
+      instIn.value.trim(),
+      digitsKey(qtyIn),
+      digitsKey(priceIn),
+      digitsKey(amountIn),
+      pnlIn.value.trim() ? `${pnlSign.value}${digitsKey(pnlIn)}` : '',
+      noteIn.value,
+    ]);
+  }
+
+  /** 화면의 값을 읽는다. 숫자로 읽을 수 없는 칸만 여기서 막고, 나머지 규칙(범위·매수의 실현손익)은 서버가 판단한다. */
+  function collect() {
+    const errors = [];
+    if (!isValidYmd(dateIn.value)) errors.push(['date', '날짜를 고르세요.']);
+    const read = (key, input) => {
+      const n = parseDigits(input.value);
+      if (n === null) return null;
+      if (Number.isNaN(n)) {
+        errors.push([key, '숫자만 넣으세요. 쉼표는 넣어도 됩니다.']);
+        return null;
+      }
+      if (!Number.isSafeInteger(n) || n >= MAX_ABS) {
+        errors.push([key, '10조 미만으로 넣으세요.']);
+        return null;
+      }
+      return n;
+    };
+    const quantity = read('quantity', qtyIn);
+    const price = read('price', priceIn);
+    const amount = read('amount', amountIn);
+    const pnlAbs = read('pnl', pnlIn);
+    if (errors.length) return { errors };
     return {
       value: {
         date: dateIn.value,
         side,
-        instrument: instrument || null,
-        quantity: quantity.value,
-        price: price.value,
-        amount: amount.value,
-        realized_pnl: realized,
+        instrument: normalizeName(instIn.value) || null,
+        quantity,
+        price,
+        amount,
+        realized_pnl: pnlAbs === null ? null : pnlSign.value === 'minus' ? -pnlAbs : pnlAbs,
         note: noteIn.value,
       },
     };
   }
 
+  function setBusy(busy, label) {
+    fieldset.disabled = busy;
+    saveBtn.disabled = busy;
+    cancelBtn.disabled = busy;
+    if (deleteBtn) deleteBtn.disabled = busy;
+    saveBtn.textContent = busy && label ? label : '저장';
+  }
+
+  function showServerError(err) {
+    const key = err.status === 422 ? fieldForMessage(err.message) : null;
+    if (key && setError(key, err.message)) {
+      focusField(key);
+    } else {
+      formMsg.textContent = err.message;
+    }
+  }
+
+  // ----- 열고 닫기 -----
+
+  let initial = null;
+  const isDirty = () => initial !== null && snapshot() !== initial;
+  const close = openModal(dialog, {
+    // 브라우저가 Esc·뒤로 가기를 막지 못하게 한 경우: 내용이 있으면 다시 열고 먼저 묻는다.
+    keepOpen: () => {
+      if (saving || !isDirty()) return false;
+      setTimeout(requestClose, 0);
+      return true;
+    },
+  });
+  initial = snapshot();
+
+  async function askDiscard() {
+    if (asking) return false;
+    asking = true;
+    const ok = await confirmDialog({
+      title: '입력한 내용을 버릴까요?',
+      message: '저장하지 않은 거래 내용은 사라집니다.',
+      confirmLabel: '버리기',
+      cancelLabel: '계속 입력',
+      danger: true,
+    });
+    asking = false;
+    return ok;
+  }
+
+  async function requestClose() {
+    if (saving) return;
+    if (isDirty() && !(await askDiscard())) return;
+    close();
+  }
+
+  cancelBtn.addEventListener('click', requestClose);
+  // Esc와 안드로이드 뒤로 가기는 dialog의 cancel로 온다. 내용이 있으면 먼저 묻는다.
+  // 막을 수 없는 cancel(사용자 동작 없이 온 경우)은 닫힌 뒤 keepOpen이 다시 열고 묻는다.
+  dialog.addEventListener('cancel', (event) => {
+    if (!event.cancelable) return;
+    event.preventDefault();
+    requestClose();
+  });
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (fields.disabled) return;
-    msg.textContent = '';
+    if (saving) return; // 중복 누름으로 거래가 두 번 생기지 않게
+    clearErrors();
     const result = collect();
-    if (result.error) {
-      msg.textContent = result.error;
+    if (result.errors) {
+      for (const [key, message] of result.errors) setError(key, message);
+      focusField(result.errors[0][0]);
       return;
     }
     let body = result.value;
@@ -271,27 +688,57 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
         if (value !== before) patch[key] = value;
       }
       if (!Object.keys(patch).length) {
-        msg.textContent = '바뀐 내용이 없습니다.';
+        formMsg.textContent = '바뀐 내용이 없습니다.';
         return;
       }
       body = patch;
     } else if (assetId) {
       body = { ...body, asset_id: assetId };
     }
-    fields.disabled = true;
-    saveBtn.disabled = true;
+    saving = true;
+    setBusy(true, '저장하는 중…');
     try {
       const saved = editing ? await api.patchTrade(base.id, body) : await api.createTrade(body);
       bumpData();
       close();
+      toast(editing ? '거래를 고쳤습니다.' : '거래를 저장했습니다.');
       if (onSaved) onSaved(saved);
     } catch (err) {
-      msg.textContent = err.message;
-      fields.disabled = false;
-      saveBtn.disabled = false;
+      saving = false;
+      setBusy(false);
+      showServerError(err);
     }
   });
 
-  (editing ? qtyIn : dateIn).focus();
+  if (deleteBtn) {
+    deleteBtn.addEventListener('click', async () => {
+      if (saving) return;
+      const ok = await confirmDialog({
+        title: '이 거래를 삭제할까요?',
+        message: '삭제하면 되돌릴 수 없습니다. 근거 캡처 사진은 지워지지 않습니다.',
+        confirmLabel: '삭제',
+        danger: true,
+      });
+      if (!ok || saving) return;
+      saving = true;
+      setBusy(true, '삭제하는 중…');
+      try {
+        await api.deleteTrade(base.id);
+        bumpData();
+        close();
+        toast('거래를 삭제했습니다.');
+        if (onDeleted) onDeleted(base);
+      } catch (err) {
+        saving = false;
+        setBusy(false);
+        formMsg.textContent = err.message;
+      }
+    });
+  }
+
+  syncSide();
+  updateFill();
+  // 입력 칸에 바로 초점을 주면 휴대폰 자판이 시트를 가리므로 제목에 둔다.
+  title.focus();
   return close;
 }

@@ -107,6 +107,39 @@ export function addMonths(monthStr, n) {
   return `${pad(y, 4)}-${pad(m)}`;
 }
 
+/** 'YYYY-MM'의 첫날과 마지막 날. */
+export function monthRange(monthStr) {
+  const p = parseMonth(monthStr);
+  if (!p) return { from: '', to: '' };
+  return { from: ymd(p.y, p.m, 1), to: ymd(p.y, p.m, daysInMonth(p.y, p.m)) };
+}
+
+/** 대시보드·거래 내역의 기간 단추. */
+export const PERIODS = [
+  ['all', '전체'],
+  ['month', '이번 달'],
+  ['3m', '최근 3개월'],
+  ['year', '올해'],
+];
+
+/** 기간 → {from, to}. '전체'는 빈 값(조건 없음). 이번 달·최근 3개월은 달 단위다. */
+export function periodRange(period, today) {
+  const t = parseYmd(today);
+  if (!t) return { from: '', to: '' };
+  const thisMonth = ymd(t.y, t.m, 1).slice(0, 7);
+  switch (period) {
+    case 'month':
+      return monthRange(thisMonth);
+    case '3m':
+      // 이번 달을 포함한 최근 세 달.
+      return { from: monthRange(addMonths(thisMonth, -2)).from, to: monthRange(thisMonth).to };
+    case 'year':
+      return { from: ymd(t.y, 1, 1), to: ymd(t.y, 12, 31) };
+    default:
+      return { from: '', to: '' };
+  }
+}
+
 /** 오늘 날짜. 서버의 upload_date와 같은 기준(Asia/Seoul)을 쓴다. */
 export function todayYmd() {
   const now = new Date();

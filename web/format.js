@@ -73,6 +73,36 @@ export function formatPnl(n) {
   return { text: '0원', cls: 'pnl-zero' };
 }
 
+// 줄여 쓰기 단위: [이 값 미만이면, 나눌 값, 소수 한 자리 여부, 단위]
+const COMPACT_STEPS = [
+  [1e6, 1e4, true, '만'],
+  [1e8, 1e4, false, '만'],
+  [1e10, 1e8, true, '억'],
+  [1e12, 1e8, false, '억'],
+  [Infinity, 1e12, true, '조'],
+];
+
+/**
+ * 달력 칸처럼 좁은 곳의 금액: +8,000 / +12.3만 / +123만 / +1.2억 / +12억 / +1.2조.
+ * 0 쪽으로 버린다(실제보다 크게 보이지 않게). 정확한 값은 따로 보여 준다. {text, cls}
+ */
+export function formatCompact(n) {
+  if (!isNum(n)) return { text: NONE, cls: 'pnl-none' };
+  const sign = n > 0 ? '+' : n < 0 ? '-' : '';
+  const cls = n > 0 ? 'pnl-plus' : n < 0 ? 'pnl-minus' : 'pnl-zero';
+  const a = Math.abs(Math.trunc(n));
+  if (a < 1e4) return { text: `${sign}${groupDigits(a)}`, cls };
+  for (const [below, unit, decimal, name] of COMPACT_STEPS) {
+    if (a >= below) continue;
+    if (!decimal) return { text: `${sign}${Math.floor(a / unit)}${name}`, cls };
+    const tenths = Math.floor(a / (unit / 10));
+    const whole = Math.floor(tenths / 10);
+    const frac = tenths % 10;
+    return { text: `${sign}${whole}${frac ? `.${frac}` : ''}${name}`, cls };
+  }
+  return { text: `${sign}${groupDigits(a)}`, cls };
+}
+
 /** 바이트 수를 읽기 쉬운 단위로. 숫자가 아니면 빈 문자열(가짜 값을 만들지 않는다). */
 export function formatBytes(size) {
   if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) return '';

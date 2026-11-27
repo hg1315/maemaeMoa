@@ -1,18 +1,23 @@
 // 매매모아 화면 진입점: 로그인 분기, 주소(#) 라우팅, 탭·사이드바, 로그아웃.
 
 import { api, setUnauthorizedHandler } from './api.js';
-import { h } from './dom.js';
+import { h, uid } from './dom.js';
 import {
   session,
   dataVersion,
   onDataChange,
   resetData,
   getStats,
+  getDashboard,
   getInstruments,
   getTags,
 } from './state.js';
-import { closeModals, confirmDialog, toast } from './components.js';
+import { closeModals, confirmDialog, openModal, toast } from './components.js';
+import { foldName } from './format.js';
+import { isValidYmd } from './dates.js';
+import { openTradeDialog } from './trades.js';
 import { renderDashboard } from './view-dashboard.js';
+import { renderTrades } from './view-trades.js';
 import { renderDates } from './view-dates.js';
 import { renderInstruments } from './view-instruments.js';
 import { renderSearch } from './view-search.js';
@@ -56,6 +61,7 @@ const VIEWS = {
   instruments: renderInstruments,
   search: renderSearch,
   inbox: renderInbox,
+  trades: renderTrades,
 };
 const TAB_NAMES = ['dashboard', 'dates', 'instruments', 'search'];
 
@@ -258,12 +264,68 @@ async function refreshChrome() {
     els.inboxDot.hidden = true;
   }
   try {
-    const [instruments, tags] = await Promise.all([getInstruments(), getTags()]);
-    fillDatalist($('dl-instruments'), instruments);
+    const [instruments, tags, dash] = await Promise.all([
+      getInstruments(),
+      getTags(),
+      getDashboard({}).catch(() => null),
+    ]);
+    // 종목 제안: 사진의 종목 + 거래에만 있는 종목(대소문자·공백만 다른 이름은 하나로).
+    const names = [...instruments];
+    const seen = new Set(names.filter((item) => item && typeof item.name === 'string').map((item) => foldName(item.name)));
+    for (const row of dash && Array.isArray(dash.by_instrument) ? dash.by_instrument : []) {
+      if (!row || typeof row.name !== 'string' || !row.name || seen.has(foldName(row.name))) continue;
+      seen.add(foldName(row.name));
+      names.push({ name: row.name });
+    }
+    fillDatalist($('dl-instruments'), names);
     fillDatalist($('dl-tags'), tags);
   } catch {
     // 제안 목록이 없어도 입력은 할 수 있다.
   }
+}
+
+// ---------- + 기록: 캡처 올리기 / 거래 직접 입력 ----------
+
+function openRecordChooser() {
+  const titleId = uid('dlg');
+  const counts = uploadCounts();
+  const left = counts.waiting + counts.uploading;
+  const choice = (title, sub) =>
+    h('button', { type: 'button', class: 'choice' }, h('span', { class: 'choice-title' }, title), h('span', { class: 'choice-sub' }, sub));
+  const uploadBtn = choice(
+    '캡처 올리기',
+    left > 0 ? `올리는 중인 사진 ${left}장이 있습니다.` : '체결 내역 캡처를 올리면 날짜·종목과 거래를 자동으로 읽습니다.',
+  );
+  const tradeBtn = choice('거래 직접 입력', '캡처 없이 날짜·종목·수량·금액을 적습니다.');
+  const cancelBtn = h('button', { type: 'button', class: 'btn btn-block' }, '닫기');
+  const dialog = h(
+    'dialog',
+    { class: 'dialog dialog-sheet chooser', 'aria-labelledby': titleId },
+    h('h2', { class: 'dialog-title', id: titleId }, '무엇을 기록할까요?'),
+    h('div', { class: 'choice-list' }, uploadBtn, tradeBtn),
+    cancelBtn,
+  );
+  const close = openModal(dialog);
+  cancelBtn.addEventListener('click', () => close());
+  uploadBtn.addEventListener('click', () => {
+    close();
+    ctx.go('#/upload');
+  });
+  tradeBtn.addEventListener('click', () => {
+    close();
+    // 날짜별 화면에서 고른 날이 있으면 그 날짜로 시작한다.
+    const r = parseHash();
+    const defaults = {};
+    if (shown === 'main' && r.name === 'dates' && isValidYmd(r.params.get('date'))) defaults.date = r.params.get('date');
+    openTradeDialog({
+      defaults,
+      onSaved: () => {
+        // 보고 있던 목록 화면에 새 거래를 반영한다. 상세·올리기 화면은 입력 중일 수 있으므로 건드리지 않는다.
+        if (shown === 'main') ctx.reload();
+      },
+    });
+  });
+  uploadBtn.focus();
 }
 
 function scheduleChrome() {
@@ -285,6 +347,12 @@ function wireChrome() {
   }
 
   els.logoutBtn.addEventListener('click', logout);
+
+  els.recordLink.addEventListener('click', (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    openRecordChooser();
+  });
 
   onUploadChange((counts) => {
     const left = counts.waiting + counts.uploading;

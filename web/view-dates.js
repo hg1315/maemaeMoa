@@ -1,9 +1,12 @@
-// 날짜별: 달력(기록 있는 날 표시), 기록일/업로드일 전환, 선택한 날의 사진.
+// 날짜별: 월 달력. 기본은 '거래' 보기(날마다 실현손익과 거래 수, 그 달 합계), 전환하면 기존 '사진' 보기(기록일/업로드일, 사진 수).
+// 날을 누르면 그날의 거래(정확한 값)와 사진을 아래에 보여 준다.
+// 데이터: /api/dashboard?from=&to= 의 by_date·totals, /api/trades?date=, /api/calendar, /api/assets.
 
 import { h } from './dom.js';
 import { api } from './api.js';
-import { getCalendar, getStats } from './state.js';
+import { getCalendar, getDashboard, getStats } from './state.js';
 import { assetPager } from './components.js';
+import { NONE, formatCompact, formatCount, formatPnl, formatWon, groupDigits, isNum } from './format.js';
 import {
   WEEKDAYS,
   addDays,
@@ -13,35 +16,56 @@ import {
   formatMonth,
   isValidYmd,
   monthOf,
+  monthRange,
   parseMonth,
   todayYmd,
   weekday,
   ymd,
 } from './dates.js';
+import { openTradeDialog, pnlNode, tradePager } from './trades.js';
+import { tradesHash } from './view-trades.js';
 
 const BASIS_NOTE = {
   record: '기록일 기준: 사진에 직접 연결한 날짜로 봅니다. 날짜가 여러 개인 사진은 각 날짜에 모두 나옵니다.',
   upload: '업로드일 기준: 서버에 올린 날(한국 시간)로 봅니다. 기록 날짜와 다를 수 있습니다.',
 };
 
+function num(n) {
+  return isNum(n) ? n : null;
+}
+
+function sumRow(label, value) {
+  return h('div', { class: 'sum-row' }, h('dt', null, label), h('dd', { class: 'num' }, value));
+}
+
 export async function renderDates(container, route, ctx) {
   const today = todayYmd();
   const params = route.params;
+  let mode = params.get('view') === 'photos' ? 'photos' : 'trades';
   let basis = params.get('basis') === 'upload' ? 'upload' : 'record';
   let selected = isValidYmd(params.get('date')) ? params.get('date') : today;
   let month = parseMonth(params.get('month')) ? params.get('month') : monthOf(selected);
-  let calendarToken = 0;
+  let monthToken = 0;
   let dayToken = 0;
-  const cells = new Map(); // 'YYYY-MM-DD' → {btn, count, label}
+  let photoToken = 0;
+  const cells = new Map(); // 'YYYY-MM-DD' → {btn, line1, line2}
 
   // ----- 뼈대 -----
+  const tradesBtn = h('button', { type: 'button', class: 'seg-btn', onclick: () => setMode('trades') }, '거래');
+  const photosBtn = h('button', { type: 'button', class: 'seg-btn', onclick: () => setMode('photos') }, '사진');
   const recordBtn = h('button', { type: 'button', class: 'seg-btn', onclick: () => setBasis('record') }, '기록일');
   const uploadBtn = h('button', { type: 'button', class: 'seg-btn', onclick: () => setBasis('upload') }, '업로드일');
+  const basisRow = h(
+    'div',
+    { class: 'basis-row' },
+    h('div', { class: 'segmented', role: 'group', 'aria-label': '사진 날짜 기준' }, recordBtn, uploadBtn),
+  );
   const note = h('p', { class: 'hint' });
 
   const monthTitle = h('h2', { class: 'cal-title', 'aria-live': 'polite' });
   const grid = h('div', { class: 'cal-grid' });
   const calendarStatus = h('p', { class: 'list-status', role: 'status' });
+  const legend = h('p', { class: 'hint cal-legend' });
   const calendar = h(
     'section',
     { class: 'card calendar', 'aria-label': '달력' },
@@ -56,17 +80,25 @@ export async function renderDates(container, route, ctx) {
     h(
       'div',
       { class: 'cal-weekdays', 'aria-hidden': 'true' },
-      WEEKDAYS.map((name, index) =>
-        h('span', { class: index === 0 ? 'is-sun' : index === 6 ? 'is-sat' : null }, name),
-      ),
+      WEEKDAYS.map((name, index) => h('span', { class: index === 0 ? 'is-sun' : index === 6 ? 'is-sat' : null }, name)),
     ),
     grid,
     calendarStatus,
+    legend,
   );
+  const monthSum = h('section', { class: 'card month-sum', 'aria-label': '이 달 합계' });
 
   const dayTitle = h('h2', { class: 'day-title' });
-  const dayCount = h('p', { class: 'hint', role: 'status' });
-  const dayList = h('div');
+  const tradesBox = h('section', { class: 'day-block' });
+  const photosCount = h('p', { class: 'hint', role: 'status' });
+  const photosList = h('div');
+  const photosBox = h(
+    'section',
+    { class: 'day-block' },
+    h('h3', { class: 'block-title' }, '이날의 사진'),
+    photosCount,
+    photosList,
+  );
   const day = h(
     'section',
     { class: 'day' },
@@ -77,8 +109,8 @@ export async function renderDates(container, route, ctx) {
       dayTitle,
       h('button', { type: 'button', class: 'btn btn-icon', 'aria-label': '다음 날', onclick: () => shiftDay(1) }, '›'),
     ),
-    dayCount,
-    dayList,
+    tradesBox,
+    photosBox,
   );
 
   const root = h(
@@ -88,10 +120,12 @@ export async function renderDates(container, route, ctx) {
       'div',
       { class: 'view-head' },
       h('h1', { class: 'view-title' }, '날짜별'),
-      h('div', { class: 'segmented', role: 'group', 'aria-label': '날짜 기준' }, recordBtn, uploadBtn),
+      h('div', { class: 'segmented', role: 'group', 'aria-label': '달력 보기' }, tradesBtn, photosBtn),
     ),
+    basisRow,
     note,
     calendar,
+    monthSum,
     day,
   );
   container.replaceChildren(root);
@@ -101,35 +135,47 @@ export async function renderDates(container, route, ctx) {
     const query = new URLSearchParams();
     if (selected !== today) query.set('date', selected);
     if (month !== monthOf(selected)) query.set('month', month);
-    if (basis !== 'record') query.set('basis', basis);
+    if (mode === 'photos') query.set('view', 'photos');
+    if (mode === 'photos' && basis !== 'record') query.set('basis', basis);
     const qs = query.toString();
     ctx.replaceRoute(qs ? `#/dates?${qs}` : '#/dates');
   }
 
-  // ----- 기준 -----
-  function renderBasis() {
+  // ----- 보기·기준 -----
+  function renderMode() {
+    tradesBtn.setAttribute('aria-pressed', String(mode === 'trades'));
+    photosBtn.setAttribute('aria-pressed', String(mode === 'photos'));
     recordBtn.setAttribute('aria-pressed', String(basis === 'record'));
     uploadBtn.setAttribute('aria-pressed', String(basis === 'upload'));
-    note.textContent = BASIS_NOTE[basis];
+    basisRow.hidden = mode !== 'photos';
+    note.textContent = mode === 'photos' ? BASIS_NOTE[basis] : '';
+    monthSum.hidden = mode !== 'trades';
+    legend.textContent =
+      mode === 'trades'
+        ? '칸의 금액은 그날 매도에 적힌 실현손익을 줄여 쓴 값입니다(+ 이익, - 손실). 날을 누르면 정확한 값이 나옵니다.'
+        : '칸의 숫자는 그날의 사진 수입니다.';
+    calendar.classList.toggle('is-trades', mode === 'trades');
+  }
+
+  function setMode(next) {
+    if (mode === next) return;
+    mode = next;
+    renderMode();
+    renderCalendar();
+    syncRoute();
+    renderPhotos();
   }
 
   function setBasis(next) {
     if (basis === next) return;
     basis = next;
-    renderBasis();
+    renderMode();
     renderCalendar();
     syncRoute();
-    renderDay();
+    renderPhotos();
   }
 
   // ----- 달력 -----
-  function dayLabel(date, count) {
-    const parts = [formatDateLong(date)];
-    if (date === today) parts.push('오늘');
-    if (count > 0) parts.push(`사진 ${count}장`);
-    return parts.join(', ');
-  }
-
   function markSelected() {
     for (const [date, cell] of cells) {
       const on = date === selected;
@@ -148,49 +194,148 @@ export async function renderDates(container, route, ctx) {
     const total = daysInMonth(y, m);
     for (let d = 1; d <= total; d += 1) {
       const date = ymd(y, m, d);
-      const dow = (lead + d - 1) % 7;
-      const count = h('span', { class: 'cal-count', 'aria-hidden': 'true' });
-      const classes = ['cal-day'];
-      if (date === today) classes.push('is-today');
-      if (dow === 0) classes.push('is-sun');
-      if (dow === 6) classes.push('is-sat');
+      const line1 = h('span', { class: 'cal-line cal-pnl', 'aria-hidden': 'true' });
+      const line2 = h('span', { class: 'cal-line cal-count', 'aria-hidden': 'true' });
       const btn = h(
         'button',
         {
           type: 'button',
-          class: classes.join(' '),
+          class: date === today ? 'cal-day is-today' : 'cal-day',
           'aria-pressed': 'false',
-          'aria-label': dayLabel(date, 0),
+          'aria-label': dayLabel(date, []),
           onclick: () => select(date),
         },
         h('span', { class: 'cal-num' }, d),
-        count,
+        line1,
+        line2,
       );
-      cells.set(date, { btn, count });
+      cells.set(date, { btn, line1, line2 });
       nodes.push(btn);
     }
     grid.replaceChildren(...nodes);
     markSelected();
-    loadMarks();
+    loadMonth();
   }
 
-  async function loadMarks() {
-    calendarToken += 1;
-    const token = calendarToken;
+  function dayLabel(date, extra) {
+    const parts = [formatDateLong(date)];
+    if (date === today) parts.push('오늘');
+    return [...parts, ...extra].join(', ');
+  }
+
+  async function loadMonth() {
+    monthToken += 1;
+    const token = monthToken;
     calendarStatus.textContent = '';
-    try {
-      const days = await getCalendar(month, basis);
-      if (token !== calendarToken) return;
-      for (const entry of days) {
-        const cell = cells.get(entry.date);
-        if (!cell || !(entry.count > 0)) continue;
-        cell.btn.classList.add('has-records');
-        cell.count.textContent = entry.count > 99 ? '99+' : String(entry.count);
-        cell.btn.setAttribute('aria-label', dayLabel(entry.date, entry.count));
+    if (mode === 'photos') {
+      monthSum.replaceChildren();
+      try {
+        const days = await getCalendar(month, basis);
+        if (token !== monthToken) return;
+        for (const entry of days) {
+          const cell = cells.get(entry.date);
+          if (!cell || !(entry.count > 0)) continue;
+          cell.btn.classList.add('has-records');
+          cell.line2.textContent = entry.count > 99 ? '99+' : String(entry.count);
+          cell.btn.setAttribute('aria-label', dayLabel(entry.date, [`사진 ${entry.count}장`]));
+        }
+      } catch (err) {
+        if (token === monthToken) calendarStatus.textContent = `달력 표시를 불러오지 못했습니다. ${err.message}`;
       }
-    } catch (err) {
-      if (token === calendarToken) calendarStatus.textContent = `달력 표시를 불러오지 못했습니다. ${err.message}`;
+      return;
     }
+
+    monthSum.replaceChildren(h('p', { class: 'list-status', role: 'status' }, '불러오는 중…'));
+    const range = monthRange(month);
+    let data;
+    try {
+      data = await getDashboard({ from: range.from, to: range.to, scope: 'all' });
+    } catch (err) {
+      if (token !== monthToken) return;
+      calendarStatus.textContent = `달력 표시를 불러오지 못했습니다. ${err.message}`;
+      monthSum.replaceChildren(
+        h('p', { class: 'list-status', role: 'alert' }, '이 달 합계를 불러오지 못했습니다.'),
+        h('button', { type: 'button', class: 'btn', onclick: () => loadMonth() }, '다시 시도'),
+      );
+      return;
+    }
+    if (token !== monthToken) return;
+    const byDate = Array.isArray(data.by_date) ? data.by_date : [];
+    for (const entry of byDate) {
+      const cell = cells.get(entry.date);
+      const trades = num(entry.trades);
+      if (!cell || !(trades > 0)) continue;
+      const pnl = num(entry.realized_pnl);
+      const extra = [`거래 ${groupDigits(trades)}건`];
+      cell.btn.classList.add('has-trades');
+      if (pnl !== null) {
+        const c = formatCompact(pnl);
+        cell.line1.textContent = c.text;
+        cell.line1.className = `cal-line cal-pnl num ${c.cls}`;
+        cell.btn.classList.toggle('day-plus', pnl > 0);
+        cell.btn.classList.toggle('day-minus', pnl < 0);
+        extra.push(`실현손익 ${formatPnl(pnl).text}`);
+      }
+      cell.line2.textContent = `${trades > 99 ? '99+' : trades}건`;
+      cell.btn.setAttribute('aria-label', dayLabel(entry.date, extra));
+    }
+    monthSum.replaceChildren(...monthSummary(data, byDate).filter(Boolean));
+  }
+
+  function monthSummary(data, byDate) {
+    const t = data && data.totals && typeof data.totals === 'object' ? data.totals : {};
+    const range = monthRange(month);
+    const title = h('h2', { class: 'section-title' }, `${formatMonth(month)} 합계`);
+    if (!(num(t.trades) > 0)) {
+      const nodes = [title, h('p', { class: 'hint' }, '이 달에는 거래가 없습니다.')];
+      const r = data && data.range ? data.range : {};
+      const last = isValidYmd(r.last_date) ? r.last_date : null;
+      if (last && monthOf(last) !== month) {
+        nodes.push(
+          h(
+            'button',
+            { type: 'button', class: 'btn btn-primary', onclick: () => goTo(last) },
+            `최근 거래가 있는 달로 · ${formatMonth(monthOf(last))}`,
+          ),
+        );
+      } else if (!last) {
+        nodes.push(h('p', { class: 'hint' }, '아직 거래 기록이 없습니다. ‘+ 기록’에서 캡처를 올리거나 거래를 직접 입력하세요.'));
+      }
+      return nodes;
+    }
+    let plus = 0;
+    let minus = 0;
+    let even = 0;
+    for (const entry of byDate) {
+      const v = num(entry.realized_pnl);
+      if (v === null) continue;
+      if (v > 0) plus += 1;
+      else if (v < 0) minus += 1;
+      else even += 1;
+    }
+    const dayText =
+      plus + minus + even > 0
+        ? [`이익 ${plus}일`, `손실 ${minus}일`, even ? `본전 ${even}일` : null].filter(Boolean).join(' · ')
+        : NONE;
+    const notes = [];
+    if (num(t.unconfirmed) > 0) notes.push(`확인 전 거래 ${groupDigits(t.unconfirmed)}건이 들어 있습니다.`);
+    if (num(t.missing_amount) > 0) notes.push(`금액 없는 거래 ${groupDigits(t.missing_amount)}건은 금액 합계에서 빠졌습니다.`);
+    if (num(t.missing_pnl) > 0) notes.push(`실현손익이 적히지 않은 매도 ${groupDigits(t.missing_pnl)}건은 실현손익 합계에서 빠졌습니다.`);
+    return [
+      title,
+      h('p', { class: 'summary-label' }, '실현손익'),
+      h('p', { class: 'month-pnl' }, pnlNode(num(t.realized_pnl))),
+      h(
+        'dl',
+        { class: 'sum-rows' },
+        sumRow('매수 금액', formatWon(num(t.buy_amount))),
+        sumRow('매도 금액', formatWon(num(t.sell_amount))),
+        sumRow('거래', `${formatCount(num(t.trades))} · 매수 ${formatCount(num(t.buy_count))} · 매도 ${formatCount(num(t.sell_count))}`),
+        sumRow('손익 난 날', dayText),
+      ),
+      notes.length ? h('div', { class: 'notice notice-soft' }, notes.map((text) => h('p', null, text))) : null,
+      h('a', { class: 'btn btn-block', href: tradesHash({ from: range.from, to: range.to }) }, '이 달 거래 내역 보기'),
+    ];
   }
 
   function shiftMonth(delta) {
@@ -223,14 +368,84 @@ export async function renderDates(container, route, ctx) {
     goTo(addDays(selected, delta));
   }
 
-  /** 빈 날: 안내와 함께 가장 최근 날짜로 가는 버튼을 붙인다. */
-  function emptyDay(token) {
+  /** 거래가 바뀌면(추가·수정·삭제·확인) 달력 칸과 합계, 그날 요약을 다시 읽는다. */
+  function tradesChanged() {
+    loadMonth();
+    loadDaySummary();
+  }
+
+  const daySum = h('div', { class: 'day-sum' });
+  let dayPager = null;
+
+  async function loadDaySummary() {
+    const token = dayToken;
+    const date = selected;
+    let data;
+    try {
+      data = await getDashboard({ from: date, to: date, scope: 'all' });
+    } catch {
+      if (token === dayToken) daySum.replaceChildren();
+      return;
+    }
+    if (token !== dayToken) return;
+    const t = data && data.totals ? data.totals : {};
+    if (!(num(t.trades) > 0)) {
+      daySum.replaceChildren();
+      return;
+    }
+    const parts = [
+      h('span', { class: 'kv' }, h('span', { class: 'kv-label' }, '거래'), ' ', formatCount(num(t.trades))),
+      h('span', { class: 'kv' }, h('span', { class: 'kv-label' }, '매수'), ' ', h('span', { class: 'num' }, formatWon(num(t.buy_amount)))),
+      h('span', { class: 'kv' }, h('span', { class: 'kv-label' }, '매도'), ' ', h('span', { class: 'num' }, formatWon(num(t.sell_amount)))),
+      h('span', { class: 'kv' }, h('span', { class: 'kv-label' }, '실현손익'), ' ', pnlNode(num(t.realized_pnl))),
+    ];
+    daySum.replaceChildren(h('p', { class: 'trade-kv day-kv' }, parts));
+  }
+
+  function renderTrades() {
+    const date = selected;
+    dayPager = tradePager({
+      query: { date },
+      pageSize: 100,
+      rowOpts: { showDate: false, thumb: true, confirmable: true },
+      onChange: tradesChanged,
+      renderEmpty: () => h('p', { class: 'hint' }, '이 날짜에 거래가 없습니다.'),
+    });
+    const addBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-small',
+        onclick: () =>
+          openTradeDialog({
+            defaults: { date },
+            onSaved: () => {
+              if (dayPager) dayPager.refresh();
+              tradesChanged();
+            },
+          }),
+      },
+      '거래 입력',
+    );
+    tradesBox.replaceChildren(
+      h('div', { class: 'block-head' }, h('h3', { class: 'block-title' }, '이날의 거래'), addBtn),
+      daySum,
+      dayPager.el,
+    );
+    daySum.replaceChildren();
+    loadDaySummary();
+    dayPager.load();
+  }
+
+  /** 빈 날(사진): 안내와 함께 가장 최근 날짜로 가는 버튼을 붙인다. */
+  function emptyPhotos(token) {
+    const photoBasis = mode === 'photos' ? basis : 'record';
     const box = h(
       'div',
       { class: 'empty' },
-      h('p', null, basis === 'record' ? '이 날짜에 연결된 사진이 없습니다.' : '이 날짜에 올린 사진이 없습니다.'),
+      h('p', null, photoBasis === 'record' ? '이 날짜에 연결된 사진이 없습니다.' : '이 날짜에 올린 사진이 없습니다.'),
     );
-    fillLatest(box, token);
+    if (mode === 'photos') fillLatest(box, token);
     return box;
   }
 
@@ -246,15 +461,11 @@ export async function renderDates(container, route, ctx) {
         const first = Array.isArray(res.items) ? res.items[0] : null;
         latest = first ? first.upload_date : null;
       }
-      if (token !== dayToken) return;
+      if (token !== photoToken) return;
       if (isValidYmd(latest) && latest !== selected) {
         const label = basis === 'record' ? '최근 기록 날짜로 이동' : '최근 업로드 날짜로 이동';
         box.append(
-          h(
-            'button',
-            { type: 'button', class: 'btn btn-primary', onclick: () => goTo(latest) },
-            `${label} · ${formatDateLong(latest)}`,
-          ),
+          h('button', { type: 'button', class: 'btn btn-primary', onclick: () => goTo(latest) }, `${label} · ${formatDateLong(latest)}`),
         );
       } else if (!latest && stats.assets === 0) {
         box.append(h('p', null, '아직 올린 사진이 없습니다. ‘+ 기록’으로 캡처를 올려 보세요.'));
@@ -269,24 +480,31 @@ export async function renderDates(container, route, ctx) {
     }
   }
 
-  async function renderDay() {
-    dayToken += 1;
-    const token = dayToken;
-    dayTitle.textContent = formatDateLong(selected);
-    dayCount.textContent = '';
+  function renderPhotos() {
+    photoToken += 1;
+    const token = photoToken;
+    const photoBasis = mode === 'photos' ? basis : 'record';
+    photosCount.textContent = '';
     const pager = assetPager({
-      query: { date: selected, date_basis: basis },
-      card: { showUpload: basis === 'upload' },
+      query: { date: selected, date_basis: photoBasis },
+      card: { showUpload: photoBasis === 'upload' },
       onFirst: (total) => {
-        if (token === dayToken && total > 0) dayCount.textContent = `사진 ${total}장`;
+        if (token === photoToken && total > 0) photosCount.textContent = `사진 ${total}장${photoBasis === 'upload' ? ' · 업로드일 기준' : ''}`;
       },
-      renderEmpty: () => emptyDay(token),
+      renderEmpty: () => emptyPhotos(token),
     });
-    dayList.replaceChildren(pager.el);
-    await pager.load();
+    photosList.replaceChildren(pager.el);
+    return pager.load();
   }
 
-  renderBasis();
+  async function renderDay() {
+    dayToken += 1;
+    dayTitle.textContent = formatDateLong(selected);
+    renderTrades();
+    await renderPhotos();
+  }
+
+  renderMode();
   renderCalendar();
   await renderDay();
 }
