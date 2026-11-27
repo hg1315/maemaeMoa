@@ -153,6 +153,8 @@
 
 - `GET /api/analysis/status` → `{enabled:boolean, engine:string|null, pending:number, reason:string|null}`. `enabled:false`일 때 `reason`에 한국어 이유("Tesseract를 찾을 수 없습니다" 등). `pending`은 `pending`+`running` 사진 수.
 - `POST /api/assets/{id}/analyze` → Asset(`analysis.state`는 `pending`). 인식을 쓸 수 없으면 409.
+- `POST /api/analysis/run` JSON `{target}` → `{queued: 수}`. `target`은 `unrecognized`(기본. `analysis.state`가 `skipped`·`failed`인 사진 전부), `all`(모든 사진). 해당 사진을 `pending`으로 바꿔 작업자가 한 장씩 처리한다. 다시 인식의 규칙(사용자가 정한 값과 손댄 거래는 유지)은 그대로다. 인식을 쓸 수 없으면 409. 예전에 올렸거나 인식이 꺼져 있을 때 올린 캡처를 한 번에 읽히는 길이다.
+- `GET /api/analysis/status`에 `unrecognized`(`skipped`·`failed` 사진 수)를 더한다.
 - `GET /api/assets`에 `analysis=pending|done|failed|skipped` 필터 추가(`pending`은 `running` 포함).
 
 ### 구성
@@ -399,7 +401,9 @@
   - 모음: 그룹별 모음 카드(표지 썸네일 최대 4장을 겹치거나 2×2로, 이름, 장수). 누르면 그 모음의 그리드.
   - 길게 누르거나 `선택`으로 여러 장 고르기 → `모음에 추가`, `유형 바꾸기`, `확인`, `삭제`.
   - 검색: 인식한 글자·종목·태그·파일 이름(`q`). 결과도 같은 그리드.
-- 캡처 상세: 캡처를 화면 가득 보여 주고(확대 가능), 아래 시트에 `모음에 추가`(모음 고르기 시트: 내 모음 목록 + 새 모음 이름 입력), 인식된 날짜·종목·유형 칩, 연결된 거래, 다시 인식, 삭제.
+- **자동 인식이 이 앱의 주 기능이다. 인식 상태와 결과, `다시 인식`은 어느 화면에서든 스크롤 없이 닿아야 한다.**
+- 캡처 상세: 캡처 그림 바로 아래에 자동 인식 판을 둔다 — 상태 한 줄("거래 3건을 읽었습니다" 등)과 `다시 인식`, 읽은 값 칩과 날짜 후보, 읽은 거래, 주 버튼 `모두 맞아요`(캡처와 거래를 한 번에 확인). 그 아래에 `모음에 추가`, 정보 고치기, 파일·삭제.
+- 캡처 탭 맨 위: 인식되지 않은 캡처가 있으면 "자동 인식 안 된 캡처 N장"과 `지금 인식`. 홈: 확인 전 거래 안내의 주 버튼은 `확인하기`.
 - `종목`: 종목별 거래·손익·캡처(지금의 종목별 화면).
 - `달력`: 지금의 날짜별 화면.
 - 주소는 `#/home`, `#/calendar`, `#/captures`, `#/instruments`를 쓰고, 예전 주소(`#/dashboard`, `#/dates`, `#/search`)는 새 주소로 넘긴다.
