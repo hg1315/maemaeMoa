@@ -233,13 +233,17 @@ class _Position:
             # 기록된 보유보다 많이 팔았다(앞선 매수 기록이 빠졌다). 0으로 두고 계속한다.
             self.issues.add("sell_exceeds_buy")
             self.quantity = 0
-            if self.cost is not None:
-                self.cost = Fraction(0)
-            return
-        if self.cost is not None:
+        elif self.cost is not None:
             # 직전 평균 단가 × 판 수량만큼 원가를 뺀다 = 원가 × 남은 수량 ÷ 이전 수량.
             self.cost = self.cost * (self.quantity - quantity) / self.quantity
-        self.quantity -= quantity
+            self.quantity -= quantity
+        else:
+            self.quantity -= quantity
+        if self.quantity == 0:
+            # 다 팔면 원가는 정확히 0이다. 원가를 모르게 만든 매수가 더는 보유분에 없으므로 사유를 지우고
+            # 다음 매수부터 다시 계산한다(계약: missing_price).
+            self.cost = Fraction(0)
+            self.issues.discard("missing_price")
 
     def json(self) -> dict[str, Any]:
         issues = [issue for issue in _ISSUE_ORDER if issue in self.issues]
