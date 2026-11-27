@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="매매모아">
+  <!-- 홈 화면 아이콘용: 배경을 끝까지 채우고(기기가 모양을 잘라 낸다) 그림은 안전 영역 안으로 줄였다. -->
+  <rect width="512" height="512" fill="#2b5cf6"/>
+  <g transform="translate(256 256) scale(0.84) translate(-256 -256)">
+    <g fill="#ffffff">
+      <rect x="96" y="96" width="150" height="150" rx="40"/>
+      <rect x="266" y="96" width="150" height="150" rx="40"/>
+      <rect x="96" y="266" width="150" height="150" rx="40"/>
+    </g>
+    <circle cx="320" cy="320" r="96" fill="#ffc83d"/>
+    <clipPath id="dot"><circle cx="320" cy="320" r="96"/></clipPath>
+    <g clip-path="url(#dot)" fill="#ffe9a8">
+      <rect x="266" y="96" width="150" height="150" rx="40"/>
+      <rect x="96" y="266" width="150" height="150" rx="40"/>
+    </g>
+  </g>
+</svg>

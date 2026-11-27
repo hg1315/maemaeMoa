@@ -39,6 +39,9 @@
   "pipeline": "진행 단계",
   "commits": "최근 커밋",
   "quit": "Ctrl+C 종료",
+  "timeline": "최근 {0}분 · 한 칸 1분",
+  "now": "지금",
+  "mergeFrom": "{0} 병합",
   "herdrDown": "Herdr에 연결할 수 없어 다시 시도 중",
   "units": {
     "s": "초",

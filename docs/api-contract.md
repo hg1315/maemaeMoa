@@ -402,3 +402,57 @@
 - `종목`: 종목별 거래·손익·캡처(지금의 종목별 화면).
 - `달력`: 지금의 날짜별 화면.
 - 주소는 `#/home`, `#/calendar`, `#/captures`, `#/instruments`를 쓰고, 예전 주소(`#/dashboard`, `#/dates`, `#/search`)는 새 주소로 넘긴다.
+
+## 이슈 (버그 제보·요청)
+
+사용자 결정(2026-11-28): Git으로 관리하고, 이슈 시스템을 두고, 앱에 버그 제보·요청 버튼을 따로 둔다. 외부 서비스(GitHub 등)에 올리지 않는다. 접수는 앱이 받아 이 서버의 DB에 저장하고, 개발 쪽은 `tools/issues.py`로 읽어 저장소의 `issues/` 폴더(이슈 하나에 Markdown 파일 하나)에 옮겨 Git으로 추적한다.
+
+### 버전
+
+- 저장소 루트의 `VERSION` 파일(한 줄, `0.7.0` 꼴)이 앱 버전이다. Lead가 올린다.
+- `GET /api/version` → `{version, commit}`. `commit`은 짧은 커밋 해시(7자) 또는 `null`. 찾는 순서: 환경변수 `MOA_COMMIT` → 저장소의 `.git`을 **파일로 읽어서**(git 실행 파일을 부르지 않는다. NAS 컨테이너에는 git이 없다) → `null`. 서버 시작 때 한 번 읽는다. 인증이 필요하다.
+
+### Issue
+
+```json
+{
+  "id": 12, "kind": "bug", "title": "달력에서 5월이 안 넘어가요", "body": "…",
+  "status": "open", "resolution": "", "fixed_in": null,
+  "context": {"route": "#/calendar", "viewport": "390x844", "user_agent": "…", "theme": "dark"},
+  "app_version": "0.7.0", "app_commit": "0806c27", "asset_id": null,
+  "attachments": [{"id": "uuid", "url": "/api/issues/12/attachments/uuid", "width": 1170, "height": 2532}],
+  "created_at": "2026-11-28T03:00:00Z", "updated_at": "2026-11-28T03:00:00Z", "closed_at": null
+}
+```
+
+- `id`: 1부터 늘어나는 정수(화면과 커밋 메시지에서 `#12`로 부른다). 지운 번호를 다시 쓰지 않는다.
+- `kind`: `bug|request`. `status`: `open|in_progress|done|wontfix`(기본 open). `done`·`wontfix`가 되면 `closed_at`이 채워지고, 다시 열면 `null`.
+- `title` 1~120자, `body` 0~5000자, `resolution` 0~2000자(처리 내용), `fixed_in` 40자 이하(고친 커밋 해시나 버전) 또는 `null`.
+- `context`: 화면이 함께 보내는 진단 정보. 허용 키는 `route`, `viewport`, `user_agent`, `theme`뿐이고 값은 300자 이하 문자열이다. 그 밖의 키는 422. **화면 내용·금액·종목은 자동으로 넣지 않는다.**
+- `app_version`·`app_commit`: 접수할 때 서버가 채운다(읽기 전용).
+- `asset_id`: 어떤 캡처에 대한 제보일 때. 그 캡처를 지우면 `null`이 된다.
+
+### 엔드포인트
+
+- `POST /api/issues` JSON `{kind, title, body, context, asset_id}` → Issue.
+- `GET /api/issues` 쿼리 `status`(위 네 값 또는 `active` = open+in_progress), `kind`, `limit`(기본 50, 1~200), `offset` → `{items, total, counts: {open, in_progress, done, wontfix}}`. 최신순. `counts`는 필터와 무관한 전체 수.
+- `GET /api/issues/{id}` → Issue. `PATCH /api/issues/{id}`(`kind, title, body, status, resolution, fixed_in`) → Issue. `DELETE /api/issues/{id}` → `{ok:true}`(첨부 파일도 지운다).
+- `POST /api/issues/{id}/attachments` multipart `file` 하나 → Issue. 이슈당 3장, 장당 5MB·4천만 화소, JPEG·PNG·WebP(캡처 업로드와 같은 판정). 원본 그대로 `data/issues/` 아래에 보관하고 정적으로 공개하지 않는다. `GET /api/issues/{id}/attachments/{aid}` → 이미지(`Cache-Control: private, no-store`). `DELETE …/attachments/{aid}` → Issue.
+- 전체 백업 zip에 이슈와 첨부도 들어간다.
+
+### 개발 쪽 도구 `tools/issues.py`
+
+서버를 거치지 않고 데이터 폴더의 DB를 직접 읽는다(로그인 비밀번호가 필요 없다). `--data <폴더>`가 없으면 `MOA_DATA_DIR`, 그다음 저장소의 `data/`.
+
+- `list [--status active]`, `show <id>`: 읽기 전용으로 연다.
+- `sync [--out issues]`: 이슈마다 `issues/0012-bug.md`를 만들거나 고친다. 앞머리(front matter)에 id·kind·status·created·app_version·app_commit·fixed_in, 본문에 제목·내용·처리 내용. 첨부 이미지는 옮기지 않고 장수만 적는다(캡처에 금융 정보가 있을 수 있다).
+- `close <id> --fixed-in <커밋> --note "<처리 내용>"`, `start <id>`, `reopen <id>`: 상태를 바꾼다. 서버가 켜져 있어도 안전하게(짧은 트랜잭션, busy timeout).
+- 커밋 메시지에서 이슈를 가리킬 때는 `(#12)`를 쓴다.
+
+### 화면
+
+- **제보 버튼**: 홈 상단 바에 설정 옆 `제보` 아이콘 버튼(모든 탭에서 보인다), 설정 화면에 `버그 제보·기능 요청`과 `내 제보 보기`, 오류 화면("문제가 생겼습니다")에 `이 문제 제보하기`.
+- **제보 시트**: `버그 / 요청` 전환, 제목, 내용(버그: "무엇을 했는지 · 무엇이 나왔는지 · 무엇을 기대했는지" 안내), 스크린샷 첨부(선택, 3장까지), "함께 보내는 정보" 펼침(화면 주소, 화면 크기, 브라우저, 테마, 앱 버전 — 무엇이 가는지 그대로 보여 주고 끌 수 있다). 보내면 "#12로 접수했습니다"와 `보기`.
+- **내 제보**(`#/issues`): `열림 / 처리됨` 전환과 건수, 번호·종류·제목·상태 칩·날짜. 상세에서 내용, 처리 내용과 고친 버전, 고치기·지우기·다시 열기.
+- **설정 맨 아래**: `버전 0.7.0 · 0806c27`.
+- 오프라인이면 보내지 않고 "연결되면 다시 보내 주세요"라고 알린다(기기에 저장해 두지 않는다).

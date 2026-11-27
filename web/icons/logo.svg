@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="매매모아">
+  <!-- ㅁㅁ / ㅁㅇ : 매·매·모·아의 첫 닿소리. 동그라미가 옆 네모 둘에 살짝 걸쳐 이어진다. -->
+  <rect width="512" height="512" rx="116" fill="#2b5cf6"/>
+  <g fill="#ffffff">
+    <rect x="96" y="96" width="150" height="150" rx="40"/>
+    <rect x="266" y="96" width="150" height="150" rx="40"/>
+    <rect x="96" y="266" width="150" height="150" rx="40"/>
+  </g>
+  <circle cx="320" cy="320" r="96" fill="#ffc83d"/>
+  <clipPath id="dot"><circle cx="320" cy="320" r="96"/></clipPath>
+  <g clip-path="url(#dot)" fill="#ffe9a8">
+    <rect x="266" y="96" width="150" height="150" rx="40"/>
+    <rect x="96" y="266" width="150" height="150" rx="40"/>
+  </g>
+</svg>
