@@ -19,7 +19,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import library
+from . import auto_trades, library, trade_rows
 from .config import OCR_TIMEOUT_SECONDS
 from .database import Database
 from .ocr import EngineStatus, RecognitionError
@@ -277,16 +277,29 @@ class Analyzer:
             previous = json.loads(row["applied"])
             current = library.current_values(connection, job.seq)
             user_dates = current["dates"] if "dates" not in previous else []
+            dictionary = self._dictionary or default_dictionary()
+            db_names = library.instrument_names(connection)
             suggested = suggest(
-                raw,
-                job.upload_date,
-                dictionary=self._dictionary or default_dictionary(),
-                db_names=library.instrument_names(connection),
-                known_dates=user_dates,
+                raw, job.upload_date, dictionary=dictionary, db_names=db_names, known_dates=user_dates
             )
+            # 체결 내역 화면(제안 유형이나 사용자가 정한 유형이 trade)에서만 거래 행을 읽는다.
+            rows = (
+                trade_rows.read_trades(
+                    suggested["text"],
+                    job.upload_date,
+                    screen_instruments=suggested["instruments"],
+                    dictionary=dictionary,
+                    db_names=db_names,
+                )
+                if "trade" in (suggested["kind"], current["kind"])
+                else []
+            )
+            suggested["trades"] = [{key: value for key, value in row.items() if key != "row_key"} for row in rows]
             changes, applied = decide(current, previous, suggested)
             if changes:
                 library.apply_changes(connection, job.seq, changes)
+            if auto_trades.apply(connection, job.seq, job.asset_id, rows):
+                applied.append("trades")
             connection.execute(
                 "UPDATE asset_analysis SET state = 'done', engine = ?, analyzed_at = ?, error = NULL, "
                 "applied = ?, suggested = ? WHERE asset_seq = ?",

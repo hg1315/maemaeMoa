@@ -92,6 +92,15 @@ CREATE TABLE IF NOT EXISTS asset_analysis (
     suggested TEXT
 );
 CREATE INDEX IF NOT EXISTS asset_analysis_by_state ON asset_analysis (state, queued_seq);
+
+-- 자동 인식이 만든 거래와 그 거래를 읽은 행(row_key: 날짜|구분|순번). 다시 인식할 때 같은 행을 또 만들지 않는다.
+-- 거래 표(trades)는 원장(app/ledger.py)이 만든다. 거래가 지워져도 여기 남은 행은 다음 인식 때 정리된다.
+CREATE TABLE IF NOT EXISTS analysis_trades (
+    asset_seq INTEGER NOT NULL REFERENCES assets(seq) ON DELETE CASCADE,
+    row_key TEXT NOT NULL,
+    trade_id TEXT NOT NULL,
+    PRIMARY KEY (asset_seq, row_key)
+) WITHOUT ROWID;
 """
 
 SCHEMA_VERSION = 2
