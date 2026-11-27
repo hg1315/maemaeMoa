@@ -164,6 +164,65 @@ def parse_changes(payload: Any) -> dict[str, Any]:
     return changes
 
 
+MAX_BULK_IDS = 200
+_BULK_FIELDS = ("ids", "add_tags", "remove_tags", "kind", "status")
+
+
+@dataclass(frozen=True)
+class BulkChange:
+    ids: list[str]
+    add_tags: list[str]
+    remove_tags: list[str]
+    kind: str | None
+    status: str | None
+
+
+def parse_bulk(payload: Any) -> BulkChange:
+    """POST /api/assets/bulk. 검증은 PATCH와 같다. ids를 뺀 필드가 하나 이상 있어야 한다."""
+    if not isinstance(payload, dict):
+        raise invalid("일괄 변경 내용은 JSON 객체로 보내 주세요.")
+    if any(key not in _BULK_FIELDS for key in payload):
+        raise invalid("일괄 변경할 수 없거나 알 수 없는 항목이 들어 있습니다.")
+    ids = payload.get("ids")
+    if not isinstance(ids, list) or not all(isinstance(item, str) and is_storable(item) for item in ids):
+        raise invalid("ids는 사진 id 문자열의 배열이어야 합니다.")
+    ids = list(dict.fromkeys(ids))
+    if not 1 <= len(ids) <= MAX_BULK_IDS:
+        raise invalid(f"한 번에 사진 1~{MAX_BULK_IDS}장을 고를 수 있습니다.")
+    if not any(field in payload for field in _BULK_FIELDS if field != "ids"):
+        raise invalid("바꿀 내용(add_tags, remove_tags, kind, status 중 하나 이상)을 보내 주세요.")
+    add = _parse_names(payload["add_tags"], "tags") if "add_tags" in payload else []
+    remove = _parse_names(payload["remove_tags"], "tags") if "remove_tags" in payload else []
+    if {name_key(name) for name in add} & {name_key(name) for name in remove}:
+        raise invalid("같은 태그를 한 번에 넣고 뺄 수 없습니다.")
+    return BulkChange(
+        ids=ids,
+        add_tags=add,
+        remove_tags=remove,
+        kind=_parse_enum(payload, "kind") if "kind" in payload else None,
+        status=_parse_enum(payload, "status") if "status" in payload else None,
+    )
+
+
+def parse_collection_name(value: Any, label: str) -> str:
+    """내 모음(사진 태그) 이름. 태그와 같은 정규화·길이 규칙."""
+    if not isinstance(value, str) or not is_storable(value):
+        raise invalid(f"{label}을(를) 문자열로 보내 주세요.")
+    name = normalize_name(value)
+    if not name:
+        raise invalid(f"{label}을(를) 입력해 주세요.")
+    if len(name) > MAX_NAME_LENGTH:
+        raise invalid(f"모음 이름은 {MAX_NAME_LENGTH}자까지 입력할 수 있습니다.")
+    return name
+
+
+def parse_fields(payload: Any, fields: tuple[str, ...], what: str) -> dict[str, Any]:
+    """정해진 필드만 있는 JSON 객체인지 확인한다."""
+    if not isinstance(payload, dict) or set(payload) != set(fields):
+        raise invalid(f"{what}은(는) {', '.join(fields)} 항목만 있는 JSON 객체로 보내 주세요.")
+    return payload
+
+
 @dataclass(frozen=True)
 class AssetQuery:
     needle: str | None
