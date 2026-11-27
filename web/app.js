@@ -341,20 +341,22 @@ function openRecordChooser() {
   const titleId = uid('dlg');
   const counts = uploadCounts();
   const left = counts.waiting + counts.uploading;
-  const choice = (iconName, title, sub) =>
+  const choice = (variant, iconName, title, sub) =>
     h(
       'button',
-      { type: 'button', class: 'choice' },
-      h('span', { class: 'choice-icon' }, icon(iconName)),
+      { type: 'button', class: `choice ${variant}` },
+      h('span', { class: 'choice-icon' }, icon(iconName, { size: variant === 'is-main' ? 28 : 22 })),
       h('span', { class: 'choice-title' }, title),
       h('span', { class: 'choice-sub' }, sub),
     );
+  // 이 앱의 주 기능은 캡처 자동 인식이다: 캡처 올리기를 크게 먼저, 직접 입력은 보조로.
   const uploadBtn = choice(
+    'is-main',
     'image',
     '캡처 올리기',
-    left > 0 ? `올리는 중인 사진 ${left}장이 있습니다.` : '체결 내역 캡처를 올리면 날짜·종목과 거래를 자동으로 읽습니다.',
+    left > 0 ? `올리는 중인 사진 ${left}장이 있습니다.` : '올리면 날짜·종목·거래를 자동으로 읽습니다.',
   );
-  const tradeBtn = choice('pen', '거래 직접 입력', '캡처 없이 날짜·종목·수량·금액을 적습니다.');
+  const tradeBtn = choice('is-sub', 'pen', '거래 직접 입력', '캡처 없이 직접 적습니다.');
   const cancelBtn = h('button', { type: 'button', class: 'btn btn-block' }, '닫기');
   const dialog = h(
     'dialog',

@@ -121,6 +121,75 @@ function tidyChips() {
   return row;
 }
 
+/**
+ * 캡처 탭 맨 위: 자동 인식 안 된 캡처(skipped·failed)가 있으면 그 수와 '지금 인식'(POST /api/analysis/run).
+ * 읽는 중이면 '읽는 중 N장'. 서버가 아직 이 기능을 모르면(unrecognized 없음, run 404) 카드를 숨긴다.
+ */
+function recognizeCard() {
+  const title = h('p', { class: 'rec-title', role: 'status' });
+  const sub = h('p', { class: 'hint' });
+  const runBtn = h('button', { type: 'button', class: 'btn btn-small btn-primary rec-run' }, icon('refresh', { size: 18 }), '지금 인식');
+  const card = h('section', { class: 'card rec-card', 'aria-label': '자동 인식', hidden: true }, h('div', { class: 'rec-text' }, title, sub), runBtn);
+
+  function showBusy(n) {
+    card.hidden = false;
+    card.classList.add('is-busy');
+    title.textContent = `읽는 중 ${groupDigits(n)}장`;
+    sub.textContent = '다 읽으면 이 화면이 저절로 새로 고쳐집니다.';
+    runBtn.hidden = true;
+  }
+
+  function paint(status) {
+    if (!status || typeof status !== 'object') {
+      card.hidden = true;
+      return;
+    }
+    const pending = Number.isInteger(status.pending) && status.pending > 0 ? status.pending : 0;
+    const left = Number.isInteger(status.unrecognized) && status.unrecognized > 0 ? status.unrecognized : 0;
+    if (pending > 0) {
+      showBusy(pending);
+      return;
+    }
+    card.classList.remove('is-busy');
+    if (!left) {
+      card.hidden = true;
+      return;
+    }
+    card.hidden = false;
+    title.textContent = `자동 인식 안 된 캡처 ${groupDigits(left)}장`;
+    if (status.enabled === false) {
+      sub.textContent = status.reason ? `지금은 자동 인식을 쓸 수 없습니다. ${status.reason}` : '지금은 자동 인식을 쓸 수 없습니다.';
+      runBtn.hidden = true;
+    } else {
+      sub.textContent = '예전에 올렸거나 인식이 꺼져 있을 때 올린 캡처입니다. 한 번에 읽힐 수 있습니다.';
+      runBtn.hidden = false;
+      runBtn.disabled = false;
+    }
+  }
+
+  runBtn.addEventListener('click', async () => {
+    runBtn.disabled = true;
+    try {
+      const res = await api.runAnalysis('unrecognized');
+      const n = Number.isInteger(res.queued) ? res.queued : 0;
+      toast(n > 0 ? `캡처 ${groupDigits(n)}장을 읽기 시작했습니다.` : '새로 읽을 캡처가 없습니다.');
+      if (n > 0) showBusy(n);
+      else card.hidden = true;
+      bumpData(); // 인식 대기를 지켜보기 시작한다(끝나면 화면을 다시 읽는다)
+    } catch (err) {
+      if (err.status === 404) {
+        card.hidden = true; // 서버에 아직 없는 기능
+        return;
+      }
+      runBtn.disabled = false;
+      toast(err.status === 409 ? `지금은 자동 인식을 쓸 수 없습니다. ${err.message}` : err.message);
+    }
+  });
+
+  api.analysisStatus().then(paint, () => paint(null));
+  return card;
+}
+
 function emptyBox(title, text, ...actions) {
   return h(
     'div',
@@ -148,6 +217,7 @@ function selectionUi(getGrid, { collectionTag = null } = {}) {
     act('folderPlus', '모음에 추가', () => withIds((ids) => openCollectionPicker({ ids, onDone: finish }))),
     act('kind', '유형', () => withIds((ids) => openKindPicker({ ids, onDone: finish }))),
     act('checkCircle', '확인', () => withIds(confirmMany)),
+    act('refresh', '다시 인식', () => withIds(analyzeMany)),
   ];
   if (collectionTag) actions.push(act('close', '빼기', () => withIds(removeMany)));
   actions.push(act('trash', '삭제', () => withIds(deleteMany), true));
@@ -193,6 +263,32 @@ function selectionUi(getGrid, { collectionTag = null } = {}) {
     } catch (err) {
       toast(err.message);
     }
+  }
+
+  // 다시 인식: 일괄 API가 없어 한 장씩 요청한다(POST /api/assets/{id}/analyze). 인식을 못 쓰면(409) 멈춘다.
+  async function analyzeMany(ids) {
+    for (const b of actions) b.disabled = true;
+    let queued = 0;
+    let failed = 0;
+    let stop = null;
+    for (const id of ids) {
+      count.textContent = `인식 요청 중 ${groupDigits(queued + failed + 1)}/${groupDigits(ids.length)}`;
+      try {
+        await api.analyze(id);
+        queued += 1;
+      } catch (err) {
+        if (err.status === 409 || err.status === 401) {
+          stop = err;
+          break;
+        }
+        failed += 1;
+      }
+    }
+    bumpData(); // 인식 대기를 지켜보기 시작한다
+    if (stop && stop.status === 409) toast(`지금은 자동 인식을 쓸 수 없습니다. ${stop.message}`);
+    else if (failed) toast(`${groupDigits(queued)}장을 다시 읽기 시작했고 ${groupDigits(failed)}장은 요청하지 못했습니다.`);
+    else toast(`고른 ${groupDigits(queued)}장을 다시 읽기 시작했습니다.`);
+    finish();
   }
 
   async function removeMany(ids) {
@@ -339,6 +435,7 @@ async function renderAll(container, route, ctx) {
       'section',
       { class: 'view captures' },
       h('header', { class: 'view-head' }, h('h1', { class: 'view-title' }, '캡처'), h('div', { class: 'head-actions' }, sel.startBtn)),
+      recognizeCard(),
       h('div', { class: 'cap-tools' }, searchForm(f.q, (q) => ctx.go(capturesHash({ ...f, q }))), modeSwitch('all'), tidyChips(), filters),
       h('div', { class: 'cond-line' }, countLine, clearBtn),
       grid.el,
@@ -375,6 +472,7 @@ async function renderCollections(container, ctx) {
       'section',
       { class: 'view captures' },
       h('header', { class: 'view-head' }, h('h1', { class: 'view-title' }, '캡처')),
+      recognizeCard(),
       h('div', { class: 'cap-tools' }, searchForm('', (q) => ctx.go(capturesHash({ q }))), modeSwitch('collections')),
       body,
     ),

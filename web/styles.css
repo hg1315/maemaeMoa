@@ -1216,6 +1216,113 @@ textarea.input {
   font-size: var(--fs-sm);
 }
 
+/* + 선택 창: 캡처 올리기(주 기능)는 크게, 직접 입력은 작게 */
+.choice.is-main {
+  grid-template-columns: 56px minmax(0, 1fr);
+  min-height: 96px;
+  padding: var(--s4);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.choice.is-main .choice-icon {
+  width: 56px;
+  height: 56px;
+  background: rgba(255, 255, 255, 0.18);
+  color: var(--on-accent);
+}
+
+.choice.is-main .choice-title {
+  font-size: var(--fs-lg);
+}
+
+.choice.is-main .choice-sub {
+  color: var(--on-accent);
+}
+
+.choice.is-sub {
+  min-height: 60px;
+  padding: var(--s2) var(--s4);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.choice.is-sub .choice-icon {
+  width: 40px;
+  height: 40px;
+  background: var(--fill);
+  color: var(--text-2);
+}
+
+.choice.is-sub {
+  grid-template-columns: 40px minmax(0, 1fr);
+}
+
+/* 확인 전 안내의 두 단추(보조 + 주) */
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s2);
+  margin-left: auto;
+}
+
+.notice-row .notice-actions .btn-quiet {
+  background: transparent;
+  color: var(--warn);
+}
+
+.notice-row .notice-actions .btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* 캡처가 없을 때 홈 맨 위 */
+.first-capture {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s3);
+}
+
+.first-capture .btn {
+  grid-column: 1 / -1;
+}
+
+.first-capture-text {
+  display: grid;
+  gap: var(--s1);
+}
+
+/* 캡처 탭 맨 위: 자동 인식 안 된 캡처 */
+.rec-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s4);
+  background: var(--accent-soft);
+}
+
+.rec-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rec-title {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.rec-card.is-busy .rec-title {
+  color: var(--accent);
+}
+
+.rec-run {
+  gap: var(--s1);
+}
+
 /* 확대 보기 */
 .viewer {
   position: fixed;
