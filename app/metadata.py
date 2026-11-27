@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from .config import DEFAULT_LIMIT, MAX_LIMIT
@@ -162,6 +163,46 @@ def parse_changes(payload: Any) -> dict[str, Any]:
         else:
             changes[field] = _parse_names(payload[field], field)
     return changes
+
+
+ORIGIN_KEYS = ("app", "captured_at", "path")
+ORIGIN_VALUE_MAX = 200
+_ISO_DATETIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:?[0-9]{2})?)?")
+
+
+def parse_origin(text: str | None) -> dict[str, str] | None:
+    """업로드의 origin 필드(JSON 문자열): {app, captured_at, path}. 비었으면 None.
+
+    captured_at은 스크린샷을 찍은 시각일 뿐 기록 날짜가 아니다(dates에 넣지 않는다)."""
+    if text is None or not text.strip():
+        return None
+    try:
+        payload = json.loads(text)
+    except (ValueError, RecursionError):
+        raise invalid("origin은 올바른 JSON 문자열이어야 합니다.") from None
+    if not isinstance(payload, dict):
+        raise invalid("origin은 JSON 객체여야 합니다.")
+    if any(key not in ORIGIN_KEYS for key in payload):
+        raise invalid(f"origin에는 {', '.join(ORIGIN_KEYS)}만 넣을 수 있습니다.")
+    origin: dict[str, str] = {}
+    for key in ORIGIN_KEYS:
+        if key not in payload:
+            continue
+        value = payload[key]
+        if not isinstance(value, str) or not is_storable(value):
+            raise invalid("origin의 값은 문자열이어야 합니다.")
+        if len(value) > ORIGIN_VALUE_MAX:
+            raise invalid(f"origin의 값은 {ORIGIN_VALUE_MAX}자까지입니다.")
+        origin[key] = value
+    captured = origin.get("captured_at")
+    if captured is not None:
+        try:
+            if not _ISO_DATETIME.fullmatch(captured):
+                raise ValueError
+            datetime.fromisoformat(captured)
+        except ValueError:
+            raise invalid("origin.captured_at은 ISO 8601 날짜·시각이어야 합니다(예: 2026-11-28T02:15:00+09:00).") from None
+    return origin
 
 
 MAX_BULK_IDS = 200

@@ -12,7 +12,7 @@ import time
 from collections import deque
 from urllib.parse import urlsplit
 
-from .config import normalize_origin
+from .config import SESSION_COOKIE, normalize_origin
 
 _SCRYPT_N = 2**15
 _SCRYPT_R = 8
@@ -75,6 +75,16 @@ def new_session_token() -> str:
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def session_cookie(token: str, max_age: int, secure: bool) -> str:
+    """세션 쿠키 헤더 값: HttpOnly, SameSite=Strict, Path=/ (로그인과 기기 세션 교환이 함께 쓴다)."""
+    parts = [f"{SESSION_COOKIE}={token}", "HttpOnly", f"Max-Age={max_age}", "Path=/", "SameSite=Strict"]
+    if max_age <= 0:
+        parts.append("Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    if secure:
+        parts.append("Secure")
+    return "; ".join(parts)
 
 
 class LoginLimiter:

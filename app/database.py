@@ -132,6 +132,25 @@ CREATE TABLE IF NOT EXISTS issue_attachments (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS issue_attachments_by_issue ON issue_attachments (issue_id, created_at);
+
+-- 기기 연결(안드로이드 앱). 토큰은 해시만 저장한다. 비밀번호를 바꾸면 행을 모두 지운다.
+CREATE TABLE IF NOT EXISTS devices (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
+);
+-- 올린 곳 기록. device는 올릴 때의 기기 이름(기기를 지워도 남는다), device_id는 그 기기가 올린 사진을 가리는 데 쓴다.
+CREATE TABLE IF NOT EXISTS asset_origins (
+    asset_seq INTEGER PRIMARY KEY REFERENCES assets(seq) ON DELETE CASCADE,
+    device_id TEXT REFERENCES devices(id) ON DELETE SET NULL,
+    device TEXT,
+    app TEXT,
+    captured_at TEXT,
+    path TEXT
+);
+CREATE INDEX IF NOT EXISTS asset_origins_by_device ON asset_origins (device_id);
 """
 
 SCHEMA_VERSION = 2

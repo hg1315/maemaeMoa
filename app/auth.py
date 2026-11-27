@@ -114,7 +114,10 @@ class AuthService:
             token = self._open_session(connection, 1)
         return username, token
 
-    def login(self, payload: Any, ip: str) -> tuple[str, str]:
+    def check_credentials(self, payload: Any, ip: str) -> tuple[int, str]:
+        """사용자명·비밀번호를 확인한다(로그인과 기기 연결이 함께 쓴다). (사용자 id, 사용자명).
+
+        시도 제한은 IP별로 하나의 기록을 쓴다. 로그인과 기기 연결을 번갈아 쳐도 한도는 늘지 않는다."""
         username, password = _credentials(payload)
         wait = self._limiter.begin(ip)
         if wait is not None:
@@ -132,7 +135,20 @@ class AuthService:
             self._limiter.finish(ip, outcome)
         if not outcome:
             raise ApiError(401, LOGIN_FAILED)
+        return owner["id"], owner["username"]
+
+    def login(self, payload: Any, ip: str) -> tuple[str, str]:
+        user_id, username = self.check_credentials(payload, ip)
         with self._database.write() as connection:
+            token = self._open_session(connection, user_id)
+        return username, token
+
+    def open_owner_session(self) -> tuple[str, str]:
+        """기기 토큰으로 받은 요청이 웹 화면용 세션을 얻는다(세션 규칙은 로그인과 같다)."""
+        with self._database.write() as connection:
+            owner = connection.execute("SELECT id, username FROM users").fetchone()
+            if owner is None:
+                raise ApiError(401, "로그인이 필요합니다.")
             token = self._open_session(connection, owner["id"])
         return owner["username"], token
 
@@ -180,6 +196,8 @@ class AuthService:
                 raise ApiError(401, "로그인이 필요합니다.")
             connection.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, owner["id"]))
             connection.execute("DELETE FROM sessions WHERE token_hash <> ?", (session.token_hash,))
+            # 비밀번호를 바꾸면 기기 토큰도 모두 폐기한다(앱은 다시 연결해야 한다).
+            connection.execute("DELETE FROM devices")
 
     def logout(self, session: Session) -> None:
         with self._database.write() as connection:
