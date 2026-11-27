@@ -4146,24 +4146,6 @@ body:not(.is-sub-screen) .content .view-head {
   --map-on-none: var(--map-paper);
 }
 
-.map-controls {
-  display: grid;
-  gap: var(--s2);
-}
-
-.map-control {
-  display: grid;
-  grid-template-columns: 2.5em minmax(0, 1fr);
-  align-items: center;
-  gap: var(--s2);
-}
-
-.map-control-label {
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  font-weight: 700;
-}
-
 .map-card {
   display: grid;
   gap: var(--s3);
@@ -4450,5 +4432,58 @@ body:not(.is-sub-screen) .content .view-head {
   align-items: center;
   min-height: 44px;
   font-weight: 700;
+  cursor: pointer;
+}
+
+/* 지도 위 한 줄 칩(기간·크기·색). 누르면 기기의 고르는 메뉴가 뜬다. 글자 16px(아이폰 확대 방지). */
+.map-chips {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s2);
+}
+
+/* 400px 미만에서는 세 칩의 이름(16px)이 한 줄에 다 들어가지 않는다. 자르지 않고 두 줄로 놓는다. */
+@media (max-width: 399px) {
+  .map-chips {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .map-chip:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.map-chip {
+  position: relative;
+  min-width: 0;
+}
+
+.map-chip::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+.map-chip-select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 32px 0 var(--s3);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--seg-bg);
+  color: var(--text);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   cursor: pointer;
 }
