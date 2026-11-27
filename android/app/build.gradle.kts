@@ -41,6 +41,13 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Robolectric(JVM에서 도는 안드로이드 흉내)이 합쳐진 매니페스트와 리소스를 읽게 한다.
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // 메모리가 빠듯한 PC: 시험 JVM도 768MB, 한 번에 하나.
+            it.maxHeapSize = "768m"
+            it.maxParallelForks = 1
+        }
     }
 }
 
@@ -57,4 +64,7 @@ dependencies {
     implementation("androidx.core:core:1.15.0")
     implementation("androidx.work:work-runtime:2.9.1")
     testImplementation("junit:junit:4.13.2")
+    // 기기 없이 화면·WebView·MediaStore·알림·WorkManager를 확인한다(시험에만 쓴다. APK에는 들어가지 않는다).
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.work:work-testing:2.9.1")
 }

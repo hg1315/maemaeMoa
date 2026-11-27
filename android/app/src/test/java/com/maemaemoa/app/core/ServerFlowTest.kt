@@ -39,6 +39,7 @@ class ServerFlowTest {
         // 틀린 비밀번호는 로그인과 같은 401(한국어 문장).
         val wrong = runCatching { MoaApi(origin).pair(username, "wrong-$password", "시험 폰") }.exceptionOrNull()
         assertTrue("$wrong", wrong is ApiException && wrong.status == 401 && Regex("[가-힣]").containsMatchIn(wrong.detail))
+        assertFalse("서버의 문장이어야 한다(앱의 일반 문구가 아니라): ${(wrong as ApiException).detail}", wrong.detail.contains("HTTP"))
 
         val paired = MoaApi(origin).pair(username, password, "시험 폰")
         assertTrue(paired.token.length >= 43)
