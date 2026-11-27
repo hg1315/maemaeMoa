@@ -255,6 +255,31 @@ CPU: Tesseract 하나가 2코어 중 하나를 인식 시간 내내 쓴다. 스�
 
   `--hash` 없이는 크기만 비교하므로 크기가 같은 내용 손상은 잡지 못한다. 복구 연습에서는 `--hash`를 쓴다.
 
+- **앱에서 받은 전체 백업 zip으로 복원**(설정 화면의 `전체 백업 받기`, `GET /api/export/backup`): Hyper Backup 없이 zip 하나만 있을 때, 또는 PC와 NAS 사이에 옮길 때 쓴다.
+  - zip 안은 데이터 폴더와 같은 모양이다: `moa.sqlite3`(백업 API로 만든 한 시점의 사본, 무결성 검사 통과), `originals/`, `thumbnails/`, 그리고 백업 당시 이미 없던 파일이 있으면 그 이름을 적은 `missing-files.txt`. 계정의 비밀번호 해시도 들어 있으므로 **복원하면 백업 당시의 계정·비밀번호로 돌아간다.** zip은 데이터와 같은 수준으로 보관한다.
+  - 백업 이후에 올린 사진·고친 거래는 복원하면 사라진다. 지금 데이터가 살아 있으면 먼저 지금 상태의 zip을 한 번 더 받아 둔다.
+
+  1. **서버를 멈춘다.** NAS: `/volume1/docker/maemae-moa/`에서 `sudo docker-compose stop`(없으면 `sudo docker stop maemae-moa`). PC: `start.ps1` 창에서 Ctrl+C. 서버가 도는 중에 DB를 바꾸면 깨진다.
+  2. **지금 데이터 폴더를 옆으로 옮긴다.** 덮어쓰지 않고 이름을 바꿔 남겨 둔다(예: `data` → `data-before-restore-20261128`). 복원이 확인되면 나중에 지운다. 그리고 같은 이름의 빈 `data` 폴더를 만든다. 빈 폴더에 풀어야 백업 이후에 생긴 파일이 섞이지 않는다.
+  3. **zip을 빈 데이터 폴더에 푼다.** 폴더 바로 아래에 `moa.sqlite3`, `originals\`, `thumbnails\`가 오게 한다(한 단계 더 들어간 폴더가 생기면 안쪽 내용을 위로 올린다).
+     - PC:
+
+       ```powershell
+       Expand-Archive -Path <받은 zip> -DestinationPath <data 폴더>
+       ```
+
+     - NAS: File Station에서 zip을 `maemae-moa/data`에 올리고 압축 풀기를 쓰거나, SSH에서 `7z x <zip> -o/volume1/maemae-moa/data`를 실행한다 [미확인: DSM 7.1.1에서 File Station의 압축 풀기 메뉴 이름과 `7z` 포함 여부].
+  4. **남은 저널·WAL 파일을 지운다.** 데이터 폴더에 `moa.sqlite3-journal`, `moa.sqlite3-wal`, `moa.sqlite3-shm`이 있으면 지운다. zip에는 들어 있지 않지만, 빈 폴더가 아닌 곳에 풀었다면 이전 DB의 것이 남아 있을 수 있다. 남겨 두면 SQLite가 복원한 DB에 다른 DB의 기록을 덧대어 깨뜨린다 [공식 7]. `missing-files.txt`는 앱이 읽지 않으니 확인용으로 두어도 된다.
+  5. **NAS에서는 소유자를 컨테이너 계정으로 맞춘다.** 압축을 푼 계정이 파일의 주인이 되므로 컨테이너 UID가 쓰지 못할 수 있다. `.env`의 `MOA_UID`·`MOA_GID`로 `sudo chown -R <UID>:<GID> /volume1/maemae-moa/data` [추정: 공유 폴더 ACL만으로 충분한지는 9절 7단계의 쓰기 시험처럼 확인한다].
+  6. **기록과 파일을 대조한다**(PC에서, 또는 NAS의 데이터 폴더를 PC로 가져와서). `missing-files.txt`에 적힌 파일은 백업 당시에 이미 없던 것이라 여기서도 빠졌다고 나온다.
+
+     ```powershell
+     .\.venv\Scripts\python.exe deploy\backup_db.py verify --data <data 폴더> --hash
+     ```
+
+  7. **서버를 시작한다.** NAS: `sudo docker-compose up -d`(또는 `sudo docker start maemae-moa`). PC: `$env:MOA_DATA_DIR`을 그 폴더로 두고 `.\start.ps1`.
+  8. **확인한다.** 백업 당시의 계정·비밀번호로 로그인하고, 대시보드 거래 수와 `/api/stats`의 사진 수가 백업 시점과 같은지, 사진 몇 장의 원본(확대)이 열리는지, 사진 한 장을 올려 쓰기가 되는지 본다. 이상하면 서버를 멈추고 2에서 옮겨 둔 폴더를 `data`로 되돌린다.
+
 ## 8. 업데이트와 되돌리기
 
 1. 업데이트 전에 DB 스냅샷을 만들고(7절 명령) `/api/stats` 숫자를 적어 둔다.
