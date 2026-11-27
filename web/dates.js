@@ -81,6 +81,12 @@ function fromDays(days) {
   return { y, m, d };
 }
 
+/** 'YYYY-MM-DD' → 1970-01-01부터의 일수(차트의 시간 축용). 잘못된 값이면 null. */
+export function dayNumber(dateStr) {
+  const p = parseYmd(dateStr);
+  return p ? toDays(p.y, p.m, p.d) : null;
+}
+
 /** 0=일요일 … 6=토요일 */
 export function weekday(y, m, d) {
   // 1970-01-01(0일째)은 목요일(4)

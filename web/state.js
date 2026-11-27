@@ -66,6 +66,23 @@ export function getDashboard(query) {
   return cached(key, () => api.dashboard(query), FRESH_MS);
 }
 
+/** 거래 통계. query: {from, to, scope} */
+export function getTradeStats(query) {
+  const key = `tstats:${query.from || ''}:${query.to || ''}:${query.scope || 'all'}`;
+  return cached(key, () => api.tradeStats(query), FRESH_MS);
+}
+
+/** 보유 추정. query: {scope, as_of} */
+export function getHoldings(query = {}) {
+  const key = `holdings:${query.scope || 'all'}:${query.as_of || ''}`;
+  return cached(key, () => api.holdings(query), FRESH_MS);
+}
+
+/** 거래 태그 목록(많이 쓴 순). */
+export function getTradeTags() {
+  return cached('trade-tags', async () => itemsOf(await api.tradeTags()), FRESH_MS);
+}
+
 export function getCalendar(month, basis) {
   return cached(
     `calendar:${basis}:${month}`,

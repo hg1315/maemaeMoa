@@ -1,8 +1,14 @@
 /* 매매모아 — 휴대폰(360px) 기준. 넓은 화면(900px 이상)은 아래쪽 미디어 쿼리에서 사이드바로 바꾼다.
-   규칙: 조작 대상 44px 이상, 입력·선택·텍스트영역 글자 16px 이상, safe-area 여백, 가로 스크롤 없음. */
+   규칙: 조작 대상 44px 이상, 입력·선택·텍스트영역 글자 16px 이상, safe-area 여백, 가로 스크롤 없음.
+   테마: 색은 모두 아래 변수다. 기본은 시스템 설정(prefers-color-scheme)을 따르고,
+   설정 화면에서 고르면 <html data-theme="light|dark">가 시스템 설정보다 앞선다.
+   이익 빨강(--buy)·손실 파랑(--sell) 글자는 두 테마 모두 바탕과 4.5:1 이상. 차트 막대는 --chart-plus/--chart-minus. */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+  --chart-plus: #c22525;
+  --chart-minus: #1553b8;
+  --chart-line: #15181c;
   --bg: #f3f4f6;
   --surface: #ffffff;
   --surface-2: #eceef2;
@@ -29,8 +35,10 @@
   --font: system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
 }
 
+/* 어두운 테마: 시스템이 어둡고 '밝게'를 고르지 않았을 때 */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --bg: #0f1216;
     --surface: #171a1f;
     --surface-2: #21262d;
@@ -50,7 +58,37 @@
     --buy-soft: #3b1f1e;
     --sell-soft: #1a2944;
     --mark: #6b5a12;
+    --chart-plus: #ec6158;
+    --chart-minus: #5a8ff0;
+    --chart-line: #e8eaed;
   }
+}
+
+/* 어두운 테마: '어둡게'를 골랐을 때(위와 같은 값) */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --surface: #171a1f;
+  --surface-2: #21262d;
+  --border: #303741;
+  --text: #e8eaed;
+  --muted: #9ba4b0;
+  --accent: #72a6ff;
+  --accent-text: #0a1222;
+  --accent-soft: #1a2a47;
+  --danger: #ff8078;
+  --warn: #f1b54f;
+  --warn-soft: #3a2c10;
+  --ok: #62d18d;
+  --ok-soft: #163324;
+  --buy: #ff8078;
+  --sell: #72a6ff;
+  --buy-soft: #3b1f1e;
+  --sell-soft: #1a2944;
+  --mark: #6b5a12;
+  --chart-plus: #ec6158;
+  --chart-minus: #5a8ff0;
+  --chart-line: #e8eaed;
 }
 
 /* ---------- 기본 ---------- */
@@ -1740,15 +1778,73 @@ textarea.input {
 }
 
 .bar-buy,
-.swatch-buy {
-  fill: var(--buy);
-  background: var(--buy);
+.swatch-buy,
+.bar-plus {
+  fill: var(--chart-plus);
+  background: var(--chart-plus);
 }
 
 .bar-sell,
-.swatch-sell {
-  fill: var(--sell);
-  background: var(--sell);
+.swatch-sell,
+.bar-minus {
+  fill: var(--chart-minus);
+  background: var(--chart-minus);
+}
+
+/* 누적 손익 곡선·요일 막대 */
+.chart-touch {
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+
+.chart-zero {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.chart-line {
+  fill: none;
+  stroke: var(--chart-line);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart-end {
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.chart-end.end-plus {
+  fill: var(--chart-plus);
+}
+
+.chart-end.end-minus {
+  fill: var(--chart-minus);
+}
+
+.chart-guide {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+
+.chart-dot {
+  fill: var(--surface);
+  stroke: var(--chart-line);
+  stroke-width: 2;
+}
+
+.chart-hit {
+  fill: transparent;
+  cursor: pointer;
+}
+
+.chart-readout {
+  min-height: 21px;
+  color: var(--text);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
 }
 
 .chart-label {
@@ -2181,6 +2277,157 @@ textarea.input {
   margin-bottom: 0;
 }
 
+/* 대시보드 보기 전환, 통계, 보유 */
+.segmented-fill.seg-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.dash-views .seg-btn {
+  font-size: 15px;
+}
+
+.scope-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scope-line .hint {
+  flex: 1 1 160px;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.stat-tile {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.stat-label {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.stat-value {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.stat-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.best-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.best-row .row-sub {
+  grid-column: 1;
+}
+
+.best-value {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  font-weight: 700;
+  text-align: right;
+}
+
+.hold-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.hold {
+  display: grid;
+  gap: 4px;
+  padding: 4px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.hold-kv {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  font-size: 15px;
+}
+
+.hold-kv dd {
+  font-weight: 700;
+}
+
+.hold-issues {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.hold-closed[open] .hold-list {
+  margin-top: 4px;
+}
+
+/* 설정 */
+.settings-card {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+
+.settings-card > .segmented,
+.settings-card > .form,
+.settings-card > .notice,
+.settings-card .import-result {
+  justify-self: stretch;
+}
+
+.settings-card .section-title {
+  margin-bottom: 0;
+}
+
+.settings-card .form {
+  width: 100%;
+}
+
+.import-result {
+  display: grid;
+  gap: 8px;
+}
+
+.import-result:empty {
+  display: none;
+}
+
+.settings-text {
+  display: none;
+}
+
+#settings-link[aria-current="page"] {
+  color: var(--accent);
+}
+
 /* 휴대폰: 시트를 화면 아래에 붙인다 */
 @media (max-width: 599px) {
   .dialog-sheet {
@@ -2261,6 +2508,10 @@ textarea.input {
     column-gap: 24px;
   }
 
+  .stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .summary .sum-row:nth-last-child(2) {
     border-bottom: 0;
     padding-bottom: 0;
@@ -2337,6 +2588,10 @@ textarea.input {
 
   .topbar-actions .btn {
     justify-content: flex-start;
+  }
+
+  .settings-text {
+    display: inline;
   }
 
   .user-label {
