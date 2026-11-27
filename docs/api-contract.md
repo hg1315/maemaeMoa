@@ -328,15 +328,15 @@
   - 저장되는 거래는 `source: manual`, `asset_id: null`. 검증 규칙은 `POST /api/trades`와 같다. 숫자의 천 단위 쉼표(`"1,200"`)는 받고 소수점은 받지 않는다.
   - 줄 단위 오류는 200에 `errors`로 준다(`field`는 CSV 열 이름). 인코딩·머리글 오류와 알 수 없는 열은 422, 1MB(1,000,000바이트)·5000행 초과는 413.
   - 알려진 한계: 원래 `'=`로 시작하던 메모는 왕복하면 앞의 `'`가 떨어진다.
-- `GET /api/export/backup` → 전체 백업 zip(`application/zip`): DB의 일관된 사본과 원본·썸네일 파일. 계정의 비밀번호 해시가 들어 있으므로 화면에서 "안전한 곳에만 보관"이라고 알린다. 복원은 서버를 멈추고 파일을 풀어 넣는 수동 절차(`docs/nas-deploy.md`)다.
+- `GET /api/export/backup` → 전체 백업 zip(`application/zip`, 파일 이름 `maemae-moa-backup-YYYYMMDD-HHMM.zip`): DB의 일관된 사본과 원본·썸네일 파일. 안의 모양은 데이터 폴더와 같다(`moa.sqlite3`, `originals/`, `thumbnails/`, 빠진 파일이 있으면 `missing-files.txt`). 계정의 비밀번호 해시가 들어 있으므로 화면에서 "안전한 곳에만 보관"이라고 알린다. 복원은 서버를 멈추고 파일을 풀어 넣는 수동 절차(`docs/nas-deploy.md`)다.
 
 ### 계정
 
-- `POST /api/auth/password` JSON `{current_password, new_password}` → `{ok: true}`. 현재 비밀번호가 틀리면 401, 새 비밀번호는 가입과 같은 규칙. 성공하면 다른 세션은 모두 끊고 지금 세션만 남긴다.
+- `POST /api/auth/password` JSON `{current_password, new_password}` → `{ok: true}`. 현재 비밀번호가 틀리면 401, 새 비밀번호는 가입과 같은 규칙. 성공하면 다른 세션은 모두 끊고 지금 세션만 남긴다. 현재 비밀번호가 틀린 401은 세션 만료가 아니므로 화면은 로그인 화면으로 보내지 않고 칸 옆에 "현재 비밀번호가 올바르지 않습니다."를 보여 준다. 실패 횟수는 로그인 시도와 함께 세고, 넘으면 429와 `Retry-After`.
 
 ### 설치(PWA)·테마
 
-- `GET /manifest.webmanifest`(이름 `매매모아`, `display: standalone`, 아이콘 192·512 PNG와 maskable), `GET /sw.js`(범위 `/`). 서비스 워커는 **앱 껍데기(HTML·CSS·JS·아이콘)만** 캐시한다. `/api/`와 `/media/`는 절대 캐시하지 않는다(금융 정보가 기기 캐시에 남지 않게). 오프라인이면 "서버에 연결할 수 없습니다" 화면.
+- `GET /manifest.webmanifest`(이름 `매매모아`, `display: standalone`, 아이콘 192·512 PNG와 maskable), `GET /sw.js`(범위 `/`). 서비스 워커는 **앱 껍데기(HTML·CSS·JS·아이콘)만** 캐시한다. `/api/` 아래(JSON과 캡처 이미지 모두)는 절대 캐시하지 않는다(금융 정보가 서비스 워커 캐시에 남지 않게). 아이콘은 `/static/` 아래 경로로 적는다. `/favicon.ico`, `/apple-touch-icon.png`도 `web/`에 파일이 있으면 제공한다. CSP는 그대로다(`default-src 'self'`가 같은 출처의 manifest와 서비스 워커를 허용한다). 캡처 이미지의 브라우저 HTTP 캐시(`private, max-age=604800, immutable`)는 "HTTP 공통" 절대로 유지한다. 오프라인이면 "서버에 연결할 수 없습니다" 화면.
 - 다크 모드: `prefers-color-scheme`를 따르고 설정에서 `시스템/밝게/어둡게`를 고를 수 있다(기기에만 저장). 이익 빨강·손실 파랑은 두 테마 모두 대비 4.5:1 이상.
 
 ### 화면
