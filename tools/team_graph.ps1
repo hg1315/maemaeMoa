@@ -97,6 +97,7 @@ $script:HistorySaved = [long]0
 $script:WorkSeconds = [double]0
 $script:WorkTick = $null
 $script:WorkSaved = [datetime]::MinValue
+$script:WorkShown = [double]0
 $script:Git = @{}
 $script:Commits = @()
 $script:Progress = $null
@@ -531,9 +532,17 @@ function Draw-Scene {
     $x += (Get-TextWidth $L.title) + 1
     Put 1 $x $g.Mid $col.Dim
     Put 1 ($x + 2) $L.team $col.Lead
-    $clock = Format-Clock $script:WorkSeconds
+    # The total is added up once per agent poll; between polls the display runs on from the last poll
+    # so the seconds tick evenly instead of jumping two or three at a time.
+    $shownSeconds = $script:WorkSeconds
     $clockColor = $col.Gray
-    if (Test-TeamWorking) { $clockColor = $Bold + $col.White }
+    if (Test-TeamWorking) {
+        $clockColor = $col.White
+        if ($null -ne $script:WorkTick) { $shownSeconds += [Math]::Min(((Get-Date) - $script:WorkTick).TotalSeconds, 60) }
+    }
+    if ($shownSeconds -lt $script:WorkShown) { $shownSeconds = $script:WorkShown }
+    $script:WorkShown = $shownSeconds
+    $clock = Format-Clock $shownSeconds
     PutRight 1 ($w - 3) $clock $clockColor
     $workedRight = $w - 3 - (Get-TextWidth $clock) - 1
     if (($workedRight - (Get-TextWidth $L.worked)) -gt ($x + 2 + (Get-TextWidth $L.team) + 1)) { PutRight 1 $workedRight $L.worked $col.Dim }
