@@ -213,15 +213,22 @@ def update_asset(connection: sqlite3.Connection, asset_id: str, changes: dict[st
     if row is None:
         return None
     apply_changes(connection, row["seq"], changes)
-    analysis = connection.execute("SELECT applied FROM asset_analysis WHERE asset_seq = ?", (row["seq"],)).fetchone()
-    if analysis is not None:
-        applied = json.loads(analysis["applied"])
-        remaining = [field for field in applied if field not in changes]
-        if remaining != applied:
-            connection.execute(
-                "UPDATE asset_analysis SET applied = ? WHERE asset_seq = ?", (json.dumps(remaining), row["seq"])
-            )
+    drop_applied(connection, row["seq"], changes)
     return get_asset(connection, asset_id)
+
+
+def drop_applied(connection: sqlite3.Connection, seq: int, fields: Iterable[str]) -> bool:
+    """사용자가 정한 필드를 자동 반영 표시(analysis.applied)에서 뺀다. 뺀 것이 있으면 True."""
+    analysis = connection.execute("SELECT applied FROM asset_analysis WHERE asset_seq = ?", (seq,)).fetchone()
+    if analysis is None:
+        return False
+    fields = set(fields)
+    applied = json.loads(analysis["applied"])
+    remaining = [field for field in applied if field not in fields]
+    if remaining == applied:
+        return False
+    connection.execute("UPDATE asset_analysis SET applied = ? WHERE asset_seq = ?", (json.dumps(remaining), seq))
+    return True
 
 
 def current_values(connection: sqlite3.Connection, seq: int) -> dict[str, Any]:

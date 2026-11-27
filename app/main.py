@@ -23,12 +23,21 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
-from . import images, ledger, library
+from . import collections_api, images, ledger, library
 from . import account, backup, pwa
 from .config import IMAGE_CACHE_CONTROL, MAX_JSON_BYTES, SESSION_COOKIE, SESSION_SECONDS, WEB_DIR
 from .errors import ApiError, install_error_handlers
 from .guard import SESSION_SCOPE_KEY, GuardMiddleware
-from .metadata import invalid, parse_asset_query, parse_basis, parse_changes, parse_month
+from .metadata import (
+    invalid,
+    parse_asset_query,
+    parse_basis,
+    parse_bulk,
+    parse_changes,
+    parse_collection_name,
+    parse_fields,
+    parse_month,
+)
 from .runtime import Runtime
 from .uploads import remove_file
 
@@ -314,6 +323,46 @@ def create_app(
     @app.get("/api/analysis/status")
     def analysis_status() -> JSONResponse:
         return JSONResponse(runtime.analyzer.status())
+
+    # ── 모음과 일괄 분류 ─────────────────────────────────────────────
+
+    @app.get("/api/collections")
+    def list_collections() -> JSONResponse:
+        with runtime.database.read() as connection:
+            return JSONResponse(collections_api.list_collections(connection))
+
+    @app.post("/api/assets/bulk")
+    async def bulk_assets(request: Request) -> JSONResponse:
+        change = parse_bulk(await _read_json(request))
+
+        def apply() -> int:
+            with runtime.database.write() as connection:
+                return collections_api.bulk_update(connection, change)
+
+        return JSONResponse({"updated": await run_in_threadpool(apply)})
+
+    @app.post("/api/collections/rename")
+    async def rename_collection(request: Request) -> JSONResponse:
+        payload = parse_fields(await _read_json(request), ("from", "to"), "모음 이름 바꾸기")
+        old = parse_collection_name(payload["from"], "바꿀 모음 이름")
+        new = parse_collection_name(payload["to"], "새 모음 이름")
+
+        def apply() -> int:
+            with runtime.database.write() as connection:
+                return collections_api.rename_collection(connection, old, new)
+
+        return JSONResponse({"updated": await run_in_threadpool(apply)})
+
+    @app.post("/api/collections/delete")
+    async def delete_collection(request: Request) -> JSONResponse:
+        payload = parse_fields(await _read_json(request), ("name",), "모음 지우기")
+        name = parse_collection_name(payload["name"], "지울 모음 이름")
+
+        def apply() -> int:
+            with runtime.database.write() as connection:
+                return collections_api.delete_collection(connection, name)
+
+        return JSONResponse({"updated": await run_in_threadpool(apply)})
 
     # ── 모아 보기 ────────────────────────────────────────────────────
 
