@@ -421,7 +421,22 @@ FEATURES = {
     "password": "비밀번호 변경(B5)이 main에 없다: POST /api/auth/password",
     "trade_error_field": "거래 422 본문의 field(계약 68037aa)가 main에 없다",
     "skipped_rows": "analysis.suggested.skipped_rows(계약 68037aa)가 main에 없다",
+    "trade_rows": "체결 내역 거래 행 인식(B4)이 main에 없다",
+    "auto_trade_tombstone": "사용자가 지운 자동 거래를 다시 만들지 않는 규칙(계약 68037aa)이 main에 아직 없다",
 }
+
+# 체결 내역 화면처럼 보이는 인식 글자(지어낸 숫자). 단가 × 수량 = 금액, 매도 수익률 = 50 ÷ (400 − 50) = 14.29%.
+# 행 모양은 실제 체결 화면(체결일·일평균 체결단가·체결수량·체결금액 / 구분·평균단가·잔고수량·손익(수익률))을 따른다(A61).
+TRADE_SCREEN_TEXT = "\n".join([
+    "체결 내역",
+    "기아",
+    "체결일 일평균체결단가 체결수량 체결금액",
+    "구분 평균매수단가 잔고수량 손익금액(수익률)",
+    "2026.01.29 100 3 300",
+    "매수 100 3 -",
+    "2026.01.28 200 2 400",
+    "매도 - 0 50(14.29%)",
+])
 _ROUTE_FEATURES = {
     "trade_tag_list": ("GET", "/api/trades/tags"),
     "trade_stats": ("GET", "/api/trades/stats"),
@@ -474,15 +489,25 @@ def _probe_features():
         previous = os.environ.get("MOA_OCR")
         os.environ["MOA_OCR"] = "auto"
         root = Path(tempfile.mkdtemp(prefix="probe-", dir=SESSION_TMP))
-        server = Server(root / "data", ocr=lambda path: "체결 내역\n매수", sync_analysis=True)
+        server = Server(root / "data", ocr=lambda path: TRADE_SCREEN_TEXT, sync_analysis=True)
         try:
             client = server.client
             client.post("/api/auth/setup", json={"username": "probe-owner", "password": "probe-passphrase"})
             response = client.post("/api/assets", files=[("files", ("p.png", png_bytes(), "image/png"))])
             if response.status_code == 200 and response.json()["items"]:
-                suggested = response.json()["items"][0].get("analysis", {}).get("suggested") or {}
+                asset = response.json()["items"][0]
+                suggested = asset.get("analysis", {}).get("suggested") or {}
                 if "skipped_rows" in suggested:
                     found.add("skipped_rows")
+                made = client.get("/api/trades", params={"asset_id": asset["id"]}).json()["items"]
+                if made:
+                    found.add("trade_rows")
+                    # 자동 거래 하나를 지우고 다시 인식했을 때 되살아나지 않으면 그 규칙이 들어온 것이다.
+                    client.delete(f"/api/trades/{made[0]['id']}")
+                    client.post(f"/api/assets/{asset['id']}/analyze")
+                    after = client.get("/api/trades", params={"asset_id": asset["id"]}).json()["items"]
+                    if len(after) == len(made) - 1:
+                        found.add("auto_trade_tombstone")
         finally:
             server.close()
             shutil.rmtree(root, True)
