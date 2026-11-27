@@ -1,7 +1,7 @@
-"""실자료 통계 대조 도구 (R5 4번). unittest가 모으지 않는 이름이다(test_로 시작하지 않는다).
+﻿"""실자료 통계 대조 도구 (R5 4번). unittest가 모으지 않는 이름이다(test_로 시작하지 않는다).
 
-정답표(`.demo/trades_truth.json`, Git 밖, 실제 금액이 들어 있다)에서 계약 "GET /api/stats" 규칙으로 기대값을
-직접 계산하고, 데모 서버의 `/api/stats`와 대조한다. **출력에는 건수·날짜·종목·일치 여부만 쓰고 금액은 쓰지
+정답표(`.demo/trades_truth.json`, Git 밖, 실제 금액이 들어 있다)에서 계약 "GET /api/trades/stats" 규칙으로 기대값을
+직접 계산하고, 데모 서버의 `/api/trades/stats`와 대조한다. **출력에는 건수·날짜·종목·일치 여부만 쓰고 금액은 쓰지
 않는다.** 이 파일에도 실제 값은 없다.
 
     # 기대값의 건수만 보기
@@ -26,16 +26,21 @@ RATIO_KEYS = ("win_rate", "profit_factor", "payoff_ratio", "return_rate")
 COUNT_KEYS = ("closed", "wins", "losses", "even")
 
 
+def _round_half_away(value, places):
+    """계약 101d170: 반올림은 모두 0.5를 0에서 먼 쪽으로. value는 Fraction."""
+    exponent = Decimal(1).scaleb(-places)
+    magnitude = (Decimal(abs(value.numerator)) / Decimal(value.denominator)).quantize(exponent, ROUND_HALF_UP)
+    return magnitude * (-1 if value < 0 else 1)
+
+
 def _ratio(numerator, denominator):
-    return None if denominator == 0 else round(float(Fraction(numerator, denominator)), 4)
+    if denominator == 0:
+        return None
+    return float(_round_half_away(Fraction(numerator) / Fraction(denominator), 4))
 
 
 def _average(values):
-    if not values:
-        return None
-    exact = Fraction(sum(values), len(values))
-    magnitude = (Decimal(abs(exact.numerator)) / Decimal(exact.denominator)).quantize(Decimal(1), ROUND_HALF_UP)
-    return int(magnitude) * (-1 if exact < 0 else 1)
+    return None if not values else int(_round_half_away(Fraction(sum(values), len(values)), 0))
 
 
 def expected_stats(trades):
@@ -53,8 +58,8 @@ def expected_stats(trades):
     result["profit_factor"] = (None if result["gross_profit"] is None or result["gross_loss"] is None
                                else _ratio(result["gross_profit"], -result["gross_loss"]))
     result["avg_win"], result["avg_loss"] = _average(wins), _average(losses)
-    result["payoff_ratio"] = (None if not wins or not losses
-                              else _ratio(result["avg_win"], -result["avg_loss"]))
+    result["payoff_ratio"] = (None if not wins or not losses   # 반올림 전 평균끼리(계약 101d170)
+                              else _ratio(Fraction(sum(wins), len(wins)), Fraction(-sum(losses), len(losses))))
     with_amount = [r for r in closed if r["amount"] is not None]
     base = sum(r["amount"] - r["realized_pnl"] for r in with_amount)
     result["return_rate"] = None if base <= 0 else _ratio(sum(r["realized_pnl"] for r in with_amount), base)
@@ -127,9 +132,9 @@ def compare(expected, server):
         login = client.post("/api/auth/login", json={"username": user, "password": password})
         if login.status_code != 200:
             sys.exit(f"로그인 실패: {login.status_code}")
-        actual = client.get("/api/stats").json()
+        actual = client.get("/api/trades/stats").json()
     if "closed" not in actual:
-        sys.exit("서버의 /api/stats에 거래 통계가 없습니다(L2 미병합 또는 경로 충돌 C-1).")
+        sys.exit("서버에 /api/trades/stats가 없습니다(L2 미병합).")
     rows = []
     for key in COUNT_KEYS + RATIO_KEYS + MONEY_KEYS:
         rows.append((key, actual.get(key) == expected[key]))

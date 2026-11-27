@@ -412,7 +412,8 @@ FEATURES = {
     "spaceless_names": "공백 무시 이름 비교(계약 5f50bb0)는 B2와 함께 들어온다. B2가 main에 없다",
     "side_both": "side=both(계약 5f50bb0)는 B2와 함께 들어온다. B2가 main에 없다",
     "trade_tags": "거래 태그(L2)가 main에 없다: Trade.tags",
-    "trade_stats": "거래 통계(L2)가 main에 없다: GET /api/stats의 closed·wins…",
+    "trade_tag_list": "거래 태그 목록(L2)이 main에 없다: GET /api/trades/tags",
+    "trade_stats": "거래 통계(L2)가 main에 없다: GET /api/trades/stats",
     "holdings": "보유 추정(L2)이 main에 없다: GET /api/holdings",
     "trades_csv": "거래 CSV 내보내기(L2)가 main에 없다: GET /api/export/trades.csv",
     "trades_import": "거래 CSV 가져오기(L2)가 main에 없다: POST /api/import/trades",
@@ -420,6 +421,8 @@ FEATURES = {
     "password": "비밀번호 변경(B5)이 main에 없다: POST /api/auth/password",
 }
 _ROUTE_FEATURES = {
+    "trade_tag_list": ("GET", "/api/trades/tags"),
+    "trade_stats": ("GET", "/api/trades/stats"),
     "holdings": ("GET", "/api/holdings"),
     "trades_csv": ("GET", "/api/export/trades.csv"),
     "trades_import": ("POST", "/api/import/trades"),
@@ -449,15 +452,12 @@ def _probe_features():
     for name, route in _ROUTE_FEATURES.items():
         if route in routes:
             found.add(name)
-    # 같은 경로에 새 응답이 붙거나(통계) 응답에 키가 늘어나는 것(태그)은 빈 임시 서버에 한 번 물어본다.
+    # 응답에 키가 늘어나는 것(Trade.tags)은 경로로 알 수 없어 빈 임시 서버에 한 번 물어본다.
     root = Path(tempfile.mkdtemp(prefix="probe-", dir=SESSION_TMP))
     server = Server(root / "data")
     try:
         client = server.client
         if client.post("/api/auth/setup", json={"username": "probe-owner", "password": "probe-passphrase"}).is_success:
-            stats = client.get("/api/stats")
-            if stats.status_code == 200 and isinstance(stats.json(), dict) and "closed" in stats.json():
-                found.add("trade_stats")
             trade = client.post("/api/trades", json={"date": "2026-01-02", "side": "buy"})
             if trade.status_code == 200 and "tags" in trade.json():
                 found.add("trade_tags")

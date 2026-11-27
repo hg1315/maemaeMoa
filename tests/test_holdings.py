@@ -139,7 +139,7 @@ class HoldingsBoundaryTests(HoldingsCase):
         self.assertEqual(self.holdings(), {"as_of": None, "items": [], "excluded": {"no_instrument": 0}})
 
     def test_avg_price_is_rounded_to_won(self):
-        """A53: '원 단위 반올림'은 0.5를 올린다(150.5 → 151)."""
+        """계약 101d170: 반올림은 0.5를 0에서 먼 쪽으로(150.5 → 151. 은행가 반올림이면 150)."""
         self.buy("2026-01-05", "가", 3, amount=1000)    # 333.33…
         self.buy("2026-01-05", "나", 3, amount=500)     # 166.66…
         self.buy("2026-01-05", "다", 2, amount=301)     # 150.5
@@ -173,6 +173,29 @@ class HoldingsBoundaryTests(HoldingsCase):
         self.buy("2026-01-05", "기아", 2, amount=200)
         self.assertEqual(self.normalized(self.holdings()), [
             item("기아", 2, 100, 200, 2, 1, "2026-01-05", "2026-01-05", ["sell_exceeds_buy"]),
+        ])
+
+    def test_missing_price_clears_when_the_position_is_closed(self):
+        """계약 101d170: 금액·단가 없는 매수가 지금 보유분에 섞여 있을 때만 원가를 모른다.
+        수량이 0이 되면 사유를 지우고 그때부터 다시 계산한다. 수량 0인 종목의 cost는 0."""
+        self.buy("2026-01-05", "기아", 5)
+        self.sell("2026-01-06", "기아", 5)
+        self.assertEqual(self.normalized(self.holdings(as_of="2026-01-05")), [
+            item("기아", 5, None, None, 5, 0, "2026-01-05", "2026-01-05", ["missing_price"]),
+        ])
+        self.assertEqual(self.normalized(self.holdings()), [
+            item("기아", 0, None, 0, 5, 5, "2026-01-05", "2026-01-06"),
+        ])
+        self.buy("2026-01-07", "기아", 2, amount=200)
+        self.assertEqual(self.normalized(self.holdings()), [
+            item("기아", 2, 100, 200, 7, 5, "2026-01-05", "2026-01-07"),
+        ])
+
+    def test_overselling_an_unpriced_position_also_resets_the_cost(self):
+        self.buy("2026-01-05", "기아", 3)
+        self.sell("2026-01-06", "기아", 5)
+        self.assertEqual(self.normalized(self.holdings()), [
+            item("기아", 0, None, 0, 3, 5, "2026-01-05", "2026-01-06", ["sell_exceeds_buy"]),
         ])
 
     def test_zero_amount_buy_is_a_known_cost(self):

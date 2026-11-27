@@ -1,15 +1,10 @@
-"""거래 통계 계약 테스트. 기준: docs/api-contract.md "통계·보유·내보내기 › GET /api/stats".
+"""거래 통계 계약 테스트. 기준: docs/api-contract.md "통계·보유·내보내기 › GET /api/trades/stats"(계약 101d170).
 
 숫자는 모두 지어낸 작은 값이다(실제 캡처의 금액이 아니다). 기대값은 계약 규칙으로 손 계산해 상수로 적었다.
-구현을 불러 기대값을 만들지 않는다.
-
-계약 충돌(docs/review.md R5 C-1): `GET /api/stats`는 사진 통계(`{assets, instruments, undated, needs_review,
-latest_date}`)로도 정의돼 있다. 두 조항을 함께 만족하는 응답은 두 키 묶음을 모두 가진 것뿐이므로, 거래 통계
-키 밖의 키는 사진 통계 키만 허용한다.
+구현을 불러 기대값을 만들지 않는다. 사진 통계(`GET /api/stats`)는 그대로여야 한다.
 """
 
 import sys
-import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -23,6 +18,7 @@ STATS_KEYS = {
     "by_weekday", "by_instrument",
 }
 PHOTO_STATS_KEYS = {"assets", "instruments", "undated", "needs_review", "latest_date"}
+STATS_PATH = "/api/trades/stats"
 WEEKDAY_KEYS = {"weekday", "trades", "closed", "wins", "losses", "realized_pnl"}
 INSTRUMENT_KEYS = {"name", "closed", "wins", "losses", "win_rate", "realized_pnl", "return_rate"}
 PICK_KEYS = {"trade_id", "date", "instrument", "realized_pnl"}
@@ -45,14 +41,13 @@ class StatsCase(LedgerCase):
 
     def stats(self, **params):
         query = {key.rstrip("_"): value for key, value in params.items()}
-        body = self.get_json("/api/stats", **query)
+        body = self.get_json(STATS_PATH, **query)
         self.assert_stats_shape(body)
         return body
 
     def assert_stats_shape(self, body):
         self.assertIsInstance(body, dict)
-        self.assertLessEqual(STATS_KEYS, set(body), "거래 통계 키가 빠졌습니다.")
-        self.assertLessEqual(set(body) - STATS_KEYS, PHOTO_STATS_KEYS, "계약에 없는 키")
+        self.assertEqual(set(body), STATS_KEYS)
         self.assertEqual(set(body["range"]), {"from", "to", "first_date", "last_date"})
         for key in ("closed", "wins", "losses", "even"):
             self.assertIs(type(body[key]), int, key)
@@ -221,11 +216,13 @@ class StatsTests(StatsCase):
         self.assertEqual(body["range"]["last_date"], "2026-02-10", "first/last_date는 scope와 무관")
         self.assertEqual(
             {k: body[k] for k in ("closed", "wins", "losses", "even", "win_rate", "gross_profit", "gross_loss",
-                                  "profit_factor", "avg_win", "avg_loss", "return_rate", "streak", "max_drawdown")},
+                                  "profit_factor", "avg_win", "avg_loss", "payoff_ratio", "return_rate", "streak",
+                                  "max_drawdown")},
             {"closed": 6, "wins": 3, "losses": 2, "even": 1, "win_rate": 0.6,
              "gross_profit": 500, "gross_loss": -100, "profit_factor": 5.0,
              "avg_win": 167,              # 500 ÷ 3 = 166.67
              "avg_loss": -50,
+             "payoff_ratio": 3.3333,      # 반올림 전 평균끼리: 166.67 ÷ 50 (167 ÷ 50 = 3.34가 아니다)
              "return_rate": 0.1143,       # 200 ÷ 1750
              "streak": {"current_kind": "win", "current_length": 2, "max_win": 2, "max_loss": 2},
              "max_drawdown": -100},
@@ -333,7 +330,8 @@ class StatsBoundaryTests(StatsCase):
                                           {"date": "2026-02-03", "realized_pnl": 0, "cumulative": 0}])
 
     def test_averages_round_half_away_from_zero(self):
-        """평균은 원 단위 정수, 0.5는 0에서 먼 쪽(2.5 → 3, -2.5 → -3). 금액 있는 매도가 없으면 수익률 null."""
+        """평균은 원 단위 정수, 0.5는 0에서 먼 쪽(2.5 → 3, -2.5 → -3). 손익비는 반올림 전 평균끼리(2.5 ÷ 2.5).
+        금액 있는 매도가 없으면 수익률 null."""
         self.sell("2026-02-02", 2)
         self.sell("2026-02-03", -2)
         self.sell("2026-02-04", 3)
@@ -363,26 +361,50 @@ class StatsBoundaryTests(StatsCase):
         self.assertEqual((body["closed"], body["win_rate"], body["equity"], body["max_drawdown"]), (0, None, [], None))
         self.assertEqual(body["range"]["first_date"], "2026-02-02")
 
+    def test_drawdown_is_measured_per_day(self):
+        """계약 101d170: 낙폭은 날짜 단위. 같은 날 +100 뒤 -150이면 그날 -50으로 본다(거래 단위면 -150)."""
+        self.sell("2026-02-02", 100)
+        self.sell("2026-02-02", -150)
+        self.sell("2026-02-03", 80)
+        body = self.stats()
+        self.assertEqual(body["equity"], [{"date": "2026-02-02", "realized_pnl": -50, "cumulative": -50},
+                                          {"date": "2026-02-03", "realized_pnl": 80, "cumulative": 30}])
+        self.assertEqual(body["max_drawdown"], -50)
+
+    def test_ratios_round_half_away_from_zero(self):
+        """계약 101d170: 비율도 0.5를 0에서 먼 쪽으로. 1 ÷ 32 = 0.03125는 정확히 반이다
+        (은행가 반올림이면 0.0312, 계약은 0.0313)."""
+        self.sell("2026-02-02", 1, 33, "기아")      # 1 ÷ (33-1)
+        self.sell("2026-02-03", -1, 31, "현대차")   # -1 ÷ (31+1)
+        body = self.stats(to="2026-02-02")
+        self.assertEqual((body["return_rate"], body["by_instrument"][0]["return_rate"]), (0.0313, 0.0313))
+        body = self.stats(from_="2026-02-03")
+        self.assertEqual((body["return_rate"], body["by_instrument"][0]["return_rate"]), (-0.0313, -0.0313))
+
     def test_invalid_query_is_422(self):
         for params in ({"from": "2026-02-30"}, {"to": "2026/03/01"}, {"scope": "auto"}, {"scope": "CONFIRMED"}):
             with self.subTest(str(params)):
-                self.assert_error(self.client.get("/api/stats", params=params), 422, str(params))
+                self.assert_error(self.client.get(STATS_PATH, params=params), 422, str(params))
 
     def test_needs_login(self):
         self.forget_cookies()
-        self.assert_error(self.client.get("/api/stats"), 401)
+        self.assert_error(self.client.get(STATS_PATH), 401)
 
 
-class StatsPathConflictTests(MoaTestCase):
-    """C-1: 거래 통계가 들어와도 사진 통계 조항(GET /api/stats → assets…)이 깨지면 안 된다."""
+class PhotoStatsUnchangedTests(MoaTestCase):
+    """계약 101d170: 사진 통계 GET /api/stats는 거래 통계와 다른 경로이고 그대로다."""
 
     REQUIRES = ("trade_stats",)
 
-    def test_photo_stats_keys_survive(self):
+    def test_photo_stats_keep_their_shape_with_trades(self):
         self.make_asset(dates=["2026-02-02"], instruments=["기아"])
+        response = self.client.post("/api/trades", json={"date": "2026-03-01", "side": "sell", "instrument": "현대차",
+                                                         "realized_pnl": 10})
+        self.assertEqual(response.status_code, 200, response.text[:300])
         body = self.get_json("/api/stats")
-        self.assertLessEqual(PHOTO_STATS_KEYS, set(body), "사진 통계 키가 사라졌습니다(계약 충돌 C-1).")
-        self.assertEqual((body["assets"], body["instruments"], body["latest_date"]), (1, 1, "2026-02-02"))
+        self.assertEqual(set(body), PHOTO_STATS_KEYS)
+        self.assertEqual((body["assets"], body["instruments"], body["latest_date"]), (1, 1, "2026-02-02"),
+                         "사진 통계에 거래가 섞였습니다.")
 
 
 if __name__ == "__main__":

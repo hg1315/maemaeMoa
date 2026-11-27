@@ -16,13 +16,31 @@ from moa_testkit import SEOUL, media_type  # noqa: E402
 from test_ledger import LedgerCase  # noqa: E402
 
 HEADER = ["날짜", "종목", "구분", "수량", "단가", "금액", "실현손익", "상태", "태그", "메모"]
-FIELD_NAMES = {  # errors[].field는 열 이름이나 Trade 필드 이름 어느 쪽이어도 된다(A58)
-    "날짜": "date", "종목": "instrument", "구분": "side", "수량": "quantity", "단가": "price", "금액": "amount",
-    "실현손익": "realized_pnl", "상태": "status", "태그": "tags", "메모": "note",
-}
 COMPARED = ("date", "instrument", "side", "quantity", "price", "amount", "realized_pnl", "status", "tags", "note")
 BOM = b"\xef\xbb\xbf"
-ONE_MIB = 1024 * 1024
+MAX_BYTES = 1_000_000   # 계약 101d170: 1MB = 1,000,000바이트
+MAX_ROWS = 5000
+
+
+def csv_of_size(size):
+    """머리글 + 메모로 길이를 맞춘 줄들로 정확히 size바이트인 UTF-8 CSV를 만든다(한 줄 최대 1000바이트)."""
+    def row(memo_length):
+        return ["2026-02-01", "", "매수", "1", "", "", "", "확인", "", "x" * memo_length]
+
+    base = len(csv_bytes([]))
+    unit = len(csv_bytes([row(0)])) - base   # 메모가 빈 줄의 바이트 수
+    rows, remaining = [], size - base
+    while remaining > 0:
+        take = min(1000, remaining)
+        if take < unit:
+            raise ValueError("남은 바이트가 한 줄보다 작다")
+        if 0 < remaining - take < unit:   # 마지막에 너무 짧은 줄이 남지 않게 나눈다
+            take = remaining - unit
+        rows.append(row(take - unit))
+        remaining -= take
+    data = csv_bytes(rows)
+    assert len(data) == size, (len(data), size)
+    return data, len(rows)
 
 
 def csv_bytes(rows, header=HEADER, encoding="utf-8", bom=False):
@@ -189,32 +207,57 @@ class ImportTests(CsvCase):
         ])
         body = self.import_ok(data)
         self.assertEqual((body["rows"], body["valid"], body["created"]), (3, 2, 0))
-        self.assertEqual([(e["row"], FIELD_NAMES.get(e["field"], e["field"])) for e in body["errors"]], [(2, "date")])
+        self.assertEqual([(e["row"], e["field"]) for e in body["errors"]], [(2, "날짜")], "field는 CSV 열 이름")
         self.assertEqual(self.trades()["total"], 0, "오류가 있는데 일부를 저장했습니다.")
         self.assertEqual(self.import_ok(data, dry_run=True)["created"], 0)
 
     def test_same_validation_as_post_trades(self):
         good = ["2026-02-01", "기아", "매수", "1", "", "", "", "확인", "", ""]
+        eleven = ";".join(f"t{index}" for index in range(11))
         cases = [
-            (["2026-02-01", "기아", "보유", "1", "", "", "", "확인", "", ""], "side"),
-            (["2026-02-01", "기아", "매수", "1", "", "", "10", "확인", "", ""], "realized_pnl"),   # 매수에 손익
-            (["2026-02-01", "기아", "매수", "0", "", "", "", "확인", "", ""], "quantity"),
-            (["2026-02-01", "기아", "매수", "1.5", "", "", "", "확인", "", ""], "quantity"),
-            (["2026-02-01", "기아", "매수", "1", "-1", "", "", "확인", "", ""], "price"),
-            (["2026-02-01", "기아", "매수", "1", "", "1e3", "", "확인", "", ""], "amount"),
-            (["2026/02/01", "기아", "매수", "1", "", "", "", "확인", "", ""], "date"),
-            (["", "기아", "매수", "1", "", "", "", "확인", "", ""], "date"),
-            (["2026-02-01", "기아", "매수", "1", "", "", "", "완료", "", ""], "status"),
-            (["2026-02-01", "기아", "매수", "1", "", "", "", "확인", "a," * 11, ""], "tags"),
-            (["2026-02-01", "기아", "매수", "1", "", "", "", "확인", "", "가" * 1001], "note"),
-            (["2026-02-01", "가" * 61, "매수", "1", "", "", "", "확인", "", ""], "instrument"),
+            (["2026-02-01", "기아", "보유", "1", "", "", "", "확인", "", ""], "구분"),
+            (["2026-02-01", "기아", "매수", "1", "", "", "10", "확인", "", ""], "실현손익"),   # 매수에 손익
+            (["2026-02-01", "기아", "매수", "0", "", "", "", "확인", "", ""], "수량"),
+            (["2026-02-01", "기아", "매수", "1.5", "", "", "", "확인", "", ""], "수량"),         # 소수점은 받지 않는다
+            (["2026-02-01", "기아", "매수", "1", "-1", "", "", "확인", "", ""], "단가"),
+            (["2026-02-01", "기아", "매수", "1", "", "1e3", "", "확인", "", ""], "금액"),
+            (["2026-02-01", "기아", "매수", "1", "", "1,200.5", "", "확인", "", ""], "금액"),
+            (["2026-02-01", "기아", "매도", "1", "", "", "10,000,000,000,000", "확인", "", ""], "실현손익"),  # 10^13
+            (["2026/02/01", "기아", "매수", "1", "", "", "", "확인", "", ""], "날짜"),
+            (["", "기아", "매수", "1", "", "", "", "확인", "", ""], "날짜"),
+            (["2026-02-01", "기아", "매수", "1", "", "", "", "완료", "", ""], "상태"),
+            (["2026-02-01", "기아", "매수", "1", "", "", "", "확인", eleven, ""], "태그"),
+            (["2026-02-01", "기아", "매수", "1", "", "", "", "확인", "a,b", ""], "태그"),
+            (["2026-02-01", "기아", "매수", "1", "", "", "", "확인", "", "가" * 1001], "메모"),
+            (["2026-02-01", "가" * 61, "매수", "1", "", "", "", "확인", "", ""], "종목"),
         ]
         for row, field in cases:
             with self.subTest(field=field, row=row[:7]):
                 body = self.import_ok(csv_bytes([good, row]))
                 self.assertEqual(body["created"], 0)
-                self.assertEqual([e["row"] for e in body["errors"]], [2])
-                self.assertEqual(FIELD_NAMES.get(body["errors"][0]["field"], body["errors"][0]["field"]), field)
+                self.assertEqual([(e["row"], e["field"]) for e in body["errors"]], [(2, field)])
+        self.assertEqual(self.trades()["total"], 0)
+
+    def test_thousands_separators_are_accepted(self):
+        data = csv_bytes([["2026-02-01", "기아", "매도", "1,000", "1,200", "1,200,000", "-3,000", "확인", "", ""]])
+        self.assertEqual(self.import_ok(data)["created"], 1)
+        trade = self.trades()["items"][0]
+        self.assertEqual((trade["quantity"], trade["price"], trade["amount"], trade["realized_pnl"]),
+                         (1000, 1200, 1200000, -3000))
+
+    def test_file_level_errors_are_422_and_save_nothing(self):
+        row = ["2026-02-01", "기아", "매수", "1", "", "", "", "확인", "", ""]
+        cases = {
+            "구분 열 없음": csv_bytes([row[:2] + row[3:]], header=HEADER[:2] + HEADER[3:]),
+            "날짜 열 없음": csv_bytes([row[1:]], header=HEADER[1:]),
+            "알 수 없는 열": csv_bytes([row + ["10"]], header=HEADER + ["수수료"]),
+            "머리글 없음(빈 파일)": b"",
+            "UTF-8도 CP949도 아님": csv_bytes([row]) + b"2026-02-02,\xff\xff,\xeb\xa7\xa4\xec\x88\x98,1\r\n",
+        }
+        for label, data in cases.items():
+            with self.subTest(label):
+                self.assert_error(self.import_csv(data), 422, label)
+                self.assert_error(self.import_csv(data, dry_run=True), 422, label)
         self.assertEqual(self.trades()["total"], 0)
 
     def test_every_bad_row_is_reported(self):
@@ -246,19 +289,20 @@ class ImportTests(CsvCase):
         trade = self.trades()["items"][0]
         self.assertEqual((trade["instrument"], trade["tags"], trade["note"]), ("-레버리지", ["@태그"], "=1+1"))
 
-    def test_size_limits(self):
+    def test_row_limit(self):
         row = ["2026-02-01", "", "매수", "1", "", "", "", "확인", "", ""]
-        body = self.import_ok(csv_bytes([row] * 5000), dry_run=True)
-        self.assertEqual((body["rows"], body["valid"]), (5000, 5000))
-        self.assert_error(self.import_csv(csv_bytes([row] * 5001)), (413, 422), "5001행")   # A57
-        # 1MB: 10진 1,000,000바이트 이하는 받고, 1MiB를 넘으면 거부한다(두 해석 모두에서 확실한 쪽만 본다)
-        padded = ["2026-02-01", "", "매수", "1", "", "", "", "확인", "", "가" * 300]
-        small = csv_bytes([padded] * 1000)
-        self.assertLessEqual(len(small), 1_000_000)
-        self.assertEqual(self.import_ok(small, dry_run=True)["valid"], 1000)
-        big = csv_bytes([padded] * 1300)
-        self.assertGreater(len(big), ONE_MIB)
-        self.assert_error(self.import_csv(big), 413, "1MB 초과")
+        body = self.import_ok(csv_bytes([row] * MAX_ROWS), dry_run=True)
+        self.assertEqual((body["rows"], body["valid"], body["created"]), (MAX_ROWS, MAX_ROWS, 0))
+        self.assert_error(self.import_csv(csv_bytes([row] * (MAX_ROWS + 1))), 413, "5001행")
+        self.assert_error(self.import_csv(csv_bytes([row] * (MAX_ROWS + 1)), dry_run=True), 413, "5001행 dry_run")
+        self.assertEqual(self.trades()["total"], 0)
+
+    def test_byte_limit(self):
+        exact, rows = csv_of_size(MAX_BYTES)
+        body = self.import_ok(exact, dry_run=True)
+        self.assertEqual((body["rows"], body["valid"]), (rows, rows))
+        over, _ = csv_of_size(MAX_BYTES + 1)
+        self.assert_error(self.import_csv(over), 413, "1,000,001바이트")
         self.assertEqual(self.trades()["total"], 0)
 
     def test_needs_login_and_same_origin(self):

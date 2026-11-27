@@ -1,8 +1,6 @@
-"""거래 태그 계약 테스트. 기준: docs/api-contract.md "통계·보유·내보내기 › Trade 추가 필드".
+"""거래 태그 계약 테스트. 기준: docs/api-contract.md "통계·보유·내보내기 › Trade 추가 필드"(계약 101d170).
 
-계약 충돌(docs/review.md R5 C-2): `GET /api/tags`는 사진 태그(`{name, count}`, count 내림차순)로도 정의돼 있다.
-거래 태그 조항은 `{name, trades}`(trades 내림차순)다. 사진이 없는 상태에서만 확인하고, 항목에 사진 쪽
-`count` 키가 함께 있는 것은 허용한다.
+거래 태그 목록은 `GET /api/trades/tags`, 사진 태그 목록 `GET /api/tags`는 그대로다.
 """
 
 import sys
@@ -10,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from moa_testkit import requires  # noqa: E402
 from test_ledger import LedgerCase  # noqa: E402
 
 
@@ -42,7 +41,7 @@ class TradeTagRuleTests(TradeTagCase):
             ten + ["태그10"],                # 11개
             ["가" * 21],                     # 21자
             ["가" * 19 + " 나"],             # 공백 포함 21자
-            ["a,b"], ["가\n나"], ["가\r\n나"],   # 쉼표·줄바꿈
+            ["a,b"], ["a;b"], ["가\n나"], ["가\r\n나"],   # 쉼표·세미콜론·줄바꿈
             [""], ["   "],                   # A54: 1자 미만
             "ETF", [1], [None], [["ETF"]], None,
         ):
@@ -102,20 +101,23 @@ class TradeTagFilterTests(TradeTagCase):
         self.assertEqual(self.trade_ids(tag="etf", side="buy"), [self.a["id"]])
         self.assertEqual(self.trade_ids(tag="etf", from_="2026-02-02"), [self.b["id"]])
 
+    @requires("trade_tag_list")
     def test_tag_list_counts_trades(self):
-        """많이 쓴 순, 그다음 이름. 사진이 없으므로 사진 쪽 count가 있어도 0이다."""
-        response = self.client.get("/api/tags")
-        self.assertEqual(response.status_code, 200, response.text[:300])
-        items = response.json()["items"]
-        for row in items:
-            self.assertLessEqual({"name", "trades"}, set(row))
-            self.assertLessEqual(set(row), {"name", "trades", "count"}, "계약에 없는 키")
-        self.assertEqual([(row["name"], row["trades"]) for row in items],
-                         [("ETF", 2), ("분할 매수", 1), ("분할매수 계획", 1)])
+        """많이 쓴 순, 그다음 이름."""
+        self.assertEqual(self.get_json("/api/trades/tags"), {"items": [
+            {"name": "ETF", "trades": 2}, {"name": "분할 매수", "trades": 1}, {"name": "분할매수 계획", "trades": 1},
+        ]})
         self.patch_trade(self.a["id"], {"tags": []})
         self.client.delete(f"/api/trades/{self.b['id']}")
-        self.assertEqual([(row["name"], row["trades"]) for row in self.client.get("/api/tags").json()["items"]],
-                         [("분할매수 계획", 1)])
+        self.assertEqual(self.get_json("/api/trades/tags"), {"items": [{"name": "분할매수 계획", "trades": 1}]})
+        self.forget_cookies()
+        self.assert_error(self.client.get("/api/trades/tags"), 401)
+
+    @requires("trade_tag_list")
+    def test_photo_and_trade_tag_lists_stay_apart(self):
+        self.make_asset(tags=["사진태그"])
+        self.assertEqual(self.get_json("/api/tags"), {"items": [{"name": "사진태그", "count": 1}]})
+        self.assertNotIn("사진태그", [row["name"] for row in self.get_json("/api/trades/tags")["items"]])
 
 
 if __name__ == "__main__":
