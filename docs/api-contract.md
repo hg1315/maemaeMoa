@@ -12,14 +12,17 @@
 - 쓰기 요청(POST·PATCH·DELETE)은 `Origin` 헤더가 있으면 검사한다. 허용: Origin의 host[:port]가 요청 `Host` 헤더와 같을 때, 또는 `MOA_ALLOWED_ORIGINS`(쉼표 구분 전체 origin)에 있을 때. 스킴은 비교하지 않는다(HTTPS 종단 프록시 뒤에서 막히지 않게). CORS 헤더는 내보내지 않는다.
 - `/api/` 응답은 기본 `Cache-Control: no-store`. 예외: 썸네일·원본 이미지는 `private, max-age=604800, immutable`(인증은 계속 필요).
 - 모든 응답에 `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Content-Security-Policy: default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`.
-- 인증이 필요한 경로: `/api/auth/status|setup|login`을 뺀 모든 `/api/*`.
+- 인증이 필요한 경로: `/api/auth/status|setup|login`과 `/api/devices/pair`를 뺀 모든 `/api/*`.
+- `MOA_ALLOWED_HOSTS`(쉼표로 구분한 `host[:port]`)가 있으면 요청의 `Host`가 그 목록에 없을 때 400으로 거절한다(DNS 재바인딩 방지). 없으면 검사하지 않는다.
 - 응답 압축: 클라이언트가 `Accept-Encoding: gzip`을 보내면 1KB 이상인 JSON·CSV·HTML·CSS·JS·SVG·manifest 응답을 gzip으로 보낸다(`Vary: Accept-Encoding`). 이미지·글꼴·zip은 압축하지 않는다. 휴대폰 회선에서 큰 목록(대시보드·캡처 목록 150KB 안팎)의 전송 시간을 줄이려는 것이다.
 
 ## 엔드포인트
 
 - `GET /api/auth/status` → `{setup_required:boolean, authenticated:boolean, username:string|null}`
-- `POST /api/auth/setup` JSON `{username,password}` → `{username}` + 쿠키. 한 번만 가능(이후 409). username 2~40자(앞뒤 공백 제거), password 10~200자.
-- `POST /api/auth/login` JSON `{username,password}` → `{username}` + 쿠키. 사용자명·비밀번호 어느 쪽이 틀려도 같은 401 문구. 같은 IP에서 10분 안에 10회 실패하면 429, 성공하면 해당 IP 실패 기록을 지운다.
+- `POST /api/auth/setup` JSON `{username,password,setup_code}` → `{username}` + 쿠키. 한 번만 가능(이후 409). username 2~40자(앞뒤 공백 제거), password 10~200자.
+  - **첫 계정 보호**: 계정이 없는 서버는 시작할 때 한 번용 설정 코드(숫자 8자리)를 만들어 서버 로그에만 찍는다. 같은 PC(접속 주소가 127.0.0.1·::1)에서 온 요청은 코드 없이 되고, 그 밖의 주소에서는 `setup_code`가 맞아야 한다(없거나 틀리면 403, 5번 틀리면 코드를 새로 만들어 다시 로그에 찍는다). 밖에 열린 서버에 먼저 닿은 사람이 주인이 되는 것을 막는다.
+  - `GET /api/auth/status`에 `setup_code_required:boolean`을 더한다(계정이 없고 이 요청의 주소에서는 코드가 필요할 때 true).
+- `POST /api/auth/login` JSON `{username,password}` → `{username}` + 쿠키. 사용자명·비밀번호 어느 쪽이 틀려도 같은 401 문구. 같은 IP에서 10분 안에 10회 실패하면 429, 성공하면 해당 IP 실패 기록을 지운다. IPv6는 앞 64비트가 같으면 같은 IP로 센다. 여기에 더해 **서버 전체**에서 10분 안에 실패가 100회 쌓이면 그 10분이 지날 때까지 로그인·기기 연결·비밀번호 변경 시도를 모두 429로 막는다(주소를 바꿔 가며 치는 것을 늦춘다. 성공으로 풀리지 않는다).
 - `POST /api/auth/logout` → `{ok:true}`, 세션 폐기, 쿠키 삭제.
 - `GET /api/assets` → `{items:Asset[], total:number}`. 쿼리(빈 문자열은 무시):
   - `q`: filename·title·note·text·종목명·태그 부분 일치, 대소문자 무시. `%` `_`는 글자 그대로 취급.
@@ -324,14 +327,14 @@
 
 - `GET /api/export/trades.csv`: `GET /api/trades`와 같은 필터(`limit`·`offset` 없음, 전부). `text/csv; charset=utf-8`, BOM 포함, `Content-Disposition: attachment; filename="maemae-moa-trades-YYYYMMDD.csv"`. 날짜 오름차순.
   - 열: `날짜,종목,구분,수량,단가,금액,실현손익,상태,태그,메모`. 구분은 `매수|매도`, 상태는 `확인|확인 전`, 태그는 `;`로 잇는다. 빈 값은 빈 칸.
-  - 글자 열(종목·태그·메모)이 `=`, `+`, `-`, `@`, 탭으로 시작하면 앞에 `'`를 붙인다(수식 주입 방지).
+  - 글자 열(종목·태그·메모)이 `=`, `+`, `-`, `@`, 탭, 줄바꿈(CR·LF)으로 시작하면 앞에 `'`를 붙인다(수식 주입 방지).
 - `POST /api/import/trades`: multipart `file`(CSV, 1MB·5000행 이하, UTF-8/UTF-8 BOM/CP949), 쿼리 `dry_run=1` 선택 → `{rows, valid, created, errors: [{row, field, message}]}`.
   - 위 내보내기 형식을 그대로 받는다. `상태`·`태그`·`메모` 열은 없어도 된다. 내보낼 때 붙인 `'`는 떼고 읽는다.
   - **전부 아니면 전무**: 오류가 한 줄이라도 있으면 아무것도 저장하지 않고 `created: 0`. `dry_run=1`이면 검사만 한다. `row`는 머리글 다음 줄이 1.
   - 저장되는 거래는 `source: manual`, `asset_id: null`. 검증 규칙은 `POST /api/trades`와 같다. 숫자의 천 단위 쉼표(`"1,200"`)는 받고 소수점은 받지 않는다.
   - 줄 단위 오류는 200에 `errors`로 준다(`field`는 CSV 열 이름). 인코딩·머리글 오류와 알 수 없는 열은 422, 1MB(1,000,000바이트)·5000행 초과는 413.
   - 알려진 한계: 원래 `'=`로 시작하던 메모는 왕복하면 앞의 `'`가 떨어진다.
-- `GET /api/export/backup` → 전체 백업 zip(`application/zip`, 파일 이름 `maemae-moa-backup-YYYYMMDD-HHMM.zip`): DB의 일관된 사본과 원본·썸네일 파일. 안의 모양은 데이터 폴더와 같다(`moa.sqlite3`, `originals/`, `thumbnails/`, 빠진 파일이 있으면 `missing-files.txt`). 계정의 비밀번호 해시가 들어 있으므로 화면에서 "안전한 곳에만 보관"이라고 알린다. 복원은 서버를 멈추고 파일을 풀어 넣는 수동 절차(`docs/nas-deploy.md`)다.
+- `GET /api/export/backup` → 전체 백업 zip(`application/zip`, 파일 이름 `maemae-moa-backup-YYYYMMDD-HHMM.zip`): DB의 일관된 사본과 원본·썸네일 파일. 안의 모양은 데이터 폴더와 같다(`moa.sqlite3`, `originals/`, `thumbnails/`, 빠진 파일이 있으면 `missing-files.txt`). 계정의 비밀번호 해시가 들어 있으므로 화면에서 "안전한 곳에만 보관"이라고 알린다. 복원은 서버를 멈추고 파일을 풀어 넣는 수동 절차(`docs/nas-deploy.md`)다. 백업은 한 번에 하나만 만들고 보낸다. 진행 중에 또 요청하면 409("백업을 만드는 중입니다").
 
 ### 계정
 
