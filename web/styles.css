@@ -2775,6 +2775,7 @@ body.is-selecting .tabbar {
 }
 
 .photo-btn {
+  position: relative;
   display: flex;
   justify-content: center;
   width: 100%;
@@ -2786,14 +2787,29 @@ body.is-selecting .tabbar {
   cursor: zoom-in;
 }
 
-/* 아주 긴 캡처도 화면 높이의 3/4 안에 다 보이게(누르면 확대 창에서 원래 크기로 본다) */
+/* 누르면 크게 볼 수 있다는 표시 */
+.photo-zoom {
+  position: absolute;
+  right: var(--s2);
+  bottom: var(--s2);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-pill);
+  background: rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+}
+
+/* 휴대폰: 그림 다음 첫 화면에 자동 인식 상태·다시 인식·첫 거래가 들어오게 그림을 화면 높이의 40%로 줄인다.
+   누르면 확대 창에서 원래 크기로 본다. 넓은 화면(두 칸)은 아래 미디어 쿼리에서 75%. */
 .detail-img {
   display: block;
   width: auto;
   max-width: 100%;
   height: auto;
-  max-height: 75vh;
-  max-height: 75dvh;
+  max-height: 40vh;
+  max-height: 40svh;
 }
 
 .detail-actions {
@@ -2874,15 +2890,127 @@ body.is-selecting .tabbar {
   justify-items: start;
 }
 
-.analysis,
-.trades-card {
+/* 자동 인식 판: 그림 바로 아래 한 덩어리 */
+.ana-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--s2);
+  gap: var(--s3);
+  padding-top: var(--s4);
+}
+
+.ana-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--s3);
+}
+
+.ana-head-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding-top: 10px;
+}
+
+.ana-re {
+  flex: none;
+  gap: var(--s1);
 }
 
 .ana-state {
+  font-size: var(--fs-md);
   font-weight: 700;
+  line-height: 1.4;
+}
+
+.ana-state.is-none {
+  color: var(--text-2);
+}
+
+/* 읽은 값 칩: 한 줄로 두고 넘치면 옆으로 민다(판이 길어져 첫 거래가 밀려나지 않게) */
+.ana-panel .detail-facts {
+  flex-wrap: nowrap;
+  margin: 0 calc(var(--s4) * -1);
+  padding: 0 var(--s4);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ana-panel .detail-facts::-webkit-scrollbar {
+  display: none;
+}
+
+.ana-panel .fact {
+  flex: none;
+  white-space: nowrap;
+}
+
+.ana-trades {
+  display: grid;
+  justify-items: stretch;
+  gap: var(--s1);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--line);
+}
+
+.ana-trades > .btn {
+  justify-self: start;
+  gap: var(--s1);
+}
+
+.ana-sub-title {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.ana-trades .trade-list {
+  margin: 0;
+}
+
+.ana-foot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s2);
+}
+
+.ana-foot .btn {
+  gap: var(--s1);
+  min-height: var(--h-btn-lg);
+  white-space: nowrap;
+}
+
+.ana-done {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  min-height: var(--h-btn-lg);
+  border-radius: var(--r-md);
+  background: var(--ok-soft);
+}
+
+.ana-done[hidden] {
+  display: none;
+}
+
+/* 모음: 한 줄(단추 + 칩) */
+.collect-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+}
+
+.collect-row .collection-chips {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.collect-btn {
+  flex: none;
+  gap: var(--s1);
 }
 
 .ana-state.is-busy {
@@ -3392,6 +3520,12 @@ body.is-selecting .tabbar {
   .detail-grid {
     grid-template-columns: minmax(0, 1.1fr) minmax(340px, 440px);
     align-items: start;
+  }
+
+  /* 두 칸에서는 자동 인식 판이 옆에 있으므로 그림을 크게 */
+  .detail-img {
+    max-height: 75vh;
+    max-height: 75dvh;
   }
 
   .cap-grid {

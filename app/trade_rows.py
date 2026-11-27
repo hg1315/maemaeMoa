@@ -78,8 +78,17 @@ def _date_of(match: re.Match[str], upload_date: date) -> str | None:
 
 
 def _strip_noise(tokens: list[str]) -> list[str]:
-    """열 사이에 끼는 _ | 같은 글자 하나짜리 잡음은 뺀다(숫자 자리에 생긴 것이면 개수가 맞지 않아 걸러진다)."""
+    """열 사이에 끼는 _ | 、 같은 잡음은 뺀다(숫자 자리에 생긴 것이면 개수가 맞지 않아 걸러진다)."""
     return [token for token in tokens if any(ch.isalnum() for ch in token)]
+
+
+def _amount_cells(tokens: list[str]) -> list[str]:
+    """단가·수량·금액 후보 칸. 같은 줄의 손익(…(…%)) 칸은 뺀다(손익은 _checked_pnl이 따로 읽는다)."""
+    return [token for token in tokens if not any(ch in token for ch in "()%")]
+
+
+def _has_digit(tokens: list[str]) -> bool:
+    return any(any(ch.isdigit() for ch in token) for token in tokens)
 
 
 def _checked_numbers(tokens: list[str], order: tuple[str, ...]) -> dict[str, int | None]:
@@ -178,18 +187,23 @@ def read_trades(
             continue
         day = _date_of(match, upload_date)
         first = lines[index]
-        rest = first[match.end():].split()
+        # OCR이 날짜와 구분 사이에 끼워 넣는 잡음(、 _ |)을 먼저 뺀다.
+        rest = _strip_noise(first[match.end():].split())
         second = lines[index + 1] if index + 1 < len(lines) and not _ROW_DATE.match(lines[index + 1]) else ""
         side_match = _SIDE.match(second) if second else None
         side_line = second
+        cells = rest
         if side_match is not None:
             index += 2
+            if not _has_digit(rest):
+                # 날짜 줄에는 날짜·종목만 있고 숫자는 구분 줄에 있는 화면(행마다 종목명이 있는 목록).
+                cells = _strip_noise(second[side_match.end():].split())
         else:
             index += 1
             if rest and rest[0] in _SIDES:
                 # 날짜와 구분이 한 줄에 있는 화면.
-                side_match, side_line, rest = _SIDE.match(rest[0]), " ".join(rest[1:]), rest[1:]
-        if not _looks_like_row(rest, side_match is not None):
+                side_match, side_line, cells = _SIDE.match(rest[0]), " ".join(rest[1:]), rest[1:]
+        if not _looks_like_row(cells, side_match is not None):
             continue
         if day is None or side_match is None or order is None:
             skipped += 1
@@ -198,7 +212,7 @@ def read_trades(
         # 순번은 숫자를 못 읽은 행에도 매긴다. 그래야 다시 인식할 때 뒤 행들의 열쇠가 밀리지 않는다.
         key = (day, side)
         ordinal[key] = ordinal.get(key, 0) + 1
-        numbers = _checked_numbers(_strip_noise(rest), order)
+        numbers = _checked_numbers(_amount_cells(cells), order)
         if numbers["quantity"] is None and numbers["amount"] is None:
             skipped += 1
             continue
