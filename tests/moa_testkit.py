@@ -422,6 +422,9 @@ FEATURES = {
     "trade_error_field": "거래 422 본문의 field(계약 68037aa)가 main에 없다",
     "skipped_rows": "analysis.suggested.skipped_rows(계약 68037aa)가 main에 없다",
     "pwa": "설치 파일이 main에 없다: GET /manifest.webmanifest(B5)와 web/manifest.webmanifest·sw.js(F5)",
+    "instrument_map": "종목 지도(M1)가 main에 없다: GET /api/instruments/map",
+    "devices": "기기 연결(B9)이 main에 없다: POST /api/devices/pair",
+    "gzip": "응답 압축(L5)이 main에 없다: Accept-Encoding: gzip에 Content-Encoding: gzip",
     "version": "버전(B7)이 main에 없다: GET /api/version",
     "issues": "이슈(B7)가 main에 없다: GET·POST /api/issues",
     "issues_tool": "이슈 도구(B7)가 main에 없다: tools/issues.py",
@@ -490,6 +493,10 @@ def _probe_features():
         found.add("issues")
     if (REPO_ROOT / "tools" / "issues.py").is_file():
         found.add("issues_tool")
+    if ("GET", "/api/instruments/map") in routes:
+        found.add("instrument_map")
+    if ("POST", "/api/devices/pair") in routes:
+        found.add("devices")
     # 응답에 키가 늘어나는 것(Trade.tags)은 경로로 알 수 없어 빈 임시 서버에 한 번 물어본다.
     root = Path(tempfile.mkdtemp(prefix="probe-", dir=SESSION_TMP))
     server = Server(root / "data")
@@ -502,6 +509,13 @@ def _probe_features():
             invalid = client.post("/api/trades", json={"date": "2026-01-02", "side": "buy", "quantity": 0})
             if invalid.status_code == 422 and "field" in invalid.json():
                 found.add("trade_error_field")
+        # 압축은 경로가 아니라 응답 머리글로만 보인다. 1KB가 넘는 화면 파일에 gzip을 청해 본다.
+        for path in ("/static/styles.css", "/static/app.js", "/"):
+            response = client.get(path, headers={"Accept-Encoding": "gzip"})
+            if response.status_code == 200 and len(response.content) >= 1024:
+                if response.headers.get("content-encoding", "").lower() == "gzip":
+                    found.add("gzip")
+                break
     finally:
         server.close()
         shutil.rmtree(root, True)
@@ -828,7 +842,11 @@ class MoaTestCase(unittest.TestCase):
     def assert_asset_shape(self, asset):
         self.assertIsInstance(asset, dict)
         expected_keys = ASSET_KEYS if has_feature("analysis") else ASSET_KEYS - {"analysis"}
+        if has_feature("devices"):
+            expected_keys = expected_keys | {"origin"}   # 계약 "기기 연결 › 올린 곳 기록": 읽기 전용 origin
         self.assertEqual(set(asset), expected_keys)
+        if "origin" in expected_keys and asset["origin"] is not None:
+            self.assertEqual(set(asset["origin"]), {"device", "app", "captured_at", "path"})
         try:
             uuid.UUID(asset["id"])
         except (ValueError, TypeError, AttributeError):
