@@ -23,16 +23,28 @@ import {
 
 let toastTimer = null;
 
-export function toast(message) {
+/** 잠깐 뜨는 알림. action {label, href}을 주면 오른쪽에 링크를 붙이고 조금 더 오래 둔다. */
+export function toast(message, { action = null } = {}) {
   const el = document.getElementById('toast');
   if (!el) return;
-  el.textContent = message;
+  const hide = () => {
+    el.hidden = true;
+    el.replaceChildren();
+    el.classList.remove('has-action');
+  };
+  if (action && action.label && action.href) {
+    const link = h('a', { class: 'toast-action', href: action.href }, action.label);
+    link.addEventListener('click', () => setTimeout(hide, 0));
+    el.replaceChildren(h('span', { class: 'toast-text' }, message), link);
+    el.classList.add('has-action');
+  } else {
+    el.replaceChildren();
+    el.classList.remove('has-action');
+    el.textContent = message;
+  }
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    el.hidden = true;
-    el.textContent = '';
-  }, 4000);
+  toastTimer = setTimeout(hide, action ? 7000 : 4000);
 }
 
 // ---------- 모달 ----------

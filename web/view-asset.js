@@ -16,6 +16,7 @@ import { groupDigits } from './format.js';
 import { openCollectionPicker } from './collections.js';
 import { collectionHash } from './view-captures.js';
 import { icon } from './icons.js';
+import { openIssueSheet, reportButton } from './issues.js';
 
 /** 이 캡처로 거래를 새로 적을 때 미리 채울 값: 기록 날짜 중 가장 최근, 종목이 하나뿐이면 그 종목, 매수/매도. */
 function tradeDefaults(asset) {
@@ -165,6 +166,14 @@ function build(root, initial, ctx, title) {
   const doneNote = h('p', { class: 'done-note ana-done', hidden: true }, icon('checkCircle', { size: 20 }), '모두 확인했습니다');
   const undoBtn = h('button', { type: 'button', class: 'btn btn-small', hidden: true }, '확인 취소');
   const anaMsg = h('p', { class: 'form-msg', role: 'status' });
+  // 자동 인식이 틀렸을 때 그 자리에서 이 캡처를 가리키는(asset_id) 제보를 보낸다.
+  const wrongBtn = h(
+    'button',
+    { type: 'button', class: 'btn btn-small btn-quiet ana-wrong', hidden: true },
+    icon('report', { size: 18 }),
+    '이 캡처가 잘못 인식됐어요',
+  );
+  wrongBtn.addEventListener('click', () => openIssueSheet({ kind: 'bug', assetId: asset.id, title: '자동 인식이 틀렸어요' }));
 
   const anaPanel = h(
     'section',
@@ -177,6 +186,7 @@ function build(root, initial, ctx, title) {
     h('div', { class: 'ana-foot' }, editBtn, allBtn, doneNote),
     undoBtn,
     anaMsg,
+    wrongBtn,
   );
 
   let busy = false;
@@ -276,6 +286,7 @@ function build(root, initial, ctx, title) {
     reLabel.textContent = kind === 'none' ? '지금 인식' : '다시 인식';
     reBtn.className = kind === 'none' ? 'btn btn-small btn-primary ana-re' : 'btn btn-small ana-re';
     reBtn.disabled = busy || analyzing;
+    wrongBtn.hidden = !(a && (a.state === 'done' || a.state === 'failed'));
     renderCandidates();
     renderSkipped();
     renderFoot();
@@ -535,6 +546,7 @@ export async function renderAsset(container, id, ctx) {
       { class: 'view-head is-sub' },
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': '뒤로', onclick: () => ctx.back('#/captures') }, icon('back')),
       title,
+      h('div', { class: 'head-actions' }, reportButton()),
     ),
     status,
   );

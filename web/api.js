@@ -148,34 +148,59 @@ export const api = {
     }),
 
   /** CSV 가져오기. dryRun이면 검사만 한다. → {rows, valid, created, errors:[{row, field, message}]} */
-  importTrades: async (file, dryRun) => {
+  importTrades: (file, dryRun) => {
     const form = new FormData();
     form.append('file', file, file.name || 'trades.csv');
-    let response;
-    try {
-      response = await fetch(dryRun ? '/api/import/trades?dry_run=1' : '/api/import/trades', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { Accept: 'application/json' },
-        body: form,
-      });
-    } catch {
-      throw new ApiError(0, NETWORK_MESSAGE);
-    }
-    let data = null;
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
-    }
-    if (!response.ok) {
-      if (response.status === 401) notifyUnauthorized();
-      throw new ApiError(response.status, messageFor(response.status, data), fieldOf(data));
-    }
-    if (!data || typeof data !== 'object') throw new ApiError(response.status, '서버 응답을 읽지 못했습니다.');
-    return data;
+    return postForm(dryRun ? '/api/import/trades?dry_run=1' : '/api/import/trades', form);
   },
+
+  // 버전과 이슈(버그 제보·요청). 계약 "이슈 (버그 제보·요청)"
+  version: () => request('GET', '/api/version'),
+  listIssues: (query) => request('GET', '/api/issues', { query }),
+  getIssue: (id) => request('GET', issuePath(id)),
+  createIssue: (body) => request('POST', '/api/issues', { body }),
+  patchIssue: (id, patch) => request('PATCH', issuePath(id), { body: patch }),
+  deleteIssue: (id) => request('DELETE', issuePath(id)),
+  /** 첨부 한 장 → Issue. 3장 넘으면 422, 5MB·4천만 화소 넘으면 413, 이미지가 아니면 415. */
+  addIssueAttachment: (id, file) => {
+    const form = new FormData();
+    form.append('file', file, file.name || 'screenshot');
+    return postForm(`${issuePath(id)}/attachments`, form);
+  },
+  deleteIssueAttachment: (id, attachmentId) =>
+    request('DELETE', `${issuePath(id)}/attachments/${encodeURIComponent(String(attachmentId))}`),
 };
+
+function issuePath(id) {
+  return `/api/issues/${encodeURIComponent(String(id))}`;
+}
+
+/** multipart POST(파일 하나). 오류는 request()와 같은 방식으로 던진다. */
+async function postForm(path, form) {
+  let response;
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      body: form,
+    });
+  } catch {
+    throw new ApiError(0, NETWORK_MESSAGE);
+  }
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!response.ok) {
+    if (response.status === 401) notifyUnauthorized();
+    throw new ApiError(response.status, messageFor(response.status, data), fieldOf(data));
+  }
+  if (!data || typeof data !== 'object') throw new ApiError(response.status, '서버 응답을 읽지 못했습니다.');
+  return data;
+}
 
 /** 내려받기 주소(쿠키로 인증되는 같은 출처 GET). */
 export const DOWNLOADS = {

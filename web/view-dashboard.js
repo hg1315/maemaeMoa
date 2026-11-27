@@ -1,4 +1,4 @@
-// 홈(#/home, 첫 화면): 요약 / 통계 / 보유 전환. 오른쪽 위 톱니는 설정.
+// 홈(#/home, 첫 화면): 요약 / 통계 / 보유 전환. 로고·제보·설정은 공통 상단 바에 있다.
 // 요약: 맨 위에 실현손익을 가장 큰 숫자로, 확인 전·빠진 값 안내, 월별 막대, 종목별·날짜별 목록, 최근 거래, 캡처.
 // 계약: docs/api-contract.md "거래와 대시보드", "통계·보유·내보내기", "화면 구조". 합계는 서버 값 그대로, null은 '—'.
 
@@ -362,12 +362,8 @@ export async function renderDashboard(container, route, ctx) {
     h(
       'section',
       { class: 'view dashboard' },
-      h(
-        'header',
-        { class: 'view-head' },
-        h('h1', { class: 'view-title' }, '매매모아'),
-        h('div', { class: 'head-actions' }, h('a', { class: 'btn icon-btn', href: '#/settings', 'aria-label': '설정' }, icon('gear'))),
-      ),
+      // 로고·이름·제보·설정은 모든 탭에 공통인 상단 바(index.html)에 있다.
+      h('h1', { class: 'visually-hidden' }, '홈'),
       viewNav,
       periodNav,
       rangeText,

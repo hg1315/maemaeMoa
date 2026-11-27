@@ -6,6 +6,7 @@ import { groupDigits, normalizeName } from './format.js';
 import { PERIODS, isValidYmd, periodRange, todayYmd } from './dates.js';
 import { openTradeDialog, tradePager } from './trades.js';
 import { icon } from './icons.js';
+import { reportButton } from './issues.js';
 
 const SIDE_OPTIONS = [
   ['', '전체'],
@@ -274,7 +275,7 @@ export async function renderTrades(container, route, ctx) {
         { class: 'view-head is-sub' },
         h('button', { type: 'button', class: 'icon-btn', 'aria-label': '뒤로', onclick: () => ctx.back('#/home') }, icon('back')),
         h('h1', { class: 'view-title' }, '거래 내역'),
-        h('div', { class: 'head-actions' }, h('button', { type: 'button', class: 'btn btn-small btn-primary', onclick: addTrade }, '거래 입력')),
+        h('div', { class: 'head-actions' }, reportButton(), h('button', { type: 'button', class: 'btn btn-small btn-primary', onclick: addTrade }, '거래 입력')),
       ),
       periodNav,
       quick,

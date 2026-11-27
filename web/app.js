@@ -35,6 +35,7 @@ import { renderInstruments } from './view-instruments.js';
 import { renderCaptures, collectionHash } from './view-captures.js';
 import { renderAsset } from './view-asset.js';
 import { icon } from './icons.js';
+import { openIssueSheet, renderIssues } from './issues.js';
 import {
   clearUploads,
   initUpload,
@@ -61,6 +62,8 @@ const els = {
   capturesDot: $('captures-dot'),
   settingsLink: $('settings-link'),
   recordLink: $('record-link'),
+  reportBtn: $('report-btn'),
+  sideReport: $('side-report'),
   uploadBadge: $('upload-badge'),
   tabs: Array.from(document.querySelectorAll('.tab')),
 };
@@ -72,10 +75,28 @@ const VIEWS = {
   instruments: renderInstruments,
   trades: renderTrades,
   settings: renderSettings,
+  issues: renderIssues,
 };
 const TAB_NAMES = ['home', 'calendar', 'captures', 'instruments'];
 // 탭이 아닌 화면이 강조할 탭. 거래 내역은 홈에서 들어오는 화면이다. 없으면 강조하지 않는다.
-const TAB_OF = { trades: 'home', settings: null };
+const TAB_OF = { trades: 'home', settings: null, issues: null };
+
+/**
+ * 뒤로 단추가 있는 하위 화면인지. 하위 화면에서는 상단 바(로고·제보·설정)를 숨기고 화면 머리가 대신한다.
+ * 탭 화면(홈·달력·캡처·종목 목록)과 올리기 화면은 상단 바를 보인다.
+ */
+function isSubScreen(r, where) {
+  if (where === 'detail') return true;
+  if (where === 'upload') return false;
+  if (r.name === 'trades' || r.name === 'settings' || r.name === 'issues') return true;
+  if (r.name === 'instruments' && r.args.length) return true;
+  if (r.name === 'captures' && r.args[0] === 'c') return true;
+  return false;
+}
+
+function markScreen(r, where) {
+  document.body.classList.toggle('is-sub-screen', isSubScreen(r, where));
+}
 
 /**
  * 예전 주소 → 새 주소(F6 화면 구조 개편). 쿼리는 그대로 넘긴다.
@@ -200,17 +221,51 @@ function updateNav(routeName) {
   }
   const mark = (el, on) => (on ? el.setAttribute('aria-current', 'page') : el.removeAttribute('aria-current'));
   mark(els.recordLink, shown === 'upload');
-  mark(els.settingsLink, routeName === 'settings');
+  mark(els.settingsLink, routeName === 'settings' || routeName === 'issues');
+}
+
+/** 제보에 넣는 오류 설명. 서버 오류는 상태 번호만, 화면 코드 오류는 종류와 문장만(화면 내용·금액·종목은 넣지 않는다). */
+function errorNote(err) {
+  if (!err) return '';
+  if (typeof err.status === 'number') return `서버 응답 오류 ${err.status}`;
+  const name = typeof err.name === 'string' ? err.name : 'Error';
+  const message = typeof err.message === 'string' ? err.message.slice(0, 200) : '';
+  return message ? `화면 오류 ${name}: ${message}` : `화면 오류 ${name}`;
 }
 
 function showViewError(container, err) {
   console.error(err);
+  const note = errorNote(err);
   container.replaceChildren(
     h(
       'section',
       { class: 'view' },
-      h('p', { class: 'list-status', role: 'alert' }, '화면을 표시하지 못했습니다.'),
-      h('button', { type: 'button', class: 'btn', onclick: () => ctx.reload() }, '다시 시도'),
+      h(
+        'div',
+        { class: 'empty' },
+        h('span', { class: 'empty-icon' }, icon('report')),
+        h('p', { class: 'empty-title', role: 'alert' }, '문제가 생겼습니다'),
+        h('p', null, '화면을 표시하지 못했습니다. 다시 시도해도 같으면 알려 주세요.'),
+        h(
+          'div',
+          { class: 'empty-actions' },
+          h('button', { type: 'button', class: 'btn', onclick: () => ctx.reload() }, '다시 시도'),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-primary',
+              onclick: () =>
+                openIssueSheet({
+                  kind: 'bug',
+                  title: '화면이 표시되지 않아요',
+                  body: `무엇을 했나요?\n\n(자동으로 붙인 오류 정보: ${note || '없음'})`,
+                }),
+            },
+            '이 문제 제보하기',
+          ),
+        ),
+      ),
     ),
   );
 }
@@ -235,6 +290,7 @@ async function route({ force = false, keepDetail = false, keepModals = false } =
   if (r.name === 'asset' && r.args[0]) {
     const id = r.args[0];
     show('detail');
+    markScreen(r, 'detail');
     updateNav(r.name);
     if (keepDetail && !force && detail.id === id && detail.ok) return;
     detailToken += 1;
@@ -254,6 +310,7 @@ async function route({ force = false, keepDetail = false, keepModals = false } =
 
   if (r.name === 'upload') {
     show('upload');
+    markScreen(r, 'upload');
     updateNav(r.name);
     window.scrollTo(0, uploadView.scrollY);
     showUploadScreen();
@@ -267,6 +324,7 @@ async function route({ force = false, keepDetail = false, keepModals = false } =
   }
 
   show('main');
+  markScreen(r, 'main');
   if (TAB_NAMES.includes(r.name)) activeTab = r.name;
   else if (TAB_OF[r.name]) activeTab = TAB_OF[r.name];
   rememberTab(r.name);
@@ -479,6 +537,10 @@ function wireChrome() {
       ctx.go(onThisTab ? rootHash : lastTabHash[name] || rootHash);
     });
   }
+
+  const report = () => openIssueSheet({});
+  els.reportBtn.addEventListener('click', report);
+  els.sideReport.addEventListener('click', report);
 
   els.recordLink.addEventListener('click', (event) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
