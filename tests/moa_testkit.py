@@ -6,6 +6,7 @@ docs/review.md의 가정 표와 같은 번호(A1…)를 쓴다. 계약이 확정
 """
 
 import atexit
+import functools
 import gc
 import io
 import itertools
@@ -42,6 +43,8 @@ atexit.register(shutil.rmtree, SESSION_TMP, True)
 os.environ["MOA_DATA_DIR"] = str(SESSION_TMP / "unused-default" / "data")
 os.environ.pop("MOA_ALLOWED_ORIGINS", None)
 os.environ.pop("MOA_SECURE_COOKIE", None)
+# 자동 인식 작업자가 다른 테스트에 끼어들지 않게 기본은 끈다. 자동 인식 테스트만 켠다(test_analysis.py).
+os.environ["MOA_OCR"] = "off"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -61,11 +64,17 @@ CSP = (
 ASSET_KEYS = {
     "id", "filename", "title", "uploaded_at", "upload_date", "dates", "instruments", "tags",
     "kind", "side", "status", "note", "text", "width", "height", "size",
-    "thumbnail_url", "original_url",
+    "thumbnail_url", "original_url", "analysis",
 }
+ANALYSIS_KEYS = {"state", "engine", "analyzed_at", "error", "applied", "suggested"}
+ANALYSIS_STATES = ("pending", "running", "done", "failed", "skipped")
+AUTO_FIELDS = ("dates", "instruments", "kind", "side", "text")
+SUGGESTED_KEYS = {"kind", "side", "dates", "date_candidates", "instruments", "text"}
+# "자동 인식으로 거래 만들기"(B4)가 들어오면 suggested에 trades가, applied에 "trades"가 더해진다.
+TRADE_SUGGESTION_KEY = "trades"
 EDITABLE_KEYS = ("title", "dates", "instruments", "tags", "kind", "side", "status", "note", "text")
 KINDS = ("trade", "holdings", "profit", "memo", "other")
-SIDES = ("buy", "sell", "none")
+SIDES = ("buy", "sell", "both", "none")
 STATUSES = ("needs_review", "confirmed")
 MAX_FILES = 20
 MAX_FILE_BYTES_UPPER = 15 * 1024 * 1024  # "15MB"를 MiB로 읽어도 이 값을 넘으면 초과다
@@ -357,9 +366,12 @@ class _ClientAddress:
 class Server:
     """임시 data_dir 하나에 붙은 앱과 TestClient. lifespan을 켠 채로 유지한다."""
 
-    def __init__(self, data_dir, use_argument=True):
+    def __init__(self, data_dir, use_argument=True, **app_options):
         self.data_dir = Path(data_dir)
-        self.app = create_app(data_dir=self.data_dir) if use_argument else create_app()
+        if use_argument:
+            self.app = create_app(data_dir=self.data_dir, **app_options)
+        else:
+            self.app = create_app(**app_options)
         self.address = _ClientAddress(self.app)
         # 서버 예외를 테스트 예외로 올리지 않고 500 응답으로 받아 상태 코드 비교에서 드러나게 한다.
         self.client = TestClient(self.address, raise_server_exceptions=False)
@@ -386,6 +398,181 @@ def _restore_env(name, value):
         os.environ[name] = value
 
 
+# --------------------------------------------------------------------------
+# 아직 main에 없는 계약 기능 (R5): 없으면 그 테스트를 건너뛰고, 들어오면 저절로 켠다
+# --------------------------------------------------------------------------
+#
+# 판정은 계약에 적힌 겉모습(경로, create_app 인자, 응답의 키)만 본다. 구현 내부 모듈 이름은 보지 않는다.
+# 자동 인식과 함께 계약에 들어온 규칙(공백 무시 이름 비교, side=both)은 계약 수정 5f50bb0에서
+# B2에 배정됐으므로 B2(자동 인식 엔드포인트)가 들어온 것을 기준으로 켠다. B2가 들어왔는데
+# 이 규칙이 없으면 건너뛰지 않고 실패한다.
+
+FEATURES = {
+    "analysis": "자동 인식(B2)이 main에 없다: /api/analysis/status, create_app(ocr=), Asset.analysis",
+    "spaceless_names": "공백 무시 이름 비교(계약 5f50bb0)는 B2와 함께 들어온다. B2가 main에 없다",
+    "side_both": "side=both(계약 5f50bb0)는 B2와 함께 들어온다. B2가 main에 없다",
+    "trade_tags": "거래 태그(L2)가 main에 없다: Trade.tags",
+    "trade_tag_list": "거래 태그 목록(L2)이 main에 없다: GET /api/trades/tags",
+    "trade_stats": "거래 통계(L2)가 main에 없다: GET /api/trades/stats",
+    "holdings": "보유 추정(L2)이 main에 없다: GET /api/holdings",
+    "trades_csv": "거래 CSV 내보내기(L2)가 main에 없다: GET /api/export/trades.csv",
+    "trades_import": "거래 CSV 가져오기(L2)가 main에 없다: POST /api/import/trades",
+    "backup": "전체 백업(B5)이 main에 없다: GET /api/export/backup",
+    "password": "비밀번호 변경(B5)이 main에 없다: POST /api/auth/password",
+    "trade_error_field": "거래 422 본문의 field(계약 68037aa)가 main에 없다",
+    "skipped_rows": "analysis.suggested.skipped_rows(계약 68037aa)가 main에 없다",
+    "pwa": "설치 파일이 main에 없다: GET /manifest.webmanifest(B5)와 web/manifest.webmanifest·sw.js(F5)",
+    "trade_rows": "체결 내역 거래 행 인식(B4)이 main에 없다",
+    "auto_trade_tombstone": "사용자가 지운 자동 거래를 다시 만들지 않는 규칙(계약 68037aa)이 main에 아직 없다",
+}
+
+# 체결 내역 화면처럼 보이는 인식 글자(지어낸 숫자). 단가 × 수량 = 금액, 매도 수익률 = 50 ÷ (400 − 50) = 14.29%.
+# 행 모양은 실제 체결 화면(체결일·일평균 체결단가·체결수량·체결금액 / 구분·평균단가·잔고수량·손익(수익률))을 따른다(A61).
+TRADE_SCREEN_TEXT = "\n".join([
+    "체결 내역",
+    "기아",
+    "체결일 일평균체결단가 체결수량 체결금액",
+    "구분 평균매수단가 잔고수량 손익금액(수익률)",
+    "2026.01.29 100 3 300",
+    "매수 100 3 -",
+    "2026.01.28 200 2 400",
+    "매도 - 0 50(14.29%)",
+])
+_ROUTE_FEATURES = {
+    "trade_tag_list": ("GET", "/api/trades/tags"),
+    "trade_stats": ("GET", "/api/trades/stats"),
+    "holdings": ("GET", "/api/holdings"),
+    "trades_csv": ("GET", "/api/export/trades.csv"),
+    "trades_import": ("POST", "/api/import/trades"),
+    "backup": ("GET", "/api/export/backup"),
+    "password": ("POST", "/api/auth/password"),
+    "pwa": ("GET", "/manifest.webmanifest"),
+}
+_detected = None
+
+
+def _route_table():
+    from app.main import app as default_app
+
+    table = set()
+    for route in default_app.routes:
+        for method in getattr(route, "methods", None) or ():
+            table.add((method, getattr(route, "path", None)))
+    return table
+
+
+def _probe_features():
+    import inspect
+
+    found = set()
+    routes = _route_table()
+    if ("GET", "/api/analysis/status") in routes and "ocr" in inspect.signature(create_app).parameters:
+        found.update(("analysis", "spaceless_names", "side_both"))
+    for name, route in _ROUTE_FEATURES.items():
+        if route in routes:
+            found.add(name)
+    # 설치 파일은 서버(B5)가 web/의 파일을 내주는 것이라 화면 쪽(F5) 파일이 있어야 갖춰진다.
+    if not all((REPO_ROOT / "web" / name).is_file() for name in ("manifest.webmanifest", "sw.js")):
+        found.discard("pwa")
+    # 응답에 키가 늘어나는 것(Trade.tags)은 경로로 알 수 없어 빈 임시 서버에 한 번 물어본다.
+    root = Path(tempfile.mkdtemp(prefix="probe-", dir=SESSION_TMP))
+    server = Server(root / "data")
+    try:
+        client = server.client
+        if client.post("/api/auth/setup", json={"username": "probe-owner", "password": "probe-passphrase"}).is_success:
+            trade = client.post("/api/trades", json={"date": "2026-01-02", "side": "buy"})
+            if trade.status_code == 200 and "tags" in trade.json():
+                found.add("trade_tags")
+            invalid = client.post("/api/trades", json={"date": "2026-01-02", "side": "buy", "quantity": 0})
+            if invalid.status_code == 422 and "field" in invalid.json():
+                found.add("trade_error_field")
+    finally:
+        server.close()
+        shutil.rmtree(root, True)
+    if "analysis" in found:
+        # 제안값의 키는 인식이 끝난 사진에서만 보인다. 가짜 ocr로 한 장 인식해 본다.
+        previous = os.environ.get("MOA_OCR")
+        os.environ["MOA_OCR"] = "auto"
+        root = Path(tempfile.mkdtemp(prefix="probe-", dir=SESSION_TMP))
+        server = Server(root / "data", ocr=lambda path: TRADE_SCREEN_TEXT, sync_analysis=True)
+        try:
+            client = server.client
+            client.post("/api/auth/setup", json={"username": "probe-owner", "password": "probe-passphrase"})
+            response = client.post("/api/assets", files=[("files", ("p.png", png_bytes(), "image/png"))])
+            if response.status_code == 200 and response.json()["items"]:
+                asset = response.json()["items"][0]
+                suggested = asset.get("analysis", {}).get("suggested") or {}
+                if "skipped_rows" in suggested:
+                    found.add("skipped_rows")
+                made = client.get("/api/trades", params={"asset_id": asset["id"]}).json()["items"]
+                if made:
+                    found.add("trade_rows")
+                    # 자동 거래 하나를 지우고 다시 인식했을 때 되살아나지 않으면 그 규칙이 들어온 것이다.
+                    client.delete(f"/api/trades/{made[0]['id']}")
+                    client.post(f"/api/assets/{asset['id']}/analyze")
+                    after = client.get("/api/trades", params={"asset_id": asset["id"]}).json()["items"]
+                    if len(after) == len(made) - 1:
+                        found.add("auto_trade_tombstone")
+        finally:
+            server.close()
+            shutil.rmtree(root, True)
+            _restore_env("MOA_OCR", previous)
+    return frozenset(found)
+
+
+def has_feature(name):
+    """MOA_TEST_FEATURES=이름,이름 으로 판정을 덮어쓸 수 있다(판정이 틀렸을 때 강제로 켜 보는 용도)."""
+    global _detected
+    if name not in FEATURES:
+        raise KeyError(name)
+    if _detected is None:
+        forced = {item.strip() for item in os.environ.get("MOA_TEST_FEATURES", "").split(",") if item.strip()}
+        unknown = forced - set(FEATURES)
+        if unknown:
+            raise KeyError(f"MOA_TEST_FEATURES에 모르는 이름: {sorted(unknown)}")
+        _detected = _probe_features() | frozenset(forced)
+    return name in _detected
+
+
+def detected_features():
+    has_feature("analysis")
+    return sorted(_detected)
+
+
+_TRADE_PATH = re.compile(r"/api/trades(/[0-9A-Za-z-]+)?")
+
+
+def _is_trade_validation(response):
+    """POST /api/trades·PATCH /api/trades/{id}의 422(일괄 확인·통계·태그·가져오기는 아니다)."""
+    request = response.request
+    path = request.url.path
+    if response.status_code != 422 or request.method not in ("POST", "PATCH"):
+        return False
+    if not _TRADE_PATH.fullmatch(path) or path.rsplit("/", 1)[-1] in ("confirm", "stats", "tags"):
+        return False
+    return (request.method == "POST") == (path == "/api/trades")
+
+
+def requires(*names):
+    """테스트 메서드 장식자. 기능이 없으면 그 테스트만 건너뛴다(판정은 처음 쓸 때 한 번)."""
+
+    def decorate(test):
+        @functools.wraps(test)
+        def wrapper(self, *args, **kwargs):
+            skip_unless_features(self, names)
+            return test(self, *args, **kwargs)
+
+        return wrapper
+
+    return decorate
+
+
+def skip_unless_features(case, names):
+    missing = [name for name in names if not has_feature(name)]
+    if missing:
+        case.skipTest("; ".join(FEATURES[name] for name in missing))
+
+
 class MoaTestCase(unittest.TestCase):
     """테스트마다 새 임시 data_dir과 앱을 만든다. 기본은 계정을 만들고 로그인한 상태."""
 
@@ -393,15 +580,18 @@ class MoaTestCase(unittest.TestCase):
     PASSWORD = "moa-test-passphrase"
     ENV = {}           # 앱을 만들기 전에 넣을 환경 변수(A3: 요청이 끝날 때까지 유지)
     AUTO_LOGIN = True  # False면 계정이 없는 상태로 시작
+    REQUIRES = ()      # FEATURES 이름. 하나라도 없으면 이 클래스의 테스트를 모두 건너뛴다
     maxDiff = None
 
     def setUp(self):
         super().setUp()
-        for name in ("MOA_ALLOWED_ORIGINS", "MOA_SECURE_COOKIE"):
+        skip_unless_features(self, self.REQUIRES)
+        for name in ("MOA_ALLOWED_ORIGINS", "MOA_SECURE_COOKIE", "MOA_OCR", "MOA_TESSDATA_DIR"):
             self.addCleanup(_restore_env, name, os.environ.pop(name, None))
+        os.environ["MOA_OCR"] = "off"
         os.environ.update(self.ENV)
         self.session_token = None
-        self.server = self.start_server()
+        self.server = self.start_server(**self.app_options())
         self.client = self.server.client
         self.data_dir = self.server.data_dir
         if self.AUTO_LOGIN:
@@ -417,8 +607,12 @@ class MoaTestCase(unittest.TestCase):
         data_dir.mkdir(parents=True)
         return data_dir
 
-    def start_server(self, data_dir=None, use_argument=True):
-        server = Server(data_dir or self.new_data_dir(), use_argument=use_argument)
+    def app_options(self):
+        """create_app에 더 넘길 인자(ocr, sync_analysis). 자동 인식 테스트가 바꾼다."""
+        return {}
+
+    def start_server(self, data_dir=None, use_argument=True, **app_options):
+        server = Server(data_dir or self.new_data_dir(), use_argument=use_argument, **app_options)
         self.addCleanup(server.close)
         return server
 
@@ -556,7 +750,12 @@ class MoaTestCase(unittest.TestCase):
         except ValueError:
             self.fail(f"오류 본문이 JSON이 아닙니다. {where}")
         self.assertIsInstance(body, dict, where)
-        self.assertEqual(set(body), {"detail"}, where)
+        if _is_trade_validation(response) and has_feature("trade_error_field"):
+            # 계약 68037aa: 거래 검증 오류(422)는 detail과 함께 field(필드 이름 또는 null)
+            self.assertEqual(set(body), {"detail", "field"}, where)
+            self.assertTrue(body["field"] is None or isinstance(body["field"], str), where)
+        else:
+            self.assertEqual(set(body), {"detail"}, where)
         detail = body["detail"]
         self.assertIsInstance(detail, str, where)
         self.assertTrue(detail.strip(), where)
@@ -612,7 +811,8 @@ class MoaTestCase(unittest.TestCase):
 
     def assert_asset_shape(self, asset):
         self.assertIsInstance(asset, dict)
-        self.assertEqual(set(asset), ASSET_KEYS)
+        expected_keys = ASSET_KEYS if has_feature("analysis") else ASSET_KEYS - {"analysis"}
+        self.assertEqual(set(asset), expected_keys)
         try:
             uuid.UUID(asset["id"])
         except (ValueError, TypeError, AttributeError):
@@ -634,3 +834,46 @@ class MoaTestCase(unittest.TestCase):
         parse_uploaded_at(asset["uploaded_at"])
         self.assertEqual(asset["thumbnail_url"], f"/api/assets/{asset['id']}/thumbnail")
         self.assertEqual(asset["original_url"], f"/api/assets/{asset['id']}/original")
+        if "analysis" in expected_keys:
+            self.assert_analysis_shape(asset["analysis"])
+
+    def assert_analysis_shape(self, analysis):
+        self.assertIsInstance(analysis, dict)
+        self.assertEqual(set(analysis), ANALYSIS_KEYS)
+        self.assertIn(analysis["state"], ANALYSIS_STATES)
+        applied = analysis["applied"]
+        self.assertIsInstance(applied, list, "applied는 항상 배열")
+        self.assertEqual(len(applied), len(set(applied)), "applied에 중복")
+        self.assertLessEqual(set(applied), set(AUTO_FIELDS) | {TRADE_SUGGESTION_KEY})
+        if analysis["engine"] is not None:
+            self.assertIsInstance(analysis["engine"], str)
+        if analysis["analyzed_at"] is not None:
+            parse_uploaded_at(analysis["analyzed_at"])
+        if analysis["error"] is not None:
+            self.assertIsInstance(analysis["error"], str)
+            self.assertRegex(analysis["error"], _HANGUL, "error는 한국어 문장")
+            for path in (self.data_dir, REPO_ROOT, SESSION_TMP):
+                self.assertNotIn(str(path).lower(), analysis["error"].lower(), "error에 내부 경로")
+        suggested = analysis["suggested"]
+        if suggested is not None:
+            self.assertIsInstance(suggested, dict)
+            extra = {TRADE_SUGGESTION_KEY, "skipped_rows"}
+            self.assertEqual(set(suggested) - extra, SUGGESTED_KEYS, "제안값에 계약에 없는 항목(수량·금액 등)")
+            if TRADE_SUGGESTION_KEY in suggested:
+                self.assertIsInstance(suggested[TRADE_SUGGESTION_KEY], list, "suggested.trades는 배열")
+            if has_feature("skipped_rows"):
+                # 계약 68037aa: 만들지 못한 행 수, 정수, 없으면 0
+                self.assertIn("skipped_rows", suggested)
+                self.assertIs(type(suggested["skipped_rows"]), int)
+                self.assertGreaterEqual(suggested["skipped_rows"], 0)
+            else:
+                self.assertNotIn("skipped_rows", suggested)
+            self.assertIn(suggested["kind"], KINDS)
+            self.assertIn(suggested["side"], SIDES)
+            self.assertEqual(suggested["dates"], sorted(set(suggested["dates"])))
+            self.assertIsInstance(suggested["instruments"], list)
+            self.assertIsInstance(suggested["text"], str)
+            self.assertLessEqual(len(suggested["text"]), 20000)
+            for candidate in suggested["date_candidates"]:
+                self.assertEqual(set(candidate), {"text", "date"})
+                self.assertRegex(candidate["date"], r"^\d{4}-\d{2}-\d{2}$")

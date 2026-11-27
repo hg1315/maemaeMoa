@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from moa_testkit import MoaTestCase  # noqa: E402
+from moa_testkit import MoaTestCase, requires  # noqa: E402
 
 
 class EmptyStateTests(MoaTestCase):
@@ -199,6 +199,12 @@ class InstrumentListTests(MoaTestCase):
 
     def test_same_instrument_twice_on_one_asset_counts_once(self):
         asset = self.make_asset(dates=["2026-07-01"], instruments=["NAVER", "naver", " Naver "])
+        self.assertEqual(asset["instruments"], ["NAVER"])
+        self.assertIn(("NAVER", 2, "2026-07-01"), self.items())
+
+    @requires("spaceless_names")
+    def test_space_variant_on_one_asset_counts_once(self):
+        asset = self.make_asset(dates=["2026-07-01"], instruments=["NAVER", "NA VER"])
         self.assertEqual(asset["instruments"], ["NAVER"])
         self.assertIn(("NAVER", 2, "2026-07-01"), self.items())
 

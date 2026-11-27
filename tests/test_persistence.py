@@ -193,6 +193,7 @@ def _run_isolated(script, env_data_dir):
     """새 파이썬 프로세스에서 저장소 루트를 기준으로 script를 실행하고 마지막 줄의 JSON을 돌려준다."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("MOA_")}
     env["MOA_DATA_DIR"] = str(env_data_dir)
+    env["MOA_OCR"] = "off"
     env["PYTHONIOENCODING"] = "utf-8"
     completed = subprocess.run(
         [sys.executable, "-W", "ignore", "-c", script],
