@@ -3036,7 +3036,8 @@ body.is-selecting .tabbar {
   color: #ffffff;
 }
 
-/* 휴대폰: 그림 다음 첫 화면에 자동 인식 상태·다시 인식·첫 거래가 들어오게 그림을 화면 높이의 40%로 줄인다.
+/* 휴대폰: 그림 다음 첫 화면에 자동 인식 상태·다시 인식·첫 거래 줄 전체가 하단 탭 위에 들어오게 그림 높이를 줄인다.
+   화면 높이의 40%와 '화면 높이 - 500px'(머리·판 머리·칩·첫 거래·하단 탭 자리) 중 작은 쪽, 그래도 150px 이상.
    누르면 확대 창에서 원래 크기로 본다. 넓은 화면(두 칸)은 아래 미디어 쿼리에서 75%. */
 .detail-img {
   display: block;
@@ -3044,7 +3045,15 @@ body.is-selecting .tabbar {
   max-width: 100%;
   height: auto;
   max-height: 40vh;
-  max-height: 40svh;
+  max-height: max(150px, min(40vh, calc(100vh - 500px)));
+  max-height: max(150px, min(40svh, calc(100svh - 500px)));
+}
+
+/* 처음 설정의 설정 코드(숫자 8자리) */
+.input-code {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.2em;
 }
 
 .detail-actions {

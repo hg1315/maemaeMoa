@@ -626,7 +626,18 @@ function leaveApp() {
 const LEAD = {
   login: '로그인하세요.',
   setup: '처음 사용합니다. 혼자 쓸 계정을 하나 만드세요.',
+  setupCode: '처음 사용합니다. 서버 로그에 찍힌 설정 코드를 넣고 혼자 쓸 계정을 하나 만드세요.',
 };
+
+// 첫 계정 보호(계약 "인증"): 서버를 켠 PC가 아닌 기기에서 처음 설정하면 설정 코드가 필요하다.
+let setupCodeRequired = false;
+
+function syncSetupCode() {
+  const field = $('setup-code-field');
+  const input = $('setup-code');
+  field.hidden = !setupCodeRequired;
+  input.required = setupCodeRequired;
+}
 
 function formMsg(form) {
   return form.querySelector('.form-msg');
@@ -639,13 +650,15 @@ function showAuth(mode, lead) {
   els.auth.hidden = false;
   els.loginForm.hidden = mode !== 'login';
   els.setupForm.hidden = mode !== 'setup';
-  els.authLead.textContent = lead || LEAD[mode];
+  if (mode === 'setup') syncSetupCode();
+  els.authLead.textContent = lead || (mode === 'setup' && setupCodeRequired ? LEAD.setupCode : LEAD[mode]);
   const form = mode === 'setup' ? els.setupForm : els.loginForm;
   formMsg(form).textContent = '';
   if (mode === 'login' && session.username && !form.elements.username.value) {
     form.elements.username.value = session.username;
   }
-  const first = form.elements.username.value ? form.elements.password : form.elements.username;
+  let first = form.elements.username.value ? form.elements.password : form.elements.username;
+  if (mode === 'setup' && setupCodeRequired && !$('setup-code').value) first = $('setup-code');
   first.focus();
 }
 
@@ -726,10 +739,18 @@ function wireAuth() {
       msg.textContent = '비밀번호가 서로 다릅니다.';
       return;
     }
+    const codeInput = $('setup-code');
+    // 붙여 넣은 '1234 5678'·'1234-5678'도 받는다.
+    const code = codeInput.value.replace(/[\s-]+/g, '');
+    if (setupCodeRequired && !/^\d{8}$/.test(code)) {
+      msg.textContent = '설정 코드 숫자 8자리를 넣으세요.';
+      codeInput.focus();
+      return;
+    }
     msg.textContent = '';
     setBusy(form, true);
     try {
-      const res = await api.setup(username, password);
+      const res = await api.setup(username, password, setupCodeRequired ? code : null);
       setBusy(form, false);
       enterApp(typeof res.username === 'string' ? res.username : username);
     } catch (err) {
@@ -737,6 +758,17 @@ function wireAuth() {
       if (err.status === 409) {
         form.reset();
         showAuth('login', '이미 계정이 있습니다. 로그인하세요.');
+      } else if (err.status === 403) {
+        // 코드가 틀렸거나, 이 기기에서는 코드가 필요한데 칸이 없었다.
+        const wasShown = setupCodeRequired;
+        setupCodeRequired = true;
+        syncSetupCode();
+        els.authLead.textContent = LEAD.setupCode;
+        msg.textContent = wasShown
+          ? '설정 코드가 맞지 않습니다. 서버 로그에 찍힌 숫자 8자리를 다시 확인하세요. 다섯 번 틀리면 새 코드가 로그에 찍힙니다.'
+          : '이 기기에서는 설정 코드가 필요합니다. 서버 로그에 찍힌 숫자 8자리를 넣으세요.';
+        codeInput.focus();
+        codeInput.select();
       } else {
         msg.textContent = err.message;
       }
@@ -762,6 +794,7 @@ async function checkStatus() {
     els.bootRetry.hidden = false;
     return;
   }
+  setupCodeRequired = Boolean(status.setup_required && status.setup_code_required === true);
   if (status.setup_required) showAuth('setup');
   else if (!status.authenticated) showAuth('login');
   else enterApp(typeof status.username === 'string' ? status.username : '');

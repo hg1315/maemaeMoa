@@ -1,6 +1,6 @@
 // 캡처 상세. 자동 인식이 이 앱의 주 기능이므로 그림 바로 아래에 자동 인식 판을 둔다(계약 "화면 구조", F7a).
 // 1. 캡처 그림(누르면 확대)
-// 2. 자동 인식 판: 상태 한 줄과 다시 인식, 읽은 값 칩, 날짜 후보, 읽지 못한 행, 이 캡처의 거래, 모두 맞아요·고치기
+// 2. 자동 인식 판: 상태 한 줄과 다시 인식, 읽은 값 칩, 이 캡처의 거래(아래에 읽지 못한 행 안내), 날짜 후보, 모두 맞아요·고치기
 // 3. 모음에 추가와 내 모음(한 줄)
 // 4. 정보 고치기(접힘), 파일·원본 받기·삭제
 
@@ -180,9 +180,9 @@ function build(root, initial, ctx, title) {
     { class: 'card ana-panel', 'aria-label': '자동 인식' },
     h('div', { class: 'ana-head' }, h('div', { class: 'ana-head-text' }, anaState, anaDetail), reBtn),
     facts,
+    // 첫 거래 줄이 첫 화면에 들어오게 날짜 후보·읽지 못한 행 안내는 거래 목록 아래에 둔다.
+    h('div', { class: 'ana-trades' }, tradeCount, pager.el, skipBox, addBtn),
     candBox,
-    skipBox,
-    h('div', { class: 'ana-trades' }, tradeCount, pager.el, addBtn),
     h('div', { class: 'ana-foot' }, editBtn, allBtn, doneNote),
     undoBtn,
     anaMsg,
