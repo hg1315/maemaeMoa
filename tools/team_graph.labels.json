@@ -41,6 +41,7 @@
   "quit": "Ctrl+C 종료",
   "timeline": "최근 {0}분 · 한 칸 1분",
   "now": "지금",
+  "worked": "누적 작업",
   "mergeFrom": "{0} 병합",
   "herdrDown": "Herdr에 연결할 수 없어 다시 시도 중",
   "units": {

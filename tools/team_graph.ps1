@@ -19,6 +19,7 @@ $worktreeDir = Join-Path (Split-Path -Parent $repoDir) ((Split-Path -Leaf $repoD
 $progressFile = Join-Path $repoDir '.team\progress.json'
 $labelFile = Join-Path $PSScriptRoot 'team_graph.labels.json'
 $historyFile = Join-Path $repoDir '.team\graph_history.json'
+$worktimeFile = Join-Path $repoDir '.team\graph_worktime.json'
 
 $E = [string][char]27
 function Rgb([int]$r, [int]$g, [int]$b) { return "${E}[38;2;${r};${g};${b}m" }
@@ -68,7 +69,7 @@ $L = @{
     metric = @{ web = 'web {0:N0} ln'; app = 'app {0:N0} ln'; tests = 'tests {0:N0}'; nas = 'plan {0:N0} ln +{1}'; ledger = 'ledger {0:N0} ln'; empty = '-' }
     ahead = '+{0}'; dirty = '~{0}'; noWorktree = 'worktree not created'
     pipeline = 'PIPELINE'; commits = 'COMMITS'; quit = 'Ctrl+C'
-    timeline = 'LAST {0} MIN - 1 CELL = 1 MIN'; now = 'now'; mergeFrom = 'merge {0}'
+    timeline = 'LAST {0} MIN - 1 CELL = 1 MIN'; now = 'now'; mergeFrom = 'merge {0}'; worked = 'WORKED'
     herdrDown = 'herdr not reachable - retrying'
     units = @{ s = 's'; m = 'm'; h = 'h'; d = 'd' }
     ago = ''
@@ -93,6 +94,9 @@ $script:Agents = @{}
 $script:State = @{}
 $script:History = @{}
 $script:HistorySaved = [long]0
+$script:WorkSeconds = [double]0
+$script:WorkTick = $null
+$script:WorkSaved = [datetime]::MinValue
 $script:Git = @{}
 $script:Commits = @()
 $script:Progress = $null
@@ -280,6 +284,62 @@ function Get-ShortSubject([string]$s, [int]$max) {
     $first = ($text -split ',\s')[0]
     if ($first.Length -lt $text.Length -and ((Get-TextWidth $first) + 1) -le $max) { return ($first + $g.Dots) }
     return (Get-ShortText $text $max)
+}
+
+# Team work time: wall-clock seconds during which at least one agent (lead included) was working.
+# It only advances while this graph is running, and is kept in .team\graph_worktime.json.
+function Test-TeamWorking {
+    foreach ($k in (@('__lead') + @($roles | ForEach-Object { $_.Name }))) {
+        if ((Get-StatusOf $k) -eq 'working') { return $true }
+    }
+    return $false
+}
+
+function Format-Clock([double]$seconds) {
+    $s = [long][Math]::Floor($seconds)
+    return ('{0}:{1:00}:{2:00}' -f [long][Math]::Floor($s / 3600), [long]([Math]::Floor($s / 60) % 60), [long]($s % 60))
+}
+
+# First run only: estimate the time already worked from commit times (gaps up to 30 minutes count, plus 15 minutes per session).
+function Get-WorkEstimate {
+    try {
+        $stamps = @(& git -C $repoDir log --all --format=%ct 2>$null | ForEach-Object { [long]$_ } | Sort-Object -Unique)
+        if ($stamps.Count -eq 0) { return [double]0 }
+        $total = [double]900
+        for ($i = 1; $i -lt $stamps.Count; $i++) {
+            $gap = $stamps[$i] - $stamps[$i - 1]
+            if ($gap -le 1800) { $total += $gap } else { $total += 900 }
+        }
+        return $total
+    }
+    catch { return [double]0 }
+}
+
+function Read-WorkTime {
+    if (Test-Path -LiteralPath $worktimeFile) {
+        try { $script:WorkSeconds = [double]((Get-Content -LiteralPath $worktimeFile -Raw -Encoding UTF8 | ConvertFrom-Json).seconds); return } catch { }
+    }
+    $script:WorkSeconds = Get-WorkEstimate
+}
+
+function Save-WorkTime {
+    try {
+        $json = (@{ seconds = [long][Math]::Floor($script:WorkSeconds); saved = (Get-Date).ToString('s') } | ConvertTo-Json -Compress)
+        [IO.File]::WriteAllText($worktimeFile, $json, (New-Object System.Text.UTF8Encoding $false))
+        $script:WorkSaved = Get-Date
+    }
+    catch { }
+}
+
+function Update-WorkTime {
+    $now = Get-Date
+    if ($null -ne $script:WorkTick) {
+        $delta = ($now - $script:WorkTick).TotalSeconds
+        # a long gap means the machine slept or the loop stalled: do not count it
+        if ($delta -gt 0 -and $delta -lt 60 -and (Test-TeamWorking)) { $script:WorkSeconds += $delta }
+    }
+    $script:WorkTick = $now
+    if ($live -and ($now - $script:WorkSaved).TotalSeconds -ge 20) { Save-WorkTime }
 }
 
 # ---------- data ----------
@@ -471,7 +531,12 @@ function Draw-Scene {
     $x += (Get-TextWidth $L.title) + 1
     Put 1 $x $g.Mid $col.Dim
     Put 1 ($x + 2) $L.team $col.Lead
-    PutRight 1 ($w - 3) (Get-Date -Format 'HH:mm:ss') $col.Gray
+    $clock = Format-Clock $script:WorkSeconds
+    $clockColor = $col.Gray
+    if (Test-TeamWorking) { $clockColor = $Bold + $col.White }
+    PutRight 1 ($w - 3) $clock $clockColor
+    $workedRight = $w - 3 - (Get-TextWidth $clock) - 1
+    if (($workedRight - (Get-TextWidth $L.worked)) -gt ($x + 2 + (Get-TextWidth $L.team) + 1)) { PutRight 1 $workedRight $L.worked $col.Dim }
 
     if (-not $script:HerdrOk) { Put 4 2 $L.herdrDown $col.Block; return }
 
@@ -708,6 +773,7 @@ function Get-ViewSize {
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
 $live = (-not $Once)
 Read-ActivityLog
+Read-WorkTime
 if ($live) { [Console]::Write("${E}[?1049h${E}[?25l${E}[2J") }
 try {
     $lastAgents = [datetime]::MinValue
@@ -715,7 +781,7 @@ try {
     $lastSize = ''
     while ($true) {
         $now = Get-Date
-        if (($now - $lastAgents).TotalSeconds -ge $AgentSeconds) { Update-Agents; Update-History; Update-Progress; $lastAgents = Get-Date }
+        if (($now - $lastAgents).TotalSeconds -ge $AgentSeconds) { Update-Agents; Update-History; Update-WorkTime; Update-Progress; $lastAgents = Get-Date }
         if (($now - $lastGit).TotalSeconds -ge $GitSeconds) { Update-Git; $lastGit = Get-Date }
         $size = Get-ViewSize
         New-Canvas $size[1] $size[0]
@@ -742,5 +808,5 @@ try {
     }
 }
 finally {
-    if ($live) { [Console]::Write("${E}[0m${E}[?25h${E}[?1049l") }
+    if ($live) { Save-WorkTime; Save-ActivityLog; [Console]::Write("${E}[0m${E}[?25h${E}[?1049l") }
 }
