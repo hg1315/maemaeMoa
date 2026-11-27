@@ -163,7 +163,9 @@ class VersionFromGitFilesTests(MoaTestCase):
 
     def run_app(self, repo, commit_env=None):
         env = {key: value for key, value in os.environ.items() if not key.startswith("MOA_")}
-        env.update({"MOA_DATA_DIR": str(repo.parent / "data"), "MOA_OCR": "off", "PYTHONIOENCODING": "utf-8"})
+        # 실행마다 새 데이터 폴더(같은 폴더를 다시 쓰면 계정 만들기가 409라 로그인되지 않는다)
+        data_dir = Path(tempfile.mkdtemp(prefix="data-", dir=repo.parent))
+        env.update({"MOA_DATA_DIR": str(data_dir), "MOA_OCR": "off", "PYTHONIOENCODING": "utf-8"})
         env.pop("PYTHONPATH", None)
         if commit_env is not None:
             env["MOA_COMMIT"] = commit_env
