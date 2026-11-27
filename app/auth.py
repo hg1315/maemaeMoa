@@ -26,6 +26,8 @@ PASSWORD_MIN, PASSWORD_MAX = 10, 200
 _MAX_TOKEN_LENGTH = 256
 
 LOGIN_FAILED = "사용자명 또는 비밀번호가 올바르지 않습니다."
+CURRENT_PASSWORD_WRONG = "현재 비밀번호가 올바르지 않습니다."
+TOO_MANY_ATTEMPTS = "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요."
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,12 @@ def _credentials(payload: Any) -> tuple[str, str]:
     if not is_storable(username) or not is_storable(password):
         raise invalid("사용자명이나 비밀번호에 쓸 수 없는 문자가 들어 있습니다.")
     return unicodedata.normalize("NFC", username).strip(), password
+
+
+def _check_new_password(password: str) -> None:
+    """가입과 비밀번호 변경에 같은 규칙을 쓴다."""
+    if not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
+        raise invalid(f"비밀번호는 {PASSWORD_MIN}~{PASSWORD_MAX}자로 입력해 주세요.")
 
 
 class AuthService:
@@ -86,8 +94,7 @@ class AuthService:
         username, password = _credentials(payload)
         if not USERNAME_MIN <= len(username) <= USERNAME_MAX:
             raise invalid(f"사용자명은 {USERNAME_MIN}~{USERNAME_MAX}자로 입력해 주세요.")
-        if not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
-            raise invalid(f"비밀번호는 {PASSWORD_MIN}~{PASSWORD_MAX}자로 입력해 주세요.")
+        _check_new_password(password)
 
         already = ApiError(409, "이미 계정이 만들어져 있습니다. 로그인해 주세요.")
         # 계정이 있으면 해시를 계산하기 전에 끝낸다.
@@ -111,11 +118,7 @@ class AuthService:
         username, password = _credentials(payload)
         wait = self._limiter.begin(ip)
         if wait is not None:
-            raise ApiError(
-                429,
-                "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
-                {"Retry-After": str(wait)},
-            )
+            raise ApiError(429, TOO_MANY_ATTEMPTS, {"Retry-After": str(wait)})
         outcome: bool | None = None
         try:
             with self._database.read() as connection:
@@ -132,6 +135,51 @@ class AuthService:
         with self._database.write() as connection:
             token = self._open_session(connection, owner["id"])
         return owner["username"], token
+
+    def change_password(self, session: Session, payload: Any, ip: str) -> None:
+        """현재 비밀번호를 확인하고 바꾼다. 성공하면 이 세션만 남기고 다른 세션은 모두 끊는다.
+
+        현재 비밀번호 확인은 로그인과 같은 시도 제한(IP별, 같은 기록)을 쓴다. 비밀번호를 맞히려는
+        시도라는 점에서 로그인과 같기 때문이다.
+        """
+        if not isinstance(payload, dict):
+            raise invalid("현재 비밀번호와 새 비밀번호를 JSON 객체로 보내 주세요.")
+        current, new = payload.get("current_password"), payload.get("new_password")
+        if not isinstance(current, str) or not isinstance(new, str):
+            raise invalid("현재 비밀번호와 새 비밀번호를 모두 입력해 주세요.")
+        if not is_storable(current) or not is_storable(new):
+            raise invalid("비밀번호에 쓸 수 없는 문자가 들어 있습니다.")
+        # 새 비밀번호 규칙은 현재 비밀번호 확인(시도 횟수에 들어감)보다 먼저 본다.
+        _check_new_password(new)
+
+        wait = self._limiter.begin(ip)
+        if wait is not None:
+            raise ApiError(429, TOO_MANY_ATTEMPTS, {"Retry-After": str(wait)})
+        outcome: bool | None = None
+        try:
+            with self._database.read() as connection:
+                owner = connection.execute("SELECT id, password_hash FROM users").fetchone()
+            if owner is not None and len(current) <= PASSWORD_MAX:
+                outcome = verify_password(current, owner["password_hash"])
+            else:
+                burn_password_check(current[:PASSWORD_MAX])
+                outcome = False
+        finally:
+            self._limiter.finish(ip, outcome)
+        if not outcome:
+            raise ApiError(401, CURRENT_PASSWORD_WRONG)
+
+        password_hash = hash_password(new)
+        with self._database.write() as connection:
+            # 확인하는 사이 다른 곳에서 비밀번호가 바뀌어 이 세션이 끊겼으면 바꾸지 않는다.
+            alive = connection.execute(
+                "SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?",
+                (session.token_hash, int(time.time())),
+            ).fetchone()
+            if alive is None:
+                raise ApiError(401, "로그인이 필요합니다.")
+            connection.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, owner["id"]))
+            connection.execute("DELETE FROM sessions WHERE token_hash <> ?", (session.token_hash,))
 
     def logout(self, session: Session) -> None:
         with self._database.write() as connection:
