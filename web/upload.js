@@ -13,6 +13,7 @@ import { bumpData } from './state.js';
 import { assetSummary, confirmButton, listEditor, metaForm } from './components.js';
 import { assetHash, formatBytes, thumbUrl } from './format.js';
 import { analysisLine, analysisOf, isAnalyzing } from './analysis.js';
+import { icon } from './icons.js';
 
 // 서버 제한(파일당 15MB)을 넘는 것이 분명한 파일만 미리 막는다. 형식은 서버가 판정한다.
 const MAX_BYTES = 15 * 1024 * 1024;
@@ -570,7 +571,7 @@ export function initUpload(container) {
   const tags = listEditor({ kind: 'text', label: '태그', max: 30, datalist: 'dl-tags', placeholder: '태그' });
   const common = h(
     'details',
-    { class: 'card filters' },
+    { class: 'filters' },
     h('summary', { class: 'filters-summary' }, '함께 넣을 정보 (선택)'),
     h(
       'p',
@@ -586,6 +587,7 @@ export function initUpload(container) {
   const drop = h(
     'div',
     { class: 'dropzone' },
+    h('span', { class: 'drop-icon', 'aria-hidden': 'true' }, icon('image', { size: 28 })),
     pickBtn,
     fileInput,
     h('p', { class: 'hint' }, '여러 장을 한 번에 고를 수 있습니다. JPEG·PNG·WebP, 한 장에 15MB까지.'),
@@ -628,7 +630,7 @@ export function initUpload(container) {
   const root = h(
     'section',
     { class: 'view' },
-    h('h1', { class: 'view-title' }, '기록 올리기'),
+    h('header', { class: 'view-head' }, h('h1', { class: 'view-title' }, '캡처 올리기')),
     drop,
     common,
     h(

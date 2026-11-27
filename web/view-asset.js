@@ -1,14 +1,18 @@
-// 사진 상세: 원본 보기·확대·다운로드, 정보 수정, 확인 처리, 삭제, 자동 인식(상태·다시 인식·날짜 후보).
+// 캡처 상세: 캡처를 크게(누르면 확대), 아래 판에 인식된 날짜·종목·유형 칩, 모음에 추가, 확인,
+// 내 모음, 연결된 거래, 자동 인식(다시 인식·날짜 후보), 정보 고치기, 파일·다운로드·삭제.
 
 import { h } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
 import { confirmDialog, metaForm, openModal, toast } from './components.js';
-import { assetName, downloadUrl, formatBytes, originalUrl } from './format.js';
-import { formatDateTime } from './dates.js';
-import { FAILED_MESSAGE, analysisOf, autoFields, dateCandidates, isAnalyzing, pollAsset, skippedRows } from './analysis.js';
+import { KIND_LABEL, SIDE_LABEL, assetName, downloadUrl, formatBytes, originalUrl } from './format.js';
+import { formatDateTime, formatDateWeekday, isValidYmd } from './dates.js';
+import { FAILED_MESSAGE, analysisOf, autoFields, autoMark, dateCandidates, isAnalyzing, pollAsset, skippedRows } from './analysis.js';
 import { openTradeDialog, tradePager } from './trades.js';
 import { groupDigits } from './format.js';
+import { openCollectionPicker } from './collections.js';
+import { collectionHash } from './view-captures.js';
+import { icon } from './icons.js';
 
 /** 이 캡처로 거래를 새로 적을 때 미리 채울 값: 기록 날짜 중 가장 최근, 종목이 하나뿐이면 그 종목, 매수/매도. */
 function tradeDefaults(asset) {
@@ -174,10 +178,9 @@ function infoRow(label, value) {
   return [h('dt', null, label), h('dd', null, value)];
 }
 
-function build(root, initial, ctx) {
+function build(root, initial, ctx, title) {
   let asset = initial;
-
-  const title = h('h1', { class: 'view-title detail-title' }, assetName(asset));
+  title.textContent = assetName(asset);
 
   // ----- 원본 -----
   const photo = h('img', { class: 'detail-img', src: originalUrl(asset), alt: `${assetName(asset)} 원본`, decoding: 'async' });
@@ -198,17 +201,67 @@ function build(root, initial, ctx) {
   // ----- 확인 처리 -----
   const statusBadge = h('span', { class: 'badge' });
   const confirmBtn = h('button', { type: 'button', class: 'btn' });
+  const collectBtn = h('button', { type: 'button', class: 'btn' }, icon('folderPlus', { size: 20 }), '모음에 추가');
   const actionMsg = h('p', { class: 'form-msg', role: 'status' });
 
   function renderStatus() {
     const confirmed = asset.status === 'confirmed';
     statusBadge.textContent = confirmed ? '확인됨' : '확인 필요';
     statusBadge.className = confirmed ? 'badge badge-ok' : 'badge badge-warn';
-    confirmBtn.textContent = confirmed ? '확인 필요로 되돌리기' : '확인 완료로 표시';
+    confirmBtn.textContent = confirmed ? '확인 취소' : '확인 완료';
+    // 강조 단추는 하나: 확인 전이면 '확인', 확인했으면 '모음에 추가'.
     confirmBtn.className = confirmed ? 'btn' : 'btn btn-primary';
+    collectBtn.className = confirmed ? 'btn btn-primary' : 'btn';
     // 인식 중에 확인하면 아직 채워지지 않은 값을 확인하는 셈이므로 끝날 때까지 막는다.
     confirmBtn.disabled = !confirmed && isAnalyzing(asset);
   }
+
+  // ----- 인식된 값(칩) -----
+  const facts = h('div', { class: 'detail-facts', 'aria-label': '기록 날짜·종목·유형' });
+  function renderFacts() {
+    const auto = autoFields(asset);
+    const fact = (text, key, missing = false) => h('span', { class: `fact${missing ? ' is-missing' : ''}` }, text, key && auto.has(key) ? autoMark() : null);
+    const dates = (Array.isArray(asset.dates) ? asset.dates : []).filter(isValidYmd);
+    const instruments = Array.isArray(asset.instruments) ? asset.instruments.filter((n) => typeof n === 'string') : [];
+    const nodes = [];
+    if (dates.length) {
+      for (const d of dates.slice(-3).reverse()) nodes.push(fact(formatDateWeekday(d), 'dates'));
+      if (dates.length > 3) nodes.push(fact(`외 ${dates.length - 3}일`));
+    } else {
+      nodes.push(fact('날짜 없음', null, true));
+    }
+    for (const name of instruments.slice(0, 6)) nodes.push(fact(name, 'instruments'));
+    if (instruments.length > 6) nodes.push(fact(`외 ${instruments.length - 6}개`));
+    if (asset.kind && asset.kind !== 'other' && KIND_LABEL[asset.kind]) nodes.push(fact(KIND_LABEL[asset.kind], 'kind'));
+    if (asset.side === 'buy' || asset.side === 'sell' || asset.side === 'both') nodes.push(fact(SIDE_LABEL[asset.side], 'side'));
+    facts.replaceChildren(...nodes);
+  }
+
+  // ----- 내 모음(사진 태그) -----
+  const collections = h('div', { class: 'collection-chips' });
+  function renderCollections() {
+    const tags = Array.isArray(asset.tags) ? asset.tags.filter((t) => typeof t === 'string') : [];
+    collections.replaceChildren(
+      ...(tags.length
+        ? tags.map((name) => h('a', { class: 'collection-chip', href: collectionHash(`tag:${name}`) }, icon('tag', { size: 16 }), name))
+        : [h('p', { class: 'hint' }, '아직 넣은 모음이 없습니다. ‘모음에 추가’로 이 캡처를 묶어 두세요.')]),
+    );
+  }
+  async function openCollect() {
+    const current = Array.isArray(asset.tags) ? asset.tags.filter((t) => typeof t === 'string') : [];
+    await openCollectionPicker({
+      ids: [asset.id],
+      current,
+      onDone: async () => {
+        try {
+          setAsset(await api.getAsset(asset.id));
+        } catch {
+          // 다음에 열 때 다시 읽는다.
+        }
+      },
+    });
+  }
+  collectBtn.addEventListener('click', openCollect);
 
   // ----- 정보 수정 -----
   const form = metaForm(asset, {
@@ -217,6 +270,8 @@ function build(root, initial, ctx) {
       title.textContent = assetName(asset);
       renderStatus();
       renderAnalysis();
+      renderFacts();
+      renderCollections();
     },
   });
 
@@ -231,6 +286,8 @@ function build(root, initial, ctx) {
     title.textContent = assetName(asset);
     renderStatus();
     renderAnalysis();
+    renderFacts();
+    renderCollections();
     // 인식이 끝나면 자동 인식이 만든 거래가 생겼을 수 있다.
     if (wasAnalyzing && !isAnalyzing(asset)) trades.refresh();
   }
@@ -243,7 +300,7 @@ function build(root, initial, ctx) {
     try {
       setAsset(await api.patchAsset(asset.id, { status: next }));
       bumpData();
-      actionMsg.textContent = asset.status === 'confirmed' ? '확인 완료로 표시했습니다.' : '확인 필요로 되돌렸습니다.';
+      actionMsg.textContent = asset.status === 'confirmed' ? '확인했습니다.' : '확인 필요로 되돌렸습니다.';
     } catch (err) {
       actionMsg.textContent = err.message;
       actionMsg.classList.add('is-error');
@@ -318,7 +375,7 @@ function build(root, initial, ctx) {
     } else {
       const auto = [...autoFields(asset)].map((key) => FIELD_LABEL[key]).filter(Boolean);
       if (asset.status === 'confirmed') anaState.textContent = '인식을 마쳤습니다. 확인한 사진입니다.';
-      else if (auto.length) anaState.textContent = `자동으로 채운 항목: ${auto.join(', ')}. 맞으면 ‘확인 완료로 표시’를 누르세요.`;
+      else if (auto.length) anaState.textContent = `자동으로 채운 항목: ${auto.join(', ')}. 맞으면 ‘확인 완료’를 누르세요.`;
       else anaState.textContent = '인식을 마쳤지만 자동으로 채운 항목이 없습니다.';
       anaDetail.textContent = [formatDateTime(a.analyzedAt), a.engine].filter(Boolean).join(' · ');
     }
@@ -401,7 +458,7 @@ function build(root, initial, ctx) {
 
   // ----- 삭제 -----
   const deleteMsg = h('p', { class: 'form-msg is-error', role: 'alert' });
-  const deleteBtn = h('button', { type: 'button', class: 'btn btn-danger' }, '사진 삭제');
+  const deleteBtn = h('button', { type: 'button', class: 'btn btn-danger' }, icon('trash', { size: 20 }), '캡처 삭제');
   deleteBtn.addEventListener('click', async () => {
     const linked = trades.total();
     const ok = await confirmDialog({
@@ -419,8 +476,8 @@ function build(root, initial, ctx) {
       await api.deleteAsset(asset.id);
       pollToken += 1;
       bumpData();
-      toast('사진을 삭제했습니다.');
-      ctx.back('#/dashboard');
+      toast('캡처를 삭제했습니다.');
+      ctx.back('#/captures');
     } catch (err) {
       deleteMsg.textContent = err.message;
       deleteBtn.disabled = false;
@@ -429,34 +486,41 @@ function build(root, initial, ctx) {
 
   renderStatus();
   renderAnalysis();
+  renderFacts();
+  renderCollections();
   root.append(
-    title,
     h(
       'div',
       { class: 'detail-grid' },
-      h(
-        'div',
-        { class: 'detail-media' },
-        photoBtn,
-        photoMsg,
-        h('p', { class: 'hint' }, '사진을 누르면 크게 봅니다.'),
-        h(
-          'div',
-          { class: 'detail-actions' },
-          h('a', { class: 'btn', href: downloadUrl(asset), download: true }, '다운로드'),
-          confirmBtn,
-          statusBadge,
-        ),
-        actionMsg,
-      ),
+      h('div', { class: 'detail-media' }, photoBtn, photoMsg),
       h(
         'div',
         { class: 'detail-side' },
+        h(
+          'section',
+          { class: 'card detail-panel', 'aria-label': '이 캡처' },
+          h('div', { class: 'card-head' }, statusBadge, h('span', { class: 'hint' }, formatDateTime(asset.uploaded_at) ? `올린 시각 ${formatDateTime(asset.uploaded_at)}` : '')),
+          facts,
+          h('div', { class: 'panel-actions' }, collectBtn, confirmBtn),
+          actionMsg,
+        ),
+        h(
+          'section',
+          { class: 'card detail-panel', 'aria-label': '내 모음' },
+          h('div', { class: 'card-head' }, h('h2', { class: 'section-title' }, '내 모음')),
+          collections,
+        ),
         trades.el,
         anaCard,
-        h('section', { class: 'card' }, h('h2', { class: 'section-title' }, '사진 정보'), form.el),
-        h('section', { class: 'card' }, h('h2', { class: 'section-title' }, '파일'), info),
-        h('section', { class: 'card danger-zone' }, deleteBtn, deleteMsg),
+        h('details', { class: 'filters meta-details' }, h('summary', { class: 'filters-summary' }, '정보 고치기'), form.el),
+        h(
+          'section',
+          { class: 'card detail-panel' },
+          h('h2', { class: 'section-title' }, '파일'),
+          info,
+          h('div', { class: 'detail-actions' }, h('a', { class: 'btn', href: downloadUrl(asset), download: true }, icon('download', { size: 20 }), '원본 받기'), deleteBtn),
+          deleteMsg,
+        ),
       ),
     ),
   );
@@ -467,10 +531,16 @@ function build(root, initial, ctx) {
 /** 상세 화면을 그린다. 사진을 불러왔으면 true. */
 export async function renderAsset(container, id, ctx) {
   const status = h('p', { class: 'list-status', role: 'status' }, '불러오는 중…');
+  const title = h('h1', { class: 'view-title detail-title' }, '캡처');
   const root = h(
     'article',
     { class: 'view detail' },
-    h('button', { type: 'button', class: 'btn btn-quiet back-link', onclick: () => ctx.back('#/dashboard') }, '‹ 뒤로'),
+    h(
+      'header',
+      { class: 'view-head is-sub' },
+      h('button', { type: 'button', class: 'icon-btn', 'aria-label': '뒤로', onclick: () => ctx.back('#/captures') }, icon('back')),
+      title,
+    ),
     status,
   );
   container.replaceChildren(root);
@@ -488,6 +558,6 @@ export async function renderAsset(container, id, ctx) {
     return false;
   }
   status.remove();
-  build(root, asset, ctx);
+  build(root, asset, ctx, title);
   return true;
 }

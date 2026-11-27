@@ -9,6 +9,7 @@ import { pnlNode } from './trades.js';
 import { divergingBars, equityChart } from './charts.js';
 import { dataTable, limitedTable } from './table.js';
 import { instrumentHash } from './view-instruments.js';
+import { tradesHash } from './view-trades.js';
 
 const WEEKDAY_NAMES = ['월', '화', '수', '목', '금', '토', '일'];
 
@@ -62,7 +63,7 @@ function tradeLink(label, ref) {
   if (!ref || !isValidYmd(ref.date)) return null;
   return h(
     'a',
-    { class: 'row-link best-row', href: `#/dates?date=${ref.date}` },
+    { class: 'row-link best-row', href: `#/calendar?date=${ref.date}` },
     h('span', { class: 'row-title' }, label),
     h('span', { class: 'row-sub' }, `${formatDateWeekday(ref.date)} · ${ref.instrument || '종목 없음'}`),
     h('span', { class: 'best-value' }, pnlNode(num(ref.realized_pnl))),
@@ -239,7 +240,11 @@ export async function renderStats({ body, rangeText, range, scope, ctx, scopeHas
                 cell: (row) =>
                   row.name
                     ? h('a', { class: 'cell-link', href: instrumentHash(row.name) }, row.name)
-                    : h('span', { class: 'cell-plain is-missing' }, '종목 없음'),
+                    : h(
+                        'a',
+                        { class: 'cell-link is-missing', href: tradesHash({ from: range.from || undefined, to: range.to || undefined, no_instrument: true }) },
+                        '종목 없음',
+                      ),
               },
               { label: '청산', cls: 'num', cell: (row) => formatCount(num(row.closed)) },
               { label: '승률', cls: 'num', cell: (row) => formatPercent(num(row.win_rate), 1) },

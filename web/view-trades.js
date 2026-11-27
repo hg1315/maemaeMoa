@@ -5,6 +5,7 @@ import { h } from './dom.js';
 import { groupDigits, normalizeName } from './format.js';
 import { PERIODS, isValidYmd, periodRange, todayYmd } from './dates.js';
 import { openTradeDialog, tradePager } from './trades.js';
+import { icon } from './icons.js';
 
 const SIDE_OPTIONS = [
   ['', '전체'],
@@ -266,19 +267,19 @@ export async function renderTrades(container, route, ctx) {
     h(
       'section',
       { class: 'view trades-view' },
-      h('button', { type: 'button', class: 'btn btn-quiet back-link', onclick: () => ctx.back('#/dashboard') }, '‹ 뒤로'),
       h(
-        'div',
-        { class: 'view-head' },
+        'header',
+        { class: 'view-head is-sub' },
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': '뒤로', onclick: () => ctx.back('#/home') }, icon('back')),
         h('h1', { class: 'view-title' }, '거래 내역'),
-        h('button', { type: 'button', class: 'btn', onclick: addTrade }, '거래 입력'),
+        h('div', { class: 'head-actions' }, h('button', { type: 'button', class: 'btn btn-small btn-primary', onclick: addTrade }, '거래 입력')),
       ),
       periodNav,
       quick,
       custom,
       condLine,
       countText,
-      pager.el,
+      h('section', { class: 'card list-card' }, pager.el),
     ),
   );
   await pager.load();

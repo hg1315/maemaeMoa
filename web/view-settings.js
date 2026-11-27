@@ -9,6 +9,7 @@ import { groupDigits } from './format.js';
 import { THEMES, readTheme, setTheme } from './theme.js';
 import { canPromptInstall, isStandalone, onInstallChange, promptInstall, swSupported } from './pwa.js';
 import { dataTable } from './table.js';
+import { icon } from './icons.js';
 
 const ERROR_ROWS = 50;
 
@@ -314,7 +315,7 @@ function installCard() {
           'button',
           {
             type: 'button',
-            class: 'btn btn-primary',
+            class: 'btn',
             onclick: async () => {
               const ok = await promptInstall();
               if (ok) toast('홈 화면에 설치했습니다.');
@@ -355,8 +356,12 @@ export async function renderSettings(container, route, ctx) {
     h(
       'section',
       { class: 'view settings' },
-      h('button', { type: 'button', class: 'btn btn-quiet back-link', onclick: () => ctx.back('#/dashboard') }, '‹ 뒤로'),
-      h('h1', { class: 'view-title' }, '설정'),
+      h(
+        'header',
+        { class: 'view-head is-sub' },
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': '뒤로', onclick: () => ctx.back('#/home') }, icon('back')),
+        h('h1', { class: 'view-title' }, '설정'),
+      ),
       themeCard(),
       csvCard(),
       backupCard(),

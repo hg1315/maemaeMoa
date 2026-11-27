@@ -3,9 +3,10 @@
 
 import { h } from './dom.js';
 import { getDashboard, getInstruments } from './state.js';
-import { assetPager } from './components.js';
+import { captureGrid } from './grid.js';
+import { icon } from './icons.js';
 import { foldName, formatCount, formatWon, groupDigits, isNum } from './format.js';
-import { formatDateLong, formatDateWeekday, isValidYmd } from './dates.js';
+import { formatDateWeekday, isValidYmd } from './dates.js';
 import { openTradeDialog, pnlNode, tradePager } from './trades.js';
 import { tradesHash } from './view-trades.js';
 
@@ -70,10 +71,10 @@ async function renderList(container) {
   const root = h(
     'section',
     { class: 'view' },
-    h('div', { class: 'view-head' }, h('h1', { class: 'view-title' }, '종목별'), h('p', { class: 'hint' }, '최근순')),
-    h('div', { class: 'field' }, h('label', { class: 'visually-hidden', for: 'instrument-filter' }, '종목 이름 검색'), search),
+    h('header', { class: 'view-head' }, h('h1', { class: 'view-title' }, '종목'), h('p', { class: 'hint' }, '최근순')),
+    h('label', { class: 'search-box', for: 'instrument-filter' }, icon('search', { size: 20 }), h('span', { class: 'visually-hidden' }, '종목 이름 검색'), search),
     status,
-    listEl,
+    h('section', { class: 'card list-card' }, listEl),
   );
   container.replaceChildren(root);
 
@@ -108,9 +109,10 @@ async function renderList(container) {
       null,
       h(
         'a',
-        { class: 'row-link', href: instrumentHash(item.name) },
-        h('span', { class: 'row-title' }, item.name),
-        h('span', { class: 'row-sub' }, meta.join(' · ')),
+        { class: 'row-link has-avatar', href: instrumentHash(item.name) },
+        h('span', { class: 'row-avatar', 'aria-hidden': 'true' }, [...item.name][0]),
+        h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, item.name), h('span', { class: 'row-sub' }, meta.join(' · '))),
+        h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
       ),
     );
     return { el, key: foldName(item.name) };
@@ -164,8 +166,12 @@ async function renderOne(container, name) {
   const root = h(
     'section',
     { class: 'view' },
-    h('a', { class: 'btn btn-quiet back-link', href: '#/instruments' }, '‹ 종목 목록'),
-    h('h1', { class: 'view-title' }, name),
+    h(
+      'header',
+      { class: 'view-head is-sub' },
+      h('a', { class: 'btn icon-btn', href: '#/instruments', 'aria-label': '종목 목록' }, icon('back')),
+      h('h1', { class: 'view-title' }, name),
+    ),
     summary,
     h(
       'section',
@@ -174,7 +180,7 @@ async function renderOne(container, name) {
       tradeCount,
       pager.el,
     ),
-    h('section', { class: 'day-block' }, h('h2', { class: 'block-title' }, '사진'), photoCount, photoBox),
+    h('section', { class: 'day-block' }, h('h2', { class: 'block-title' }, '캡처'), photoCount, photoBox),
   );
   container.replaceChildren(root);
 
@@ -204,7 +210,7 @@ async function renderOne(container, name) {
         'section',
         { class: 'card summary', 'aria-label': `${name} 거래 요약` },
         h('p', { class: 'summary-label' }, '실현손익 (전체 기간)'),
-        h('p', { class: 'month-pnl' }, pnlNode(num(row.realized_pnl))),
+        h('p', { class: 'summary-hero' }, pnlNode(num(row.realized_pnl))),
         h(
           'dl',
           { class: 'sum-rows' },
@@ -217,18 +223,14 @@ async function renderOne(container, name) {
     );
   }
 
-  const photos = assetPager({
+  const photos = captureGrid({
     query: { instrument: name },
-    // 서버가 가장 최근 기록 날짜 내림차순으로 주므로, 그 날짜를 묶음 제목으로 쓴다.
-    groupBy: (asset) => {
-      const dates = Array.isArray(asset.dates) ? asset.dates : [];
-      const latest = dates.length ? dates[dates.length - 1] : null;
-      return latest ? { key: latest, label: formatDateLong(latest) } : { key: '', label: '기록 날짜 없음' };
-    },
+    // 서버가 가장 최근 기록 날짜 내림차순으로 준다. 달별로 나눠 보여 준다.
+    group: 'month',
     onFirst: (total) => {
-      if (total > 0) photoCount.textContent = `사진 ${total}장 · 최근 날짜부터`;
+      if (total > 0) photoCount.textContent = `캡처 ${total}장 · 최근 날짜부터`;
     },
-    renderEmpty: () => h('p', { class: 'hint' }, '이 종목에 연결된 사진이 없습니다.'),
+    renderEmpty: () => h('p', { class: 'hint' }, '이 종목에 연결된 캡처가 없습니다.'),
   });
   photoBox.replaceChildren(photos.el);
   loadSummary();

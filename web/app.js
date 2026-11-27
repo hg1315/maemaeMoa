@@ -31,9 +31,9 @@ import { renderDashboard } from './view-dashboard.js';
 import { renderTrades } from './view-trades.js';
 import { renderDates } from './view-dates.js';
 import { renderInstruments } from './view-instruments.js';
-import { renderSearch } from './view-search.js';
-import { renderInbox } from './view-inbox.js';
+import { renderCaptures, collectionHash } from './view-captures.js';
 import { renderAsset } from './view-asset.js';
+import { icon } from './icons.js';
 import {
   clearUploads,
   initUpload,
@@ -57,33 +57,50 @@ const els = {
   view: $('view'),
   detail: $('detail'),
   upload: $('upload'),
-  inboxLink: $('inbox-link'),
-  inboxDot: $('inbox-dot'),
-  userLabel: $('user-label'),
-  logoutBtn: $('logout-btn'),
+  capturesDot: $('captures-dot'),
   settingsLink: $('settings-link'),
   recordLink: $('record-link'),
   uploadBadge: $('upload-badge'),
-  tabs: Array.from(document.querySelectorAll('.nav-tab')),
+  tabs: Array.from(document.querySelectorAll('.tab')),
 };
 
 const VIEWS = {
-  dashboard: renderDashboard,
-  dates: renderDates,
+  home: renderDashboard,
+  calendar: renderDates,
+  captures: renderCaptures,
   instruments: renderInstruments,
-  search: renderSearch,
-  inbox: renderInbox,
   trades: renderTrades,
   settings: renderSettings,
 };
-const TAB_NAMES = ['dashboard', 'dates', 'instruments', 'search'];
-// 탭이 아닌 화면이 강조할 탭. 거래 내역은 대시보드에서 들어오는 화면이다. 없으면 강조하지 않는다.
-const TAB_OF = { trades: 'dashboard', inbox: null, settings: null };
+const TAB_NAMES = ['home', 'calendar', 'captures', 'instruments'];
+// 탭이 아닌 화면이 강조할 탭. 거래 내역은 홈에서 들어오는 화면이다. 없으면 강조하지 않는다.
+const TAB_OF = { trades: 'home', settings: null };
+
+/**
+ * 예전 주소 → 새 주소(F6 화면 구조 개편). 쿼리는 그대로 넘긴다.
+ * #/dashboard → #/home, #/dates → #/calendar, #/search → #/captures, #/inbox/… → 정리할 것 모음.
+ */
+function legacyHash(r) {
+  const qs = r.params.toString();
+  const withQuery = (path) => (qs ? `${path}?${qs}` : path);
+  switch (r.name) {
+    case 'dashboard':
+      return withQuery('#/home');
+    case 'dates':
+      return withQuery('#/calendar');
+    case 'search':
+      return withQuery('#/captures');
+    case 'inbox':
+      return collectionHash(r.args[0] === 'review' ? 'state:needs_review' : 'state:undated');
+    default:
+      return null;
+  }
+}
 
 let active = false; // 앱 화면이 보이는 중(로그인됨)
 let expired = false; // 쓰던 중에 로그인이 끊김
 let shown = null; // 'main' | 'detail' | 'upload'
-let activeTab = 'dashboard';
+let activeTab = 'home';
 let historyIndex = 0;
 let detailToken = 0;
 const main = { key: null, version: -1, scrollY: 0 };
@@ -102,14 +119,14 @@ function safeDecode(value) {
 }
 
 function parseHash() {
-  const raw = location.hash.replace(/^#/, '') || '/dashboard';
+  const raw = location.hash.replace(/^#/, '') || '/home';
   const cut = raw.indexOf('?');
   const path = cut < 0 ? raw : raw.slice(0, cut);
   const query = cut < 0 ? '' : raw.slice(cut + 1);
   const segments = path.split('/').filter(Boolean).map(safeDecode);
   return {
     key: raw,
-    name: segments[0] || 'dashboard',
+    name: segments[0] || 'home',
     args: segments.slice(1),
     params: new URLSearchParams(query),
   };
@@ -144,7 +161,7 @@ const ctx = {
     location.hash = hash;
     if (location.href === before) route({ force: true });
   },
-  back(fallback = '#/dashboard') {
+  back(fallback = '#/home') {
     if (historyIndex > 0) history.back();
     else replaceAndRoute(fallback);
   },
@@ -182,7 +199,6 @@ function updateNav(routeName) {
   }
   const mark = (el, on) => (on ? el.setAttribute('aria-current', 'page') : el.removeAttribute('aria-current'));
   mark(els.recordLink, shown === 'upload');
-  mark(els.inboxLink, routeName === 'inbox');
   mark(els.settingsLink, routeName === 'settings');
 }
 
@@ -206,6 +222,14 @@ async function route({ force = false, keepDetail = false, keepModals = false } =
   if (!active) return;
   if (!keepModals) closeModals();
   const r = parseHash();
+  // 화면을 옮기면 여러 장 선택 상태는 끝난다(캡처 화면이 다시 켠다).
+  document.body.classList.remove('is-selecting');
+
+  const moved = legacyHash(r);
+  if (moved) {
+    replaceAndRoute(moved);
+    return;
+  }
 
   if (r.name === 'asset' && r.args[0]) {
     const id = r.args[0];
@@ -237,7 +261,7 @@ async function route({ force = false, keepDetail = false, keepModals = false } =
 
   const render = VIEWS[r.name];
   if (!render) {
-    replaceAndRoute('#/dashboard');
+    replaceAndRoute('#/home');
     return;
   }
 
@@ -277,13 +301,15 @@ let chromeTimer = null;
 
 async function refreshChrome() {
   if (!active) return;
+  // 캡처 탭의 점: 정리할 캡처(날짜 없음·확인 필요)가 있다.
+  const capturesTab = els.tabs.find((tab) => tab.dataset.tab === 'captures');
   try {
     const stats = await getStats();
     const pending = stats.undated > 0 || stats.needs_review > 0;
-    els.inboxDot.hidden = !pending;
-    els.inboxLink.setAttribute('aria-label', pending ? '미분류 보관함, 정리할 사진 있음' : '미분류 보관함');
+    els.capturesDot.hidden = !pending;
+    if (capturesTab) capturesTab.setAttribute('aria-label', pending ? '캡처, 정리할 캡처 있음' : '캡처');
   } catch {
-    els.inboxDot.hidden = true;
+    els.capturesDot.hidden = true;
   }
   try {
     const [instruments, tags, dash, tradeTags] = await Promise.all([
@@ -314,13 +340,20 @@ function openRecordChooser() {
   const titleId = uid('dlg');
   const counts = uploadCounts();
   const left = counts.waiting + counts.uploading;
-  const choice = (title, sub) =>
-    h('button', { type: 'button', class: 'choice' }, h('span', { class: 'choice-title' }, title), h('span', { class: 'choice-sub' }, sub));
+  const choice = (iconName, title, sub) =>
+    h(
+      'button',
+      { type: 'button', class: 'choice' },
+      h('span', { class: 'choice-icon' }, icon(iconName)),
+      h('span', { class: 'choice-title' }, title),
+      h('span', { class: 'choice-sub' }, sub),
+    );
   const uploadBtn = choice(
+    'image',
     '캡처 올리기',
     left > 0 ? `올리는 중인 사진 ${left}장이 있습니다.` : '체결 내역 캡처를 올리면 날짜·종목과 거래를 자동으로 읽습니다.',
   );
-  const tradeBtn = choice('거래 직접 입력', '캡처 없이 날짜·종목·수량·금액을 적습니다.');
+  const tradeBtn = choice('pen', '거래 직접 입력', '캡처 없이 날짜·종목·수량·금액을 적습니다.');
   const cancelBtn = h('button', { type: 'button', class: 'btn btn-block' }, '닫기');
   const dialog = h(
     'dialog',
@@ -340,7 +373,7 @@ function openRecordChooser() {
     // 날짜별 화면에서 고른 날이 있으면 그 날짜로 시작한다.
     const r = parseHash();
     const defaults = {};
-    if (shown === 'main' && r.name === 'dates' && isValidYmd(r.params.get('date'))) defaults.date = r.params.get('date');
+    if (shown === 'main' && r.name === 'calendar' && isValidYmd(r.params.get('date'))) defaults.date = r.params.get('date');
     openTradeDialog({
       defaults,
       onSaved: () => {
@@ -370,8 +403,6 @@ function wireChrome() {
     });
   }
 
-  els.logoutBtn.addEventListener('click', logout);
-
   els.recordLink.addEventListener('click', (event) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -383,14 +414,14 @@ function wireChrome() {
     if (left > 0) {
       els.uploadBadge.textContent = String(left);
       els.uploadBadge.hidden = false;
-      els.recordLink.setAttribute('aria-label', `기록 올리기, 남은 사진 ${left}장`);
+      els.recordLink.setAttribute('aria-label', `기록하기, 남은 사진 ${left}장`);
     } else if (counts.error > 0) {
       els.uploadBadge.textContent = '!';
       els.uploadBadge.hidden = false;
-      els.recordLink.setAttribute('aria-label', `기록 올리기, 올리지 못한 사진 ${counts.error}장`);
+      els.recordLink.setAttribute('aria-label', `기록하기, 올리지 못한 사진 ${counts.error}장`);
     } else {
       els.uploadBadge.hidden = true;
-      els.recordLink.removeAttribute('aria-label');
+      els.recordLink.setAttribute('aria-label', '기록하기');
     }
   });
 
@@ -409,18 +440,15 @@ async function logout() {
     });
     if (!ok) return;
   }
-  els.logoutBtn.disabled = true;
   try {
     await api.logout();
   } catch (err) {
     // 401은 이미 로그아웃된 상태이므로 그대로 진행한다.
     if (err.status !== 401) {
       toast(err.message);
-      els.logoutBtn.disabled = false;
       return;
     }
   }
-  els.logoutBtn.disabled = false;
   leaveApp();
   showAuth('login');
 }
@@ -438,8 +466,9 @@ function leaveApp() {
   detail.id = null;
   detail.ok = false;
   for (const name of TAB_NAMES) delete lastTabHash[name];
-  activeTab = 'dashboard';
-  els.inboxDot.hidden = true;
+  activeTab = 'home';
+  els.capturesDot.hidden = true;
+  document.body.classList.remove('is-selecting');
   $('dl-instruments').replaceChildren();
   $('dl-tags').replaceChildren();
   $('dl-trade-tags').replaceChildren();
@@ -478,7 +507,6 @@ function enterApp(username) {
   expired = false;
   active = true;
   session.username = username;
-  els.userLabel.textContent = username;
   els.auth.hidden = true;
   els.boot.hidden = true;
   els.app.hidden = false;

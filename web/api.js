@@ -115,6 +115,12 @@ export const api = {
     request('GET', '/api/calendar', { query: { month, date_basis: basis } }),
   stats: () => request('GET', '/api/stats'),
 
+  // 캡처 보관함과 모음(계약 "캡처 보관함과 모음")
+  collections: () => request('GET', '/api/collections'),
+  bulkAssets: (body) => request('POST', '/api/assets/bulk', { body }),
+  renameCollection: (from, to) => request('POST', '/api/collections/rename', { body: { from, to } }),
+  deleteCollection: (name) => request('POST', '/api/collections/delete', { body: { name } }),
+
   analysisStatus: () => request('GET', '/api/analysis/status'),
   analyze: (id) => request('POST', `${assetPath(id)}/analyze`),
 

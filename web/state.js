@@ -78,6 +78,11 @@ export function getHoldings(query = {}) {
   return cached(key, () => api.holdings(query), FRESH_MS);
 }
 
+/** 캡처 모음(그룹 다섯 개). */
+export function getCollections() {
+  return cached('collections', () => api.collections(), FRESH_MS);
+}
+
 /** 거래 태그 목록(많이 쓴 순). */
 export function getTradeTags() {
   return cached('trade-tags', async () => itemsOf(await api.tradeTags()), FRESH_MS);

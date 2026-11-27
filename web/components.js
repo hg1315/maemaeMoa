@@ -128,7 +128,7 @@ export function openModal(dialog, { onClose, keepOpen } = {}) {
 }
 
 /** 되돌릴 수 없는 일을 하기 전에 묻는다. 확인하면 true. */
-export function confirmDialog({ title, message, confirmLabel = '확인', cancelLabel = '취소', danger = false }) {
+export function confirmDialog({ title, message, confirmLabel = '확인', cancelLabel = '취소', danger = false, extra = null }) {
   return new Promise((resolve) => {
     const titleId = uid('dlg');
     let answer = false;
@@ -139,6 +139,7 @@ export function confirmDialog({ title, message, confirmLabel = '확인', cancelL
       { class: 'dialog', 'aria-labelledby': titleId },
       h('h2', { class: 'dialog-title', id: titleId }, title),
       message ? h('p', { class: 'dialog-text' }, message) : null,
+      extra ? h('div', { class: 'dialog-extra' }, extra) : null,
       h('div', { class: 'dialog-actions' }, cancelBtn, okBtn),
     );
     const close = openModal(dialog, { onClose: () => resolve(answer) });
@@ -147,7 +148,17 @@ export function confirmDialog({ title, message, confirmLabel = '확인', cancelL
       answer = true;
       close();
     });
-    cancelBtn.focus();
+    // 입력 칸이 있으면 Enter로 확인한다(한글 조합 중의 Enter는 빼고).
+    if (extra && extra.matches && extra.matches('input')) {
+      extra.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+        event.preventDefault();
+        okBtn.click();
+      });
+      extra.focus();
+    } else {
+      cancelBtn.focus();
+    }
   });
 }
 
