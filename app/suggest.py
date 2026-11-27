@@ -301,3 +301,45 @@ def suggest(
         "instruments": find_instruments(text, dictionary, db_names),
         "text": text,
     }
+
+
+# ── 종목 지도: 이름 → 시장·구분 ──────────────────────────────────────
+# 자동 인식용 사전(NameDictionary)과 같은 파일·같은 정규화(대소문자·공백 무시, 별칭 포함)를 쓴다.
+# 다만 지도는 묶음만 정하므로 증권사 종목도 넣는다(자동 인식에서만 뺀다).
+
+_market_lock = threading.Lock()
+_markets: dict[str, tuple[str, str]] | None = None
+
+
+def _load_markets(path: Path) -> dict[str, tuple[str, str]]:
+    found: dict[str, tuple[str, str]] = {}
+    aliases: list[tuple[str, tuple[str, str]]] = []
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("#") or not line.strip():
+                    continue
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) < 4 or not parts[3].strip():
+                    continue
+                entry = (parts[1].strip(), parts[2].strip())
+                display = " ".join(unicodedata.normalize("NFC", parts[3]).split())
+                found.setdefault(name_key(display), entry)
+                if len(parts) > 4:
+                    aliases.extend((alias, entry) for alias in parts[4].split("|") if alias.strip())
+    except OSError:
+        logger.warning("종목명 사전을 읽지 못했습니다. 종목 지도의 시장 묶음은 모두 '기타'가 됩니다.")
+        return {}
+    for alias, entry in aliases:
+        found.setdefault(name_key(alias), entry)
+    return found
+
+
+def market_of(name: str) -> tuple[str, str] | None:
+    """종목명 사전의 (시장, 구분). 예: ("KOSPI", "stock"), ("KOSPI", "etf"). 사전에 없으면 None."""
+    global _markets
+    with _market_lock:
+        if _markets is None:
+            _markets = _load_markets(NAMES_FILE)
+        markets = _markets
+    return markets.get(name_key(name))

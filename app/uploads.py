@@ -21,7 +21,7 @@ from . import images, library
 from .config import MAX_FILE_BYTES, MAX_FILES
 from .database import Database
 from .errors import ApiError
-from .metadata import clean_filename, invalid, parse_changes
+from .metadata import clean_filename, invalid, parse_changes, parse_origin
 
 try:
     from zoneinfo import ZoneInfo
@@ -88,19 +88,38 @@ class UploadService:
     def thumbnail_path(self, asset_id: str) -> Path:
         return self._thumbnails / f"{asset_id}.webp"
 
-    def store(self, uploads: list[UploadFile], metadata: str | None) -> tuple[list[str], list[str]]:
-        """(새로 만든 사진 id, 이미 있던 사진 id). 올린 파일 하나마다 둘 중 한 곳에 한 번씩 나온다."""
+    def store(
+        self,
+        uploads: list[UploadFile],
+        metadata: str | None,
+        origin: str | None = None,
+        device: Any = None,
+    ) -> tuple[list[str], list[str]]:
+        """(새로 만든 사진 id, 이미 있던 사진 id). 올린 파일 하나마다 둘 중 한 곳에 한 번씩 나온다.
+
+        origin(JSON 문자열)과 올린 기기(토큰으로 올렸을 때)는 새로 생긴 사진에만 기록한다(중복은 그대로)."""
         if not uploads:
             raise invalid("올릴 사진 파일을 한 개 이상 선택해 주세요.")
         if len(uploads) > MAX_FILES:
             raise ApiError(413, f"한 번에 올릴 수 있는 사진은 {MAX_FILES}장까지입니다.")
         changes = self._parse_metadata(metadata)
+        parsed_origin = parse_origin(origin)
+        origin_record = None
+        if parsed_origin is not None or device is not None:
+            parsed_origin = parsed_origin or {}
+            origin_record = {
+                "device_id": device.id if device is not None else None,
+                "device": device.name if device is not None else None,
+                "app": parsed_origin.get("app"),
+                "captured_at": parsed_origin.get("captured_at"),
+                "path": parsed_origin.get("path"),
+            }
         filenames = [clean_filename(upload.filename or "") for upload in uploads]
         for index, upload in enumerate(uploads):
             if upload.size is not None and upload.size > MAX_FILE_BYTES:
                 raise self._too_large(index, filenames[index])
         with self._lock:
-            return self._store_batch(uploads, filenames, changes)
+            return self._store_batch(uploads, filenames, changes, origin_record)
 
     @staticmethod
     def _parse_metadata(metadata: str | None) -> dict[str, Any]:
@@ -138,7 +157,7 @@ class UploadService:
             ) from None
 
     def _store_batch(
-        self, uploads: list[UploadFile], filenames: list[str], changes: dict[str, Any]
+        self, uploads: list[UploadFile], filenames: list[str], changes: dict[str, Any], origin_record: dict[str, Any] | None
     ) -> tuple[list[str], list[str]]:
         batch_dir = self._staging / uuid.uuid4().hex
         batch_dir.mkdir(parents=True)
@@ -179,7 +198,7 @@ class UploadService:
                 staged[digest] = item
                 del data, inspected
 
-            created = self._commit(staged, existing, changes)
+            created = self._commit(staged, existing, changes, origin_record)
         finally:
             shutil.rmtree(batch_dir, ignore_errors=True)
 
@@ -202,7 +221,9 @@ class UploadService:
             "duplicates": [assets[asset_id] for asset_id in duplicate_ids if asset_id in assets],
         }
 
-    def _commit(self, staged: dict[str, Staged], existing: dict[str, str], changes: dict[str, Any]) -> dict[str, str]:
+    def _commit(
+        self, staged: dict[str, Staged], existing: dict[str, str], changes: dict[str, Any], origin_record: dict[str, Any] | None
+    ) -> dict[str, str]:
         """2단계: 한 트랜잭션으로 행을 넣고 파일을 제자리로 옮긴다. 실패하면 옮긴 파일도 되돌린다."""
         if not staged:
             return {}
@@ -227,6 +248,12 @@ class UploadService:
                         "VALUES (?, ?, (SELECT COALESCE(MAX(queued_seq), 0) + 1 FROM asset_analysis))",
                         (seq, state),
                     )
+                    if origin_record is not None:
+                        connection.execute(
+                            "INSERT INTO asset_origins (asset_seq, device_id, device, app, captured_at, path) "
+                            "VALUES (:seq, :device_id, :device, :app, :captured_at, :path)",
+                            {"seq": seq, **origin_record},
+                        )
                     for source, target in (
                         (item.original, self.original_path(record["id"], record["format"])),
                         (item.thumbnail, self.thumbnail_path(record["id"])),

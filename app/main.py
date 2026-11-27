@@ -23,9 +23,11 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
-from . import collections_api, images, issues, ledger, library
+from . import collections_api, devices, images, issues, ledger, library
 from . import account, backup, pwa
+from .compression import CompressionMiddleware
 from .config import IMAGE_CACHE_CONTROL, MAX_JSON_BYTES, SESSION_COOKIE, SESSION_SECONDS, WEB_DIR
+from .security import session_cookie
 from .errors import ApiError, install_error_handlers
 from .guard import SESSION_SCOPE_KEY, GuardMiddleware
 from .metadata import (
@@ -42,6 +44,7 @@ from .runtime import Runtime
 from .uploads import remove_file
 
 _NOT_FOUND = "사진을 찾을 수 없습니다."
+ANALYSIS_TARGETS = ("unrecognized", "all")
 _STREAM_CHUNK = 64 * 1024
 
 # multipart 파서 한도. 계약의 20개 제한은 UploadService가 413으로 답한다.
@@ -68,13 +71,7 @@ _STATIC_TYPES = {
 _UNSAFE_SEGMENT = re.compile(r'[\x00-\x1f\\:*?"<>|]')
 
 
-def _session_cookie(token: str, max_age: int, secure: bool) -> str:
-    parts = [f"{SESSION_COOKIE}={token}", "HttpOnly", f"Max-Age={max_age}", "Path=/", "SameSite=Strict"]
-    if max_age <= 0:
-        parts.append("Expires=Thu, 01 Jan 1970 00:00:00 GMT")
-    if secure:
-        parts.append("Secure")
-    return "; ".join(parts)
+_session_cookie = session_cookie
 
 
 async def _read_json(request: Request) -> Any:
@@ -161,6 +158,8 @@ def create_app(
     app.state.runtime = runtime
     install_error_handlers(app)
     app.add_middleware(GuardMiddleware, runtime=runtime)
+    # 나중에 더한 미들웨어가 바깥이다. 압축은 Guard가 붙인 헤더와 오류 응답까지 본 뒤에 한다.
+    app.add_middleware(CompressionMiddleware)
 
     def session_response(username: str, token: str) -> JSONResponse:
         response = JSONResponse({"username": username})
@@ -215,6 +214,7 @@ def create_app(
         try:
             uploads: list[UploadFile] = []
             metadata: str | None = None
+            origin: str | None = None
             for key, value in form.multi_items():
                 if key == "files":
                     if not isinstance(value, UploadFile):
@@ -224,7 +224,13 @@ def create_app(
                     if not isinstance(value, str):
                         raise invalid("metadata는 JSON 문자열로 보내 주세요.")
                     metadata = value
-            new_ids, duplicate_ids = await run_in_threadpool(runtime.uploads.store, uploads, metadata)
+                elif key == "origin" and origin is None:
+                    if not isinstance(value, str):
+                        raise invalid("origin은 JSON 문자열로 보내 주세요.")
+                    origin = value
+            # 기기 토큰으로 올렸으면 그 기기를 올린 곳으로 기록한다(가드가 토큰을 확인해 넣어 둔다).
+            device = request.scope.get(devices.DEVICE_SCOPE_KEY)
+            new_ids, duplicate_ids = await run_in_threadpool(runtime.uploads.store, uploads, metadata, origin, device)
         finally:
             await form.close()
         # 기본은 백그라운드 작업자를 깨우기만 한다. 동기 모드면 여기서 인식을 끝낸다.
@@ -324,6 +330,23 @@ def create_app(
     def analysis_status() -> JSONResponse:
         return JSONResponse(runtime.analyzer.status())
 
+    @app.post("/api/analysis/run")
+    async def run_analysis(request: Request) -> JSONResponse:
+        body = await request.body()
+        try:
+            payload = json.loads(body) if body.strip() else {}
+        except (ValueError, RecursionError):
+            raise invalid("요청 본문이 올바른 JSON이 아닙니다.") from None
+        if not isinstance(payload, dict) or any(key != "target" for key in payload):
+            raise invalid("한 번에 인식하기는 {target} 항목만 있는 JSON 객체로 보내 주세요.")
+        target = payload.get("target", "unrecognized")
+        if target not in ANALYSIS_TARGETS:
+            raise invalid("target은 unrecognized 또는 all이어야 합니다.")
+        if not runtime.analyzer.enabled:
+            reason = runtime.analyzer.reason or "인식 엔진이 준비되지 않았습니다."
+            raise ApiError(409, f"자동 인식을 쓸 수 없습니다. {reason}")
+        return JSONResponse({"queued": await run_in_threadpool(runtime.analyzer.run, target)})
+
     # ── 모음과 일괄 분류 ─────────────────────────────────────────────
 
     @app.get("/api/collections")
@@ -393,6 +416,7 @@ def create_app(
     backup.register(app, runtime)
     pwa.register(app)
     issues.register(app, runtime)
+    devices.register(app, runtime)
 
     # ── 화면 파일 (web/이 없어도 API는 동작한다) ─────────────────────
 

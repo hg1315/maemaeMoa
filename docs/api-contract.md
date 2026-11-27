@@ -12,14 +12,17 @@
 - 쓰기 요청(POST·PATCH·DELETE)은 `Origin` 헤더가 있으면 검사한다. 허용: Origin의 host[:port]가 요청 `Host` 헤더와 같을 때, 또는 `MOA_ALLOWED_ORIGINS`(쉼표 구분 전체 origin)에 있을 때. 스킴은 비교하지 않는다(HTTPS 종단 프록시 뒤에서 막히지 않게). CORS 헤더는 내보내지 않는다.
 - `/api/` 응답은 기본 `Cache-Control: no-store`. 예외: 썸네일·원본 이미지는 `private, max-age=604800, immutable`(인증은 계속 필요).
 - 모든 응답에 `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Content-Security-Policy: default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`.
-- 인증이 필요한 경로: `/api/auth/status|setup|login`을 뺀 모든 `/api/*`.
+- 인증이 필요한 경로: `/api/auth/status|setup|login`과 `/api/devices/pair`를 뺀 모든 `/api/*`.
+- `MOA_ALLOWED_HOSTS`(쉼표로 구분한 `host[:port]`)가 있으면 요청의 `Host`가 그 목록에 없을 때 400으로 거절한다(DNS 재바인딩 방지). 없으면 검사하지 않는다.
 - 응답 압축: 클라이언트가 `Accept-Encoding: gzip`을 보내면 1KB 이상인 JSON·CSV·HTML·CSS·JS·SVG·manifest 응답을 gzip으로 보낸다(`Vary: Accept-Encoding`). 이미지·글꼴·zip은 압축하지 않는다. 휴대폰 회선에서 큰 목록(대시보드·캡처 목록 150KB 안팎)의 전송 시간을 줄이려는 것이다.
 
 ## 엔드포인트
 
 - `GET /api/auth/status` → `{setup_required:boolean, authenticated:boolean, username:string|null}`
-- `POST /api/auth/setup` JSON `{username,password}` → `{username}` + 쿠키. 한 번만 가능(이후 409). username 2~40자(앞뒤 공백 제거), password 10~200자.
-- `POST /api/auth/login` JSON `{username,password}` → `{username}` + 쿠키. 사용자명·비밀번호 어느 쪽이 틀려도 같은 401 문구. 같은 IP에서 10분 안에 10회 실패하면 429, 성공하면 해당 IP 실패 기록을 지운다.
+- `POST /api/auth/setup` JSON `{username,password,setup_code}` → `{username}` + 쿠키. 한 번만 가능(이후 409). username 2~40자(앞뒤 공백 제거), password 10~200자.
+  - **첫 계정 보호**: 계정이 없는 서버는 시작할 때 한 번용 설정 코드(숫자 8자리)를 만들어 서버 로그에만 찍는다. 같은 PC(접속 주소가 127.0.0.1·::1)에서 온 요청은 코드 없이 되고, 그 밖의 주소에서는 `setup_code`가 맞아야 한다(없거나 틀리면 403, 5번 틀리면 코드를 새로 만들어 다시 로그에 찍는다). 밖에 열린 서버에 먼저 닿은 사람이 주인이 되는 것을 막는다.
+  - `GET /api/auth/status`에 `setup_code_required:boolean`을 더한다(계정이 없고 이 요청의 주소에서는 코드가 필요할 때 true).
+- `POST /api/auth/login` JSON `{username,password}` → `{username}` + 쿠키. 사용자명·비밀번호 어느 쪽이 틀려도 같은 401 문구. 같은 IP에서 10분 안에 10회 실패하면 429, 성공하면 해당 IP 실패 기록을 지운다. IPv6는 앞 64비트가 같으면 같은 IP로 센다. 여기에 더해 **서버 전체**에서 10분 안에 실패가 100회 쌓이면 그 10분이 지날 때까지 로그인·기기 연결·비밀번호 변경 시도를 모두 429로 막는다(주소를 바꿔 가며 치는 것을 늦춘다. 성공으로 풀리지 않는다).
 - `POST /api/auth/logout` → `{ok:true}`, 세션 폐기, 쿠키 삭제.
 - `GET /api/assets` → `{items:Asset[], total:number}`. 쿼리(빈 문자열은 무시):
   - `q`: filename·title·note·text·종목명·태그 부분 일치, 대소문자 무시. `%` `_`는 글자 그대로 취급.
@@ -324,14 +327,14 @@
 
 - `GET /api/export/trades.csv`: `GET /api/trades`와 같은 필터(`limit`·`offset` 없음, 전부). `text/csv; charset=utf-8`, BOM 포함, `Content-Disposition: attachment; filename="maemae-moa-trades-YYYYMMDD.csv"`. 날짜 오름차순.
   - 열: `날짜,종목,구분,수량,단가,금액,실현손익,상태,태그,메모`. 구분은 `매수|매도`, 상태는 `확인|확인 전`, 태그는 `;`로 잇는다. 빈 값은 빈 칸.
-  - 글자 열(종목·태그·메모)이 `=`, `+`, `-`, `@`, 탭으로 시작하면 앞에 `'`를 붙인다(수식 주입 방지).
+  - 글자 열(종목·태그·메모)이 `=`, `+`, `-`, `@`, 탭, 줄바꿈(CR·LF)으로 시작하면 앞에 `'`를 붙인다(수식 주입 방지).
 - `POST /api/import/trades`: multipart `file`(CSV, 1MB·5000행 이하, UTF-8/UTF-8 BOM/CP949), 쿼리 `dry_run=1` 선택 → `{rows, valid, created, errors: [{row, field, message}]}`.
   - 위 내보내기 형식을 그대로 받는다. `상태`·`태그`·`메모` 열은 없어도 된다. 내보낼 때 붙인 `'`는 떼고 읽는다.
   - **전부 아니면 전무**: 오류가 한 줄이라도 있으면 아무것도 저장하지 않고 `created: 0`. `dry_run=1`이면 검사만 한다. `row`는 머리글 다음 줄이 1.
   - 저장되는 거래는 `source: manual`, `asset_id: null`. 검증 규칙은 `POST /api/trades`와 같다. 숫자의 천 단위 쉼표(`"1,200"`)는 받고 소수점은 받지 않는다.
   - 줄 단위 오류는 200에 `errors`로 준다(`field`는 CSV 열 이름). 인코딩·머리글 오류와 알 수 없는 열은 422, 1MB(1,000,000바이트)·5000행 초과는 413.
   - 알려진 한계: 원래 `'=`로 시작하던 메모는 왕복하면 앞의 `'`가 떨어진다.
-- `GET /api/export/backup` → 전체 백업 zip(`application/zip`, 파일 이름 `maemae-moa-backup-YYYYMMDD-HHMM.zip`): DB의 일관된 사본과 원본·썸네일 파일. 안의 모양은 데이터 폴더와 같다(`moa.sqlite3`, `originals/`, `thumbnails/`, 빠진 파일이 있으면 `missing-files.txt`). 계정의 비밀번호 해시가 들어 있으므로 화면에서 "안전한 곳에만 보관"이라고 알린다. 복원은 서버를 멈추고 파일을 풀어 넣는 수동 절차(`docs/nas-deploy.md`)다.
+- `GET /api/export/backup` → 전체 백업 zip(`application/zip`, 파일 이름 `maemae-moa-backup-YYYYMMDD-HHMM.zip`): DB의 일관된 사본과 원본·썸네일 파일. 안의 모양은 데이터 폴더와 같다(`moa.sqlite3`, `originals/`, `thumbnails/`, 빠진 파일이 있으면 `missing-files.txt`). 계정의 비밀번호 해시가 들어 있으므로 화면에서 "안전한 곳에만 보관"이라고 알린다. 복원은 서버를 멈추고 파일을 풀어 넣는 수동 절차(`docs/nas-deploy.md`)다. 백업은 한 번에 하나만 만들고 보낸다. 진행 중에 또 요청하면 409("백업을 만드는 중입니다").
 
 ### 계정
 
@@ -461,3 +464,75 @@
 - **내 제보**(`#/issues`): `열림 / 처리됨` 전환과 건수, 번호·종류·제목·상태 칩·날짜. 상세에서 내용, 처리 내용과 고친 버전, 고치기·지우기·다시 열기.
 - **설정 맨 아래**: `버전 0.7.0 · 0806c27`.
 - 오프라인이면 보내지 않고 "연결되면 다시 보내 주세요"라고 알린다(기기에 저장해 두지 않는다).
+
+## 종목 지도
+
+사용자 결정(2026-11-28): 내 기록에 있는 종목들을 주식 시장 지도(트리맵 히트맵)처럼 한눈에 본다. 칸의 **크기**는 그 종목에 들어간 돈, **색**은 그 종목에서 번 돈이다. 이 앱은 시세를 받지 않으므로 색은 "오늘 등락"이 아니라 **내 실현 손익**이다. 화면에 그 점을 밝힌다.
+
+### `GET /api/instruments/map`
+
+쿼리 `from`, `to`, `scope`(대시보드와 같다).
+
+```json
+{
+  "range": {"from": null, "to": null},
+  "items": [
+    {"name": "기아", "market": "KOSPI", "type": "stock", "group": "KOSPI 주식",
+     "trades": 2, "buy_amount": 0, "sell_amount": null, "realized_pnl": null, "return_rate": null,
+     "quantity": 22, "cost": 0, "avg_price": 0, "complete": true, "last_date": "2026-02-02"}
+  ],
+  "groups": [{"name": "KOSPI 주식", "instruments": 4}],
+  "excluded": {"no_instrument": 8}
+}
+```
+
+- 종목이 있는 거래만. `trades`·`buy_amount`·`sell_amount`·`realized_pnl`·`return_rate`는 기간(`from`~`to`) 안의 거래로 계산하고, 규칙은 대시보드·통계와 같다(더할 값이 없으면 `null`).
+- `quantity`·`cost`·`avg_price`·`complete`는 보유 추정(`GET /api/holdings`)과 같은 계산이고 기준일은 `to`(없으면 오늘)다. 계산할 수 없으면 `null`.
+- `market`·`type`·`group`: 종목명 사전에서 찾는다(이름·별칭, 공백과 대소문자 무시). `group`은 `KOSPI 주식`, `KOSDAQ 주식`, `ETF`, 사전에 없으면 `기타`(`market`·`type`은 `null`).
+- 정렬: `cost` 내림차순(`null`은 뒤), 그다음 `buy_amount` 내림차순, 이름. `groups`는 종목 수 내림차순.
+
+### 화면
+
+- `종목` 탭 맨 위에 `지도 / 목록` 전환. 종목이 둘 이상이면 지도가 기본이다.
+- 지도는 트리맵이다(SVG, 라이브러리 없음). 묶음(`group`)별로 구획하고 묶음 이름을 구획 위에 작게 쓴다.
+- **크기 기준**: `보유 원가`(기본) / `매수 금액` / `거래 수`. 기준 값이 없거나 0인 종목은 지도에서 빠지고, 지도 아래에 "지도에 없는 종목 N개"로 이름을 적는다.
+- **색 기준**: `실현 수익률`(기본) / `실현손익`. 이익은 빨강, 손실은 파랑, 값이 없으면 회색. 크기에 따라 진해지는 5단계 이상의 색이고 범례를 둔다. 색에만 기대지 않게 칸 안에 부호 있는 값을 쓴다.
+- 칸 안: 종목 이름과 색 기준 값. 칸이 작으면 이름만, 더 작으면 글자를 뺀다. 누르면 그 종목 화면. 길게 누르거나 초점을 주면 매수 금액·보유 수량·평균 단가·실현손익을 보여 준다.
+- 기간 선택(전체·이번 달·최근 3개월·올해)은 홈과 같다.
+- 지도 아래 안내: "크기는 기록된 거래로 계산한 값이고, 색은 시세가 아니라 내 실현 손익입니다."
+- 같은 내용은 `목록` 보기에서 표로 읽을 수 있다.
+
+## 기기 연결 (안드로이드 앱)
+
+사용자 결정(2026-11-28): 갤럭시용 앱을 만든다. 앱은 NAS의 이 서버에 연결하고, 사진 권한을 받아 스크린샷 폴더에 새 파일이 생기면 증권 앱에서 찍은 것만 자동으로 올린다. 화면은 이 웹앱을 앱 안에 그대로 띄운다. 앱 소스는 저장소의 `android/`에 둔다.
+
+### 기기 토큰
+
+- 앱은 비밀번호를 보관하지 않는다. 처음 한 번 로그인해 **기기 토큰**을 받고, 그 뒤에는 토큰만 쓴다. 서버에는 토큰의 해시만 저장한다.
+- `POST /api/devices/pair` JSON `{username, password, name}` → `{device: Device, token}`. 인증 없이 부를 수 있고, 로그인과 같은 시도 제한·같은 401 문구를 쓴다. `name`은 1~40자(예: "갤럭시 S24"). `token`은 이 응답에서 한 번만 보인다(32바이트 이상 무작위, URL-safe). 기기는 10대까지(넘으면 409).
+- Device: `{id, name, created_at, last_used_at, uploads}`. `uploads`는 그 기기가 올린 사진 수.
+- `GET /api/devices` → `{items: Device[]}`(세션 필요). `DELETE /api/devices/{id}` → `{ok:true}`: 연결 해제(그 토큰은 즉시 401). 비밀번호를 바꾸면 모든 기기 토큰도 폐기한다.
+- 토큰으로 부를 수 있는 것(`Authorization: Bearer <token>`)은 아래뿐이다. 그 밖의 경로에 토큰만 들고 오면 401.
+  - `GET /api/devices/me` → Device(연결 확인).
+  - `POST /api/devices/session` → `{username}` + 세션 쿠키. 앱이 웹 화면을 띄우기 전에 불러 로그인된 상태로 만든다(세션 규칙은 로그인과 같다).
+  - `POST /api/assets`(올리기), `GET /api/assets/{id}`(자기가 올린 사진의 인식 상태 확인), `GET /api/trades?asset_id=`(그 사진에서 읽은 거래 수 알림용), `GET /api/analysis/status`, `GET /api/version`.
+- 토큰 요청에는 `Origin` 검사를 하지 않는다(브라우저가 아니다). 쿠키와 토큰이 함께 오면 쿠키를 따른다.
+
+### 올린 곳 기록
+
+- `POST /api/assets` multipart에 선택 필드 `origin`(JSON 문자열): `{"app": "M-STOCK", "captured_at": "2026-11-28T02:15:00+09:00", "path": "DCIM/Screenshots"}`. 허용 키는 이 셋, 값은 200자 이하 문자열, `captured_at`은 ISO 8601. 틀리면 422.
+- Asset에 읽기 전용 `origin: {device, app, captured_at, path} | null`이 생긴다. `device`는 토큰으로 올렸을 때 서버가 채우는 기기 이름이다. 웹에서 올린 사진은 `null`.
+- `captured_at`은 **기록 날짜가 아니다.** 스크린샷을 찍은 시각일 뿐이므로 `dates`에 넣지 않는다(기록 날짜는 인식 결과와 사용자 확인으로만 정한다). 화면에는 "갤럭시 S24에서 자동으로 올림 · 찍은 시각 …"으로 보여 준다.
+- 같은 파일을 다시 올리면 지금처럼 `duplicates`로 돌아오고 `origin`은 바뀌지 않는다.
+
+### 앱 (`android/`)
+
+- Kotlin, 최소 Android 8.0(API 26), 대상 API 35. 화면은 셋: 연결(서버 주소·사용자 이름·비밀번호·기기 이름), 본 화면(WebView), 자동 올리기 설정.
+- 권한: 인터넷, 사진 읽기(13 이상 `READ_MEDIA_IMAGES`, 그 아래 `READ_EXTERNAL_STORAGE`), 알림(13 이상). 14 이상에서 "선택한 사진만"을 고르면 자동 감지가 되지 않으므로 그 사실과 설정으로 가는 길을 화면에 알린다.
+- 자동 감지: 이미지 저장소(MediaStore)에서 경로에 `Screenshots`가 든 새 이미지를 찾는다. 앱이 꺼져 있어도 돌도록 WorkManager(저장소 변경 트리거 + 15분 주기 보조)를 쓴다. 연결한 시점 이후의 스크린샷만 대상으로 한다(예전 스샷을 한꺼번에 올리지 않는다. 설정에서 "지난 스샷도 올리기"를 따로 누를 수 있다).
+- 고르기: 갤럭시는 파일 이름이 `Screenshot_YYYYMMDD_HHMMSS_앱이름.jpg`다. 설정의 "올릴 앱"에 든 앱의 스샷만 올린다. 처음에는 아무 앱도 선택되어 있지 않고, 최근 스샷에서 보인 앱 이름 목록에서 사용자가 고른다. 앱 이름이 없는 파일 이름(다른 제조사·구버전)은 "앱 이름 없음"으로 묶어 고를 수 있게 한다.
+- 올리기: 토큰으로 `POST /api/assets`, 실패하면 간격을 늘려 다시 시도, 대기열은 기기에 저장. 설정: 자동 올리기 켜기/끄기, Wi-Fi에서만. 401이면 연결이 끊겼다고 알리고 멈춘다.
+- 알림: 올린 사진의 인식이 끝나면 "거래 N건을 읽었습니다"(또는 "거래를 찾지 못했습니다")와 그 캡처로 가는 길. 금액은 알림에 쓰지 않는다(잠금 화면에 보인다).
+- 서버 주소: `https://`를 권하고, `http://`는 사설 주소(192.168.x.x 등)·`localhost`일 때만 경고와 함께 허용한다.
+- WebView는 연결한 서버의 출처 밖으로 나가지 않는다(다른 주소는 기본 브라우저로). 파일 선택(수동 올리기)이 동작해야 한다.
+- 배포: APK 직접 설치. 지금은 디버그 서명이고, 스토어에 올리지 않는다.

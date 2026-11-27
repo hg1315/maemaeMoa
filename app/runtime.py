@@ -11,6 +11,7 @@ from . import config, ledger, ocr, version
 from .analysis import Analyzer, Recognizer
 from .auth import AuthService
 from .database import Database
+from .devices import DeviceStore
 from .issues import IssueStore
 from .ocr import EngineStatus
 from .security import LoginLimiter
@@ -47,6 +48,7 @@ class Runtime:
         self.uploads: UploadService
         self.analyzer: Analyzer
         self.issues: IssueStore
+        self.devices: DeviceStore
 
     @property
     def secure_cookie(self) -> bool:
@@ -98,6 +100,7 @@ class Runtime:
             self.uploads = uploads
             self.analyzer = analyzer
             self.issues = IssueStore(database, root, self.app_version, self.app_commit)
+            self.devices = DeviceStore(database)
             # 재시작 전에 대기 중이던 사진을 다시 처리한다(동기 모드면 여기서 끝낸다).
             analyzer.recover()
             self.ready = True
