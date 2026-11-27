@@ -98,8 +98,12 @@ function assetPath(id) {
 
 export const api = {
   authStatus: () => request('GET', '/api/auth/status', { session: false }),
-  setup: (username, password) =>
-    request('POST', '/api/auth/setup', { body: { username, password }, session: false }),
+  // 첫 계정 보호: 다른 기기에서 처음 설정할 때는 서버 로그의 설정 코드(숫자 8자리)가 필요하다(틀리면 403).
+  setup: (username, password, setupCode = null) =>
+    request('POST', '/api/auth/setup', {
+      body: setupCode ? { username, password, setup_code: setupCode } : { username, password },
+      session: false,
+    }),
   login: (username, password) =>
     request('POST', '/api/auth/login', { body: { username, password }, session: false }),
   logout: () => request('POST', '/api/auth/logout', { session: false }),

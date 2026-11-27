@@ -51,6 +51,13 @@
       </form>
 
       <form id="setup-form" class="form" novalidate hidden>
+        <div class="field" id="setup-code-field" hidden>
+          <label class="field-label" for="setup-code">설정 코드</label>
+          <input class="input input-code" id="setup-code" name="setup_code" type="text" inputmode="numeric"
+                 maxlength="10" autocomplete="one-time-code" autocapitalize="off"
+                 spellcheck="false" aria-describedby="setup-code-hint">
+          <p class="field-hint" id="setup-code-hint">서버 로그에 찍힌 숫자 8자리입니다. 서버를 켠 PC에서 열면 필요 없습니다.</p>
+        </div>
         <div class="field">
           <label class="field-label" for="setup-username">사용자 이름</label>
           <input class="input" id="setup-username" name="username" type="text" autocomplete="username"
