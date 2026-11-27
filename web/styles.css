@@ -2486,6 +2486,10 @@ details[open] > .filters-summary::after {
   border-radius: var(--r-sm);
   background: var(--photo-bg);
   cursor: pointer;
+  /* 길게 누르기는 선택에 쓴다(iOS의 이미지 메뉴·글자 선택이 뜨지 않게) */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .cap-img {
