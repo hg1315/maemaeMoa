@@ -4,6 +4,7 @@ import { api, setUnauthorizedHandler } from './api.js';
 import { h, uid } from './dom.js';
 import {
   session,
+  bumpData,
   dataVersion,
   onDataChange,
   resetData,
@@ -390,6 +391,80 @@ function scheduleChrome() {
   chromeTimer = setTimeout(refreshChrome, 600);
 }
 
+// ---------- 자동 인식이 끝나면 보이는 화면을 새로 읽는다 ----------
+// 백그라운드 인식이 거래를 만들어도 화면 캐시는 모른다(올리기 목록이 더는 추적하지 않는 사진도 있다).
+// 인식 대기(/api/analysis/status의 pending)가 있는 동안 간격을 늘려 가며 보고, 줄어들면 캐시를 버리고 다시 그린다.
+
+const ANA_FIRST = 3000;
+const ANA_MAX = 10000;
+let anaTimer = null;
+let anaBusy = false;
+let anaPending = null;
+let anaDelay = ANA_FIRST;
+
+function canRedrawMain() {
+  if (shown !== 'main') return false;
+  if (document.querySelector('dialog[open]')) return false; // 입력 중인 시트·창
+  if (document.body.classList.contains('is-selecting')) return false; // 여러 장 선택 중
+  const focused = document.activeElement;
+  // 보고 있는 화면의 입력 칸에 쓰는 중이면 지우지 않는다.
+  return !(focused && els.view.contains(focused) && focused.matches('input, textarea, select'));
+}
+
+function recognitionFinished() {
+  bumpData(); // 홈·달력·통계·모음 캐시를 버린다(onDataChange로 상단 표시도 다시 읽는다).
+  if (!canRedrawMain()) return; // 다음에 그 화면을 열 때 새로 읽는다(데이터 버전이 바뀌었다).
+  const y = window.scrollY;
+  route({ force: true }).then(() => {
+    if (shown === 'main') window.scrollTo(0, y);
+  });
+}
+
+async function watchAnalysis() {
+  clearTimeout(anaTimer);
+  anaTimer = null;
+  if (!active || anaBusy) return;
+  // 끝날 때까지 busy로 둔다: recognitionFinished의 bumpData가 이 고리를 하나 더 시작하지 않게.
+  anaBusy = true;
+  try {
+    let status = null;
+    try {
+      status = await api.analysisStatus();
+    } catch {
+      status = null;
+    }
+    if (!active) return;
+    const pending = status && Number.isInteger(status.pending) && status.pending >= 0 ? status.pending : null;
+    if (pending === null) {
+      anaPending = null;
+      return;
+    }
+    const finished = anaPending !== null && pending < anaPending;
+    anaPending = pending;
+    if (finished) recognitionFinished();
+    if (pending > 0) {
+      anaTimer = setTimeout(watchAnalysis, document.hidden ? ANA_MAX * 2 : anaDelay);
+      anaDelay = Math.min(ANA_MAX, Math.round(anaDelay * 1.3));
+    } else {
+      anaDelay = ANA_FIRST;
+    }
+  } finally {
+    anaBusy = false;
+  }
+}
+
+/** 올리기·다시 인식처럼 인식 대기가 생길 수 있는 일 뒤에 부른다. */
+function kickAnalysisWatch() {
+  anaDelay = ANA_FIRST;
+  if (!anaTimer && !anaBusy) watchAnalysis();
+}
+
+function stopAnalysisWatch() {
+  clearTimeout(anaTimer);
+  anaTimer = null;
+  anaPending = null;
+}
+
 function wireChrome() {
   for (const tab of els.tabs) {
     tab.addEventListener('click', (event) => {
@@ -425,7 +500,14 @@ function wireChrome() {
     }
   });
 
-  onDataChange(scheduleChrome);
+  onDataChange(() => {
+    scheduleChrome();
+    // 올리기·다시 인식 뒤에는 인식 대기가 생긴다. 이미 보고 있으면 그대로 둔다.
+    if (!anaTimer) kickAnalysisWatch();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && active && anaPending) kickAnalysisWatch();
+  });
 }
 
 async function logout() {
@@ -467,6 +549,7 @@ function leaveApp() {
   detail.ok = false;
   for (const name of TAB_NAMES) delete lastTabHash[name];
   activeTab = 'home';
+  stopAnalysisWatch();
   els.capturesDot.hidden = true;
   document.body.classList.remove('is-selecting');
   $('dl-instruments').replaceChildren();
@@ -512,6 +595,7 @@ function enterApp(username) {
   els.app.hidden = false;
   els.loginForm.reset();
   els.setupForm.reset();
+  kickAnalysisWatch();
   if (resumed && hasSuspendedModals()) {
     // 입력하던 창(거래 시트 등)이 있으면: 밑의 화면을 그대로 두고 그 창을 입력하던 그대로 다시 띄운다.
     resumeUploads();

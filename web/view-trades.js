@@ -119,10 +119,12 @@ export async function renderTrades(container, route, ctx) {
   });
   let noInst = Boolean(q.no_instrument);
   const noInstBtn = h('button', { type: 'button', class: 'btn btn-small toggle-btn', 'aria-pressed': String(noInst) }, '종목 없는 거래만');
+  // 누르면 바로 적용한다(종목 칸은 비운다). 다시 누르면 푼다.
   noInstBtn.addEventListener('click', () => {
     noInst = !noInst;
     noInstBtn.setAttribute('aria-pressed', String(noInst));
     if (noInst) instIn.value = '';
+    apply({ ...q, instrument: undefined, no_instrument: noInst ? true : undefined });
   });
   instIn.addEventListener('input', () => {
     if (instIn.value.trim() && noInst) {

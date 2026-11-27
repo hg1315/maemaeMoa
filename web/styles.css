@@ -45,9 +45,9 @@
   --text-2: #4b515b;
   --muted: #5f6670;
 
-  /* 강조(한 화면에 하나) */
-  --accent: #4446cf;
-  --accent-soft: #eeeefc;
+  /* 강조(한 화면에 하나). 로고 파랑(#2b5cf6) 계열을 글자 대비 4.5:1 이상으로 조금 짙게 */
+  --accent: #2453e6;
+  --accent-soft: #ebf0fe;
   --on-accent: #ffffff;
 
   /* 숫자: 이익 빨강 · 손실 파랑(부호와 함께) */
@@ -126,8 +126,8 @@
     --text: #eceef1;
     --text-2: #c0c6ce;
     --muted: #99a0aa;
-    --accent: #a5a6ff;
-    --accent-soft: #25264a;
+    --accent: #86a6ff;
+    --accent-soft: #1c2a4f;
     --on-accent: #0e1013;
     --up: #ff7a72;
     --up-soft: #3a2023;
@@ -160,8 +160,8 @@
   --text: #eceef1;
   --text-2: #c0c6ce;
   --muted: #99a0aa;
-  --accent: #a5a6ff;
-  --accent-soft: #25264a;
+  --accent: #86a6ff;
+  --accent-soft: #1c2a4f;
   --on-accent: #0e1013;
   --up: #ff7a72;
   --up-soft: #3a2023;

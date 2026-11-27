@@ -9,7 +9,7 @@
   }
   if (saved === 'light' || saved === 'dark') {
     document.documentElement.setAttribute('data-theme', saved);
-    var color = saved === 'dark' ? '#171a1f' : '#ffffff';
+    var color = saved === 'dark' ? '#0e1013' : '#f2f3f5';
     var metas = document.querySelectorAll('meta[name="theme-color"]');
     for (var i = 0; i < metas.length; i += 1) metas[i].setAttribute('content', color);
   }
