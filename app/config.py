@@ -15,6 +15,7 @@ REPO_TESSDATA_DIR = BASE_DIR / ".tools" / "tessdata"
 ENV_DATA_DIR = "MOA_DATA_DIR"
 ENV_SECURE_COOKIE = "MOA_SECURE_COOKIE"
 ENV_ALLOWED_ORIGINS = "MOA_ALLOWED_ORIGINS"
+ENV_ALLOWED_HOSTS = "MOA_ALLOWED_HOSTS"
 ENV_OCR = "MOA_OCR"
 ENV_TESSERACT_CMD = "MOA_TESSERACT_CMD"
 ENV_TESSDATA_DIR = "MOA_TESSDATA_DIR"
@@ -30,6 +31,8 @@ SESSION_SECONDS = 14 * 24 * 60 * 60
 
 LOGIN_FAILURE_LIMIT = 10
 LOGIN_FAILURE_WINDOW = 10 * 60
+# 서버 전체 실패 한도(같은 창). 주소를 바꿔 가며 치는 것을 늦춘다(계약, docs/security.md P6).
+LOGIN_GLOBAL_FAILURE_LIMIT = 100
 
 MAX_FILES = 20
 MAX_FILE_BYTES = 15 * 1024 * 1024
@@ -62,6 +65,16 @@ def normalize_origin(origin: str) -> str:
 def env_allowed_origins() -> frozenset[str]:
     raw = os.environ.get(ENV_ALLOWED_ORIGINS, "")
     return frozenset(filter(None, (normalize_origin(part) for part in raw.split(","))))
+
+
+def normalize_host(host: str) -> str:
+    return host.strip().rstrip(".").lower()
+
+
+def env_allowed_hosts() -> frozenset[str]:
+    """MOA_ALLOWED_HOSTS: 쉼표로 구분한 host[:port]. 비었으면 Host를 검사하지 않는다."""
+    raw = os.environ.get(ENV_ALLOWED_HOSTS, "")
+    return frozenset(filter(None, (normalize_host(part) for part in raw.split(","))))
 
 
 def env_text(name: str) -> str | None:

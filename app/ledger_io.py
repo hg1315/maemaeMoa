@@ -30,7 +30,8 @@ _SIDE_VALUES = {label: side for side, label in SIDE_LABELS.items()}
 _STATUS_VALUES = {label: status for status, label in STATUS_LABELS.items()}
 _NUMBER_COLUMNS = {"수량": "quantity", "단가": "price", "금액": "amount", "실현손익": "realized_pnl"}
 
-_FORMULA_START = ("=", "+", "-", "@", "\t")
+# 계약: 줄바꿈(CR·LF)으로 시작하는 칸도 수식 시작으로 본다(OWASP CSV Injection, docs/security.md D3).
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "\n")
 _UTF8_BOM = b"\xef\xbb\xbf"
 # 정수. 엑셀이 천 단위 쉼표를 넣어 저장한 값(1,000)도 자리가 맞으면 받는다. 소수점은 받지 않는다.
 _INTEGER = re.compile(r"-?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)")
@@ -38,7 +39,7 @@ _SEOUL = ZoneInfo("Asia/Seoul")
 
 
 def guard(text: str) -> str:
-    """수식 주입 방지: =, +, -, @, 탭으로 시작하는 글자 칸 앞에 '를 붙인다."""
+    """수식 주입 방지: =, +, -, @, 탭, 줄바꿈(CR·LF)으로 시작하는 글자 칸 앞에 '를 붙인다."""
     return "'" + text if text.startswith(_FORMULA_START) else text
 
 

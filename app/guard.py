@@ -19,7 +19,7 @@ from . import devices
 from .config import MAX_ISSUE_UPLOAD_BYTES, MAX_JSON_BYTES, MAX_UPLOAD_BYTES, SESSION_COOKIE
 from .errors import error_response
 from .runtime import Runtime
-from .security import origin_allowed
+from .security import host_allowed, origin_allowed
 
 logger = logging.getLogger("moa")
 
@@ -34,6 +34,8 @@ SECURITY_HEADERS = (
         "object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     ),
 )
+
+HOST_REJECTED = "허용하지 않은 주소(Host)로 들어온 요청입니다. 서버의 MOA_ALLOWED_HOSTS를 확인해 주세요."
 
 _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _ISSUE_ATTACHMENT_PATH = re.compile(r"/api/issues/[0-9]+/attachments")
@@ -87,10 +89,14 @@ class GuardMiddleware:
                     raise _BodyTooLarge
             return message
 
-        async def reply(status_code: int) -> None:
-            await error_response(status_code)(scope, receive, guarded_send)
+        async def reply(status_code: int, detail: str | None = None) -> None:
+            await error_response(status_code, detail)(scope, receive, guarded_send)
 
         try:
+            # MOA_ALLOWED_HOSTS가 있으면 목록 밖 Host는 무엇보다 먼저 거절한다(DNS 재바인딩, docs/security.md P5).
+            if not host_allowed(Headers(scope=scope).get("host", ""), self.runtime.allowed_hosts):
+                await reply(400, HOST_REJECTED)
+                return
             rejected = await self._reject(scope, method, path, is_api, body_limit)
             if rejected is not None:
                 await reply(rejected)
@@ -124,14 +130,16 @@ class GuardMiddleware:
             and origin is not None
             and not origin_allowed(origin, headers.get("host", ""), self.runtime.allowed_origins)
         )
-        if bad_origin and bearer is None:
+        cookie = HTTPConnection(scope).cookies.get(SESSION_COOKIE)
+        # 쿠키가 있으면(브라우저 요청) 기기 토큰이 함께 와도 Origin을 검사한다. 쿠키와 토큰이 함께 오면 쿠키를
+        # 따르므로 브라우저 요청과 같은 보호를 받아야 한다(결함 D5).
+        if bad_origin and (bearer is None or cookie):
             return 403
 
         if is_api:
             if not self.runtime.ready:
                 await run_in_threadpool(self.runtime.ensure_ready)
             if protected:
-                cookie = HTTPConnection(scope).cookies.get(SESSION_COOKIE)
                 session = await run_in_threadpool(self.runtime.auth.resolve, cookie) if cookie else None
                 device = await run_in_threadpool(self.runtime.devices.resolve, bearer) if bearer else None
                 if session is None and device is None:
