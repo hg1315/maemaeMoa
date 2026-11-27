@@ -101,6 +101,37 @@ CREATE TABLE IF NOT EXISTS analysis_trades (
     trade_id TEXT NOT NULL,
     PRIMARY KEY (asset_seq, row_key)
 ) WITHOUT ROWID;
+
+-- 이슈(버그 제보·요청). AUTOINCREMENT라 지운 번호를 다시 쓰지 않는다.
+-- 캡처를 지우면 asset_id만 비운다(ON DELETE SET NULL). tools/issues.py도 이 표를 직접 읽고 고친다.
+CREATE TABLE IF NOT EXISTS issues (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('bug', 'request')),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'done', 'wontfix')),
+    resolution TEXT NOT NULL DEFAULT '',
+    fixed_in TEXT,
+    context TEXT NOT NULL DEFAULT '{}',
+    app_version TEXT,
+    app_commit TEXT,
+    asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    closed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS issues_by_status ON issues (status, id);
+CREATE INDEX IF NOT EXISTS issues_by_asset ON issues (asset_id);
+CREATE TABLE IF NOT EXISTS issue_attachments (
+    id TEXT PRIMARY KEY,
+    issue_id INTEGER NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    format TEXT NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS issue_attachments_by_issue ON issue_attachments (issue_id, created_at);
 """
 
 SCHEMA_VERSION = 2

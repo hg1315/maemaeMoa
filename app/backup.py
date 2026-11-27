@@ -1,6 +1,7 @@
 """전체 백업 zip (계약 "통계·보유·내보내기 › GET /api/export/backup").
 
-zip 안은 데이터 폴더와 같은 모양이다: moa.sqlite3, originals/…, thumbnails/….
+zip 안은 데이터 폴더와 같은 모양이다: moa.sqlite3, originals/…, thumbnails/…, issues/…(이슈 첨부).
+이슈 자체는 DB 사본에 들어 있다.
 복원은 서버를 멈추고 데이터 폴더에 풀어 넣는다(docs/nas-deploy.md 7절).
 
 일관성
@@ -68,21 +69,26 @@ def build_archive(runtime: Runtime) -> tuple[Path, Path]:
             _snapshot(runtime.database.path, db_copy)
             with closing(sqlite3.connect(db_copy)) as connection:
                 assets = connection.execute("SELECT id, format FROM assets ORDER BY seq").fetchall()
+                attachments = connection.execute(
+                    "SELECT id, format FROM issue_attachments ORDER BY issue_id, created_at"
+                ).fetchall()
+            files: list[Path] = []
+            for asset_id, image_format in assets:
+                files.append(runtime.uploads.original_path(asset_id, image_format))
+                files.append(runtime.uploads.thumbnail_path(asset_id))
+            for attachment_id, image_format in attachments:
+                files.append(runtime.issues.attachment_path(attachment_id, image_format))
             archive = work / "backup.zip"
             missing: list[str] = []
             with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as bundle:
                 bundle.write(db_copy, ARCHIVE_DB_NAME)
-                for asset_id, image_format in assets:
-                    for path in (
-                        runtime.uploads.original_path(asset_id, image_format),
-                        runtime.uploads.thumbnail_path(asset_id),
-                    ):
-                        name = path.relative_to(runtime.data_dir).as_posix()
-                        if path.is_file():
-                            # 사진은 이미 압축된 형식이라 다시 압축하지 않는다.
-                            bundle.write(path, name, compress_type=zipfile.ZIP_STORED)
-                        else:
-                            missing.append(name)
+                for path in files:
+                    name = path.relative_to(runtime.data_dir).as_posix()
+                    if path.is_file():
+                        # 사진은 이미 압축된 형식이라 다시 압축하지 않는다.
+                        bundle.write(path, name, compress_type=zipfile.ZIP_STORED)
+                    else:
+                        missing.append(name)
                 if missing:
                     bundle.writestr(MISSING_LIST, "\n".join(missing) + "\n")
             db_copy.unlink()

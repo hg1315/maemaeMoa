@@ -7,10 +7,11 @@ import shutil
 import threading
 from pathlib import Path
 
-from . import config, ledger, ocr
+from . import config, ledger, ocr, version
 from .analysis import Analyzer, Recognizer
 from .auth import AuthService
 from .database import Database
+from .issues import IssueStore
 from .ocr import EngineStatus
 from .security import LoginLimiter
 from .uploads import UploadService
@@ -37,11 +38,15 @@ class Runtime:
         self._init_lock = threading.Lock()
         self.ready = False
         self.limiter = LoginLimiter(config.LOGIN_FAILURE_LIMIT, config.LOGIN_FAILURE_WINDOW)
+        # 앱 버전과 커밋은 서버를 시작할 때 한 번 읽는다(파일만 읽고 아무것도 만들지 않는다).
+        self.app_version = version.read_version()
+        self.app_commit = version.find_commit()
         self.data_dir: Path
         self.database: Database
         self.auth: AuthService
         self.uploads: UploadService
         self.analyzer: Analyzer
+        self.issues: IssueStore
 
     @property
     def secure_cookie(self) -> bool:
@@ -92,6 +97,7 @@ class Runtime:
             self.auth = AuthService(database, self.limiter)
             self.uploads = uploads
             self.analyzer = analyzer
+            self.issues = IssueStore(database, root, self.app_version, self.app_commit)
             # 재시작 전에 대기 중이던 사진을 다시 처리한다(동기 모드면 여기서 끝낸다).
             analyzer.recover()
             self.ready = True
