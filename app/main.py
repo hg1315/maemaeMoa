@@ -42,6 +42,7 @@ from .runtime import Runtime
 from .uploads import remove_file
 
 _NOT_FOUND = "사진을 찾을 수 없습니다."
+ANALYSIS_TARGETS = ("unrecognized", "all")
 _STREAM_CHUNK = 64 * 1024
 
 # multipart 파서 한도. 계약의 20개 제한은 UploadService가 413으로 답한다.
@@ -323,6 +324,23 @@ def create_app(
     @app.get("/api/analysis/status")
     def analysis_status() -> JSONResponse:
         return JSONResponse(runtime.analyzer.status())
+
+    @app.post("/api/analysis/run")
+    async def run_analysis(request: Request) -> JSONResponse:
+        body = await request.body()
+        try:
+            payload = json.loads(body) if body.strip() else {}
+        except (ValueError, RecursionError):
+            raise invalid("요청 본문이 올바른 JSON이 아닙니다.") from None
+        if not isinstance(payload, dict) or any(key != "target" for key in payload):
+            raise invalid("한 번에 인식하기는 {target} 항목만 있는 JSON 객체로 보내 주세요.")
+        target = payload.get("target", "unrecognized")
+        if target not in ANALYSIS_TARGETS:
+            raise invalid("target은 unrecognized 또는 all이어야 합니다.")
+        if not runtime.analyzer.enabled:
+            reason = runtime.analyzer.reason or "인식 엔진이 준비되지 않았습니다."
+            raise ApiError(409, f"자동 인식을 쓸 수 없습니다. {reason}")
+        return JSONResponse({"queued": await run_in_threadpool(runtime.analyzer.run, target)})
 
     # ── 모음과 일괄 분류 ─────────────────────────────────────────────
 

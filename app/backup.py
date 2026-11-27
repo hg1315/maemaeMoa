@@ -28,7 +28,7 @@ import sqlite3
 import tempfile
 import threading
 import zipfile
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -36,8 +36,9 @@ from typing import IO, TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI
-from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 if TYPE_CHECKING:
     from .runtime import Runtime
@@ -98,13 +99,29 @@ def build_archive(runtime: Runtime) -> tuple[Path, Path]:
         raise
 
 
-def _stream(handle: IO[bytes], work: Path) -> Iterator[bytes]:
-    try:
-        while chunk := handle.read(_CHUNK):
+class _ArchiveResponse(StreamingResponse):
+    """zip을 64KB씩 보내고, 전송이 끝나든 도중에 끊기든 핸들을 닫고 작업 폴더를 지운다.
+
+    보안 점검(B8)에서 고침: 예전에는 정리를 생성기의 finally와 BackgroundTask에 맡겼는데, 받는 쪽이
+    도중에 끊으면 BackgroundTask는 돌지 않고 생성기는 가비지 수집 전까지 닫히지 않아 보관함 크기의 zip이
+    tmp/에 남았다(리눅스는 지운 파일의 디스크 공간이 열린 핸들에 묶여 남는다). 응답의 __call__이 끝나는
+    자리(정상·예외·취소 모두)에서 정리한다."""
+
+    def __init__(self, handle: IO[bytes], work: Path, headers: dict[str, str]) -> None:
+        self._handle = handle
+        self._work = work
+        super().__init__(self._chunks(), media_type="application/zip", headers=headers)
+
+    async def _chunks(self) -> AsyncIterator[bytes]:
+        while chunk := await run_in_threadpool(self._handle.read, _CHUNK):
             yield chunk
-    finally:
-        handle.close()
-        shutil.rmtree(work, ignore_errors=True)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._handle.close()
+            shutil.rmtree(self._work, ignore_errors=True)
 
 
 def archive_filename() -> str:
@@ -121,15 +138,13 @@ def register(app: FastAPI, runtime: Runtime) -> None:
             os.remove(archive)  # 리눅스: 지금 지워도 열린 핸들로 끝까지 읽는다.
             shutil.rmtree(work, ignore_errors=True)
         except OSError:
-            pass  # Windows: 전송이 끝나면 _stream이 지운다.
-        return StreamingResponse(
-            _stream(handle, work),
-            media_type="application/zip",
-            headers={
+            pass  # Windows: 응답이 끝나는 자리(_ArchiveResponse.__call__)에서 지운다.
+        return _ArchiveResponse(
+            handle,
+            work,
+            {
                 "Content-Length": str(size),
                 "Content-Disposition": f'attachment; filename="{archive_filename()}"',
                 "Cache-Control": "no-store",
             },
-            # 전송 도중 끊겨 생성기가 끝나지 못한 경우의 정리(핸들이 닫힌 뒤라야 Windows에서 지워진다).
-            background=BackgroundTask(shutil.rmtree, work, True),
         )

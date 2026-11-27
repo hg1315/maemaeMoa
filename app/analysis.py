@@ -104,14 +104,18 @@ class Analyzer:
 
     def status(self) -> dict[str, Any]:
         with self._database.read() as connection:
-            pending = connection.execute(
-                "SELECT COUNT(*) FROM asset_analysis WHERE state IN ('pending', 'running')"
-            ).fetchone()[0]
+            row = connection.execute(
+                "SELECT COUNT(CASE WHEN x.state IN ('pending', 'running') THEN 1 END) AS pending, "
+                "COUNT(CASE WHEN x.state IN ('skipped', 'failed') OR x.asset_seq IS NULL THEN 1 END) AS unrecognized "
+                "FROM assets a LEFT JOIN asset_analysis x ON x.asset_seq = a.seq"
+            ).fetchone()
         return {
             "enabled": self.enabled,
             "engine": self._status.label if self.enabled else None,
-            "pending": int(pending),
+            "pending": int(row["pending"]),
             "reason": None if self.enabled else self._status.reason,
+            # 인식하지 못한(건너뜀·실패) 사진 수. 화면이 "한 번에 인식"을 권할 때 쓴다.
+            "unrecognized": int(row["unrecognized"]),
         }
 
     # ── 일 넣기 ─────────────────────────────────────────────────────
@@ -162,6 +166,33 @@ class Analyzer:
         else:
             self.kick()
         return True
+
+    def run(self, target: str) -> int:
+        """여러 장을 한 번에 다시 인식하도록 대기열에 넣는다(POST /api/analysis/run). 넣은 사진 수.
+
+        unrecognized: 건너뜀·실패 사진, all: 모든 사진. 이미 pending·running인 사진은 다시 넣지 않는다.
+        사진이 수천 장이어도 UPDATE 한 번으로 끝내고 작업자를 깨우기만 한다(동기 모드면 여기서 처리를 끝낸다).
+        다시 인식의 규칙(사용자가 정한 값·손댄 거래 유지)은 한 장씩 재인식할 때와 같다(_finish)."""
+        states = ("skipped", "failed") if target == "unrecognized" else ("skipped", "failed", "done")
+        marks = ", ".join("?" * len(states))
+        with self._database.write() as connection:
+            base = connection.execute("SELECT COALESCE(MAX(queued_seq), 0) FROM asset_analysis").fetchone()[0]
+            # 인식 상태 행이 없는 사진(있으면 안 되지만)은 건너뜀으로 보이므로 함께 넣는다.
+            missing = connection.execute(
+                "INSERT INTO asset_analysis (asset_seq, state, queued_seq) "
+                "SELECT seq, 'pending', ? + seq FROM assets WHERE seq NOT IN (SELECT asset_seq FROM asset_analysis)",
+                (base,),
+            ).rowcount
+            queued = connection.execute(
+                f"UPDATE asset_analysis SET state = 'pending', job = job + 1, error = NULL, queued_seq = ? + asset_seq "
+                f"WHERE state IN ({marks})",
+                (base, *states),
+            ).rowcount
+        if self._sync:
+            self.drain()
+        else:
+            self.kick()
+        return int(missing + queued)
 
     # ── 작업자 스레드 ───────────────────────────────────────────────
 
