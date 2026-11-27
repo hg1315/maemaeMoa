@@ -3,8 +3,9 @@
 // 계약: docs/api-contract.md "거래와 대시보드", "통계·보유·내보내기", "화면 구조". 합계는 서버 값 그대로, null은 '—'.
 
 import { h } from './dom.js';
+import { api } from './api.js';
 import { getDashboard } from './state.js';
-import { NONE, formatCount, formatWon, groupDigits, isNum } from './format.js';
+import { NONE, assetHash, formatCount, formatWon, groupDigits, isNum } from './format.js';
 import { PERIODS, addMonths, formatDateWeekday, formatMonth, isValidYmd, parseMonth, periodRange, todayYmd } from './dates.js';
 import { openTradeDialog, pnlNode, tradeRow } from './trades.js';
 import { svg } from './charts.js';
@@ -151,6 +152,33 @@ function notice(text, action) {
   return h('div', { class: 'notice notice-row' }, h('p', null, text), action || null);
 }
 
+/**
+ * '확인하기': 확인 전 거래 중 가장 최근 것의 근거 캡처로 간다(그 캡처의 자동 인식 판에서 '모두 맞아요').
+ * 캡처가 없는 거래면 확인 전 거래 내역으로. 찾기 전에도 누를 수 있게 처음 주소는 거래 내역이다.
+ */
+function reviewLink() {
+  const link = h('a', { class: 'btn btn-small btn-primary', href: tradesHash({ status: 'needs_review' }) }, '확인하기');
+  api
+    .listTrades({ status: 'needs_review', limit: 1 })
+    .then((res) => {
+      const first = Array.isArray(res.items) ? res.items[0] : null;
+      if (first && typeof first.asset_id === 'string' && first.asset_id) link.href = assetHash(first.asset_id);
+    })
+    .catch(() => {});
+  return link;
+}
+
+/** 캡처가 한 장도 없을 때 홈 맨 위: 이 앱의 주 기능(올리면 자동으로 채워짐)을 먼저 알린다. */
+function firstCaptureCard() {
+  return h(
+    'section',
+    { class: 'card first-capture' },
+    h('span', { class: 'empty-icon', 'aria-hidden': 'true' }, icon('image')),
+    h('div', { class: 'first-capture-text' }, h('p', { class: 'section-title' }, '캡처를 올리면 거래가 자동으로 채워집니다'), h('p', { class: 'hint' }, '체결 내역 화면을 캡처해 올리면 날짜·종목·거래를 읽습니다.')),
+    h('a', { class: 'btn btn-primary btn-block', href: '#/upload' }, '캡처 올리기'),
+  );
+}
+
 function section(title, ...children) {
   return h('section', { class: 'card dash-section' }, h('h2', { class: 'section-title' }, title), ...children);
 }
@@ -279,8 +307,8 @@ function emptyAll(ctx, assets) {
       'div',
       { class: 'empty dash-empty' },
       h('span', { class: 'empty-icon' }, icon('instruments')),
-      h('p', { class: 'empty-title' }, '아직 거래 기록이 없습니다.'),
-      h('p', null, '체결 내역 캡처를 올리면 자동 인식으로 거래가 만들어집니다. 직접 입력할 수도 있습니다.'),
+      h('p', { class: 'empty-title' }, '캡처를 올리면 거래가 자동으로 채워집니다'),
+      h('p', null, '체결 내역 화면을 캡처해 올리면 날짜·종목·거래를 읽습니다. 캡처 없이 직접 입력할 수도 있습니다.'),
       h(
         'div',
         { class: 'empty-actions' },
@@ -404,10 +432,16 @@ export async function renderDashboard(container, route, ctx) {
       ),
     );
   } else if (unconfirmed > 0) {
+    // 주 버튼은 '확인하기'(확인 전 거래가 있는 캡처로), '확인된 것만 보기'는 보조.
     nodes.push(
       notice(
         `자동 인식 등 확인 전 거래 ${groupDigits(unconfirmed)}건이 합계에 들어 있습니다.`,
-        h('a', { class: 'btn btn-small', href: dashboardHash(period, 'confirmed', view) }, '확인된 것만 보기'),
+        h(
+          'div',
+          { class: 'notice-actions' },
+          h('a', { class: 'btn btn-small btn-quiet', href: dashboardHash(period, 'confirmed', view) }, '확인된 것만 보기'),
+          reviewLink(),
+        ),
       ),
     );
   }
@@ -426,6 +460,9 @@ export async function renderDashboard(container, route, ctx) {
   }
 
   nodes.unshift(summaryCard(t, listHash, ctx));
+  // 직접 입력한 거래만 있고 캡처는 한 장도 없으면 맨 위에 캡처 올리기를 둔다.
+  const assets = data && data.assets && typeof data.assets === 'object' ? data.assets : null;
+  if (assets && isNum(assets.total) && assets.total === 0) nodes.unshift(firstCaptureCard());
 
   const missing = [];
   if (num(t.missing_amount) > 0) missing.push(`금액 없는 거래 ${groupDigits(t.missing_amount)}건은 매수·매도 금액 합계에서 빠졌습니다.`);

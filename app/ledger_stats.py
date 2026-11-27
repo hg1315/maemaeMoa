@@ -133,21 +133,41 @@ def _by_instrument(closed: list[sqlite3.Row]) -> list[dict[str, Any]]:
     return named + [item for item in items if item["name"] is None]
 
 
-def stats(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict[str, Any]:
-    lower, upper = bounds(params, with_day=False)
-    scope = parse_scope(params)
+def _scoped_rows(connection: sqlite3.Connection, lower: str | None, upper: str | None, scope: str) -> list[sqlite3.Row]:
+    """기간·범위 안의 거래, 날짜 오름차순·만든 시각 오름차순(통계와 종목 지도가 함께 쓴다)."""
     where, values = date_range(lower, upper)
     where.append(scope_filter(scope))
-    rows = connection.execute(
+    return connection.execute(
         "SELECT t.id, t.date, t.side, t.amount, t.realized_pnl, t.instrument_key, "
         f"COALESCE(i.name, t.instrument) AS display FROM trades t {DISPLAY_JOIN} "
         f"WHERE {' AND '.join(where)} ORDER BY {ORDER_ASC}",
         values,
     ).fetchall()
+
+
+def _closed(rows: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    """청산 거래: 실현손익이 적힌 매도."""
+    return [row for row in rows if row["side"] == "sell" and row["realized_pnl"] is not None]
+
+
+def instrument_return_rates(
+    connection: sqlite3.Connection, lower: str | None, upper: str | None, scope: str
+) -> dict[str | None, float | None]:
+    """종목 열쇠 → 실현 수익률. 통계 by_instrument의 return_rate와 같은 계산이다(청산 거래가 있는 종목만)."""
+    groups: dict[str | None, list[sqlite3.Row]] = {}
+    for row in _closed(_scoped_rows(connection, lower, upper, scope)):
+        groups.setdefault(row["instrument_key"], []).append(row)
+    return {key: _return_rate(members) for key, members in groups.items()}
+
+
+def stats(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict[str, Any]:
+    lower, upper = bounds(params, with_day=False)
+    scope = parse_scope(params)
+    rows = _scoped_rows(connection, lower, upper, scope)
     first_date, last_date = overall_dates(connection)
 
     # 청산 거래: 범위 안의 실현손익이 적힌 매도.
-    closed = [row for row in rows if row["side"] == "sell" and row["realized_pnl"] is not None]
+    closed = _closed(rows)
     wins = [row["realized_pnl"] for row in closed if row["realized_pnl"] > 0]
     losses = [row["realized_pnl"] for row in closed if row["realized_pnl"] < 0]
     gross_profit = sum(wins) if wins else None
@@ -262,10 +282,8 @@ class _Position:
         }
 
 
-def holdings(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict[str, Any]:
-    scope = parse_scope(params)
-    raw_as_of = _given(params, "as_of")
-    as_of = parse_date(raw_as_of, "기준 날짜") if raw_as_of is not None else None
+def positions(connection: sqlite3.Connection, as_of: str | None, scope: str) -> tuple[dict[str, _Position], int]:
+    """종목 열쇠 → 이동평균 보유 계산(as_of까지의 거래), 그리고 종목 없는 거래 수. 보유 추정과 종목 지도가 함께 쓴다."""
     where, values = date_range(None, as_of)
     where.append(scope_filter(scope))
     rows = connection.execute(
@@ -275,18 +293,25 @@ def holdings(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict[
         values,
     ).fetchall()
 
-    positions: dict[str, _Position] = {}
+    found: dict[str, _Position] = {}
     no_instrument = 0
     for row in rows:
         key = row["instrument_key"]
         if key is None:
             no_instrument += 1
             continue
-        if key not in positions:
-            positions[key] = _Position(row["display"], row["date"])
-        positions[key].apply(row)
+        if key not in found:
+            found[key] = _Position(row["display"], row["date"])
+        found[key].apply(row)
+    return found, no_instrument
 
-    items = sorted((position.json() for position in positions.values()), key=lambda item: item["name"])
+
+def holdings(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict[str, Any]:
+    scope = parse_scope(params)
+    raw_as_of = _given(params, "as_of")
+    as_of = parse_date(raw_as_of, "기준 날짜") if raw_as_of is not None else None
+    found, no_instrument = positions(connection, as_of, scope)
+    items = sorted((position.json() for position in found.values()), key=lambda item: item["name"])
     items.sort(key=lambda item: item["last_date"], reverse=True)
     items.sort(key=lambda item: item["quantity"] == 0)  # 보유 중인 종목 먼저(안정 정렬)
     return {"as_of": as_of, "items": items, "excluded": {"no_instrument": no_instrument}}

@@ -123,9 +123,12 @@ export const api = {
 
   analysisStatus: () => request('GET', '/api/analysis/status'),
   analyze: (id) => request('POST', `${assetPath(id)}/analyze`),
+  /** 인식 안 된 캡처(skipped·failed)를 한꺼번에 대기열로. → {queued} */
+  runAnalysis: (target = 'unrecognized') => request('POST', '/api/analysis/run', { body: { target } }),
 
   // 거래와 대시보드
   dashboard: (query) => request('GET', '/api/dashboard', { query }),
+  instrumentsMap: (query) => request('GET', '/api/instruments/map', { query }),
   listTrades: (query) => request('GET', '/api/trades', { query }),
   createTrade: (body) => request('POST', '/api/trades', { body }),
   patchTrade: (id, patch) => request('PATCH', `/api/trades/${encodeURIComponent(String(id))}`, { body: patch }),

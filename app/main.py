@@ -23,9 +23,11 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
-from . import collections_api, images, issues, ledger, library
+from . import collections_api, devices, images, issues, ledger, library
 from . import account, backup, pwa
+from .compression import CompressionMiddleware
 from .config import IMAGE_CACHE_CONTROL, MAX_JSON_BYTES, SESSION_COOKIE, SESSION_SECONDS, WEB_DIR
+from .security import session_cookie
 from .errors import ApiError, install_error_handlers
 from .guard import SESSION_SCOPE_KEY, GuardMiddleware
 from .metadata import (
@@ -69,13 +71,7 @@ _STATIC_TYPES = {
 _UNSAFE_SEGMENT = re.compile(r'[\x00-\x1f\\:*?"<>|]')
 
 
-def _session_cookie(token: str, max_age: int, secure: bool) -> str:
-    parts = [f"{SESSION_COOKIE}={token}", "HttpOnly", f"Max-Age={max_age}", "Path=/", "SameSite=Strict"]
-    if max_age <= 0:
-        parts.append("Expires=Thu, 01 Jan 1970 00:00:00 GMT")
-    if secure:
-        parts.append("Secure")
-    return "; ".join(parts)
+_session_cookie = session_cookie
 
 
 async def _read_json(request: Request) -> Any:
@@ -162,6 +158,8 @@ def create_app(
     app.state.runtime = runtime
     install_error_handlers(app)
     app.add_middleware(GuardMiddleware, runtime=runtime)
+    # 나중에 더한 미들웨어가 바깥이다. 압축은 Guard가 붙인 헤더와 오류 응답까지 본 뒤에 한다.
+    app.add_middleware(CompressionMiddleware)
 
     def session_response(username: str, token: str) -> JSONResponse:
         response = JSONResponse({"username": username})
@@ -216,6 +214,7 @@ def create_app(
         try:
             uploads: list[UploadFile] = []
             metadata: str | None = None
+            origin: str | None = None
             for key, value in form.multi_items():
                 if key == "files":
                     if not isinstance(value, UploadFile):
@@ -225,7 +224,13 @@ def create_app(
                     if not isinstance(value, str):
                         raise invalid("metadata는 JSON 문자열로 보내 주세요.")
                     metadata = value
-            new_ids, duplicate_ids = await run_in_threadpool(runtime.uploads.store, uploads, metadata)
+                elif key == "origin" and origin is None:
+                    if not isinstance(value, str):
+                        raise invalid("origin은 JSON 문자열로 보내 주세요.")
+                    origin = value
+            # 기기 토큰으로 올렸으면 그 기기를 올린 곳으로 기록한다(가드가 토큰을 확인해 넣어 둔다).
+            device = request.scope.get(devices.DEVICE_SCOPE_KEY)
+            new_ids, duplicate_ids = await run_in_threadpool(runtime.uploads.store, uploads, metadata, origin, device)
         finally:
             await form.close()
         # 기본은 백그라운드 작업자를 깨우기만 한다. 동기 모드면 여기서 인식을 끝낸다.
@@ -411,6 +416,7 @@ def create_app(
     backup.register(app, runtime)
     pwa.register(app)
     issues.register(app, runtime)
+    devices.register(app, runtime)
 
     # ── 화면 파일 (web/이 없어도 API는 동작한다) ─────────────────────
 
