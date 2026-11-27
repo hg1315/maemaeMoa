@@ -24,6 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from . import images, ledger, library
+from . import account, backup, pwa
 from .config import IMAGE_CACHE_CONTROL, MAX_JSON_BYTES, SESSION_COOKIE, SESSION_SECONDS, WEB_DIR
 from .errors import ApiError, install_error_handlers
 from .guard import SESSION_SCOPE_KEY, GuardMiddleware
@@ -339,6 +340,9 @@ def create_app(
             return JSONResponse(library.stats(connection))
 
     ledger.register(app, runtime)
+    account.register(app, runtime)
+    backup.register(app, runtime)
+    pwa.register(app)
 
     # ── 화면 파일 (web/이 없어도 API는 동작한다) ─────────────────────
 
