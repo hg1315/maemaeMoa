@@ -1,13 +1,20 @@
-// 종목별: 종목 목록(이름 검색, 최근 기록순)과 한 종목의 사진(최근 날짜부터).
+// 종목별: 종목 목록(이름 검색, 최근순)과 한 종목의 거래·사진.
+// 목록에는 사진에 연결된 종목과 거래에만 있는 종목을 함께 보여 준다(같은 종목 판정은 대소문자·공백 무시).
 
 import { h } from './dom.js';
-import { getInstruments } from './state.js';
+import { getDashboard, getInstruments } from './state.js';
 import { assetPager } from './components.js';
-import { foldName } from './format.js';
+import { foldName, formatCount, formatWon, groupDigits, isNum } from './format.js';
 import { formatDateLong, formatDateWeekday, isValidYmd } from './dates.js';
+import { openTradeDialog, pnlNode, tradePager } from './trades.js';
+import { tradesHash } from './view-trades.js';
 
 export function instrumentHash(name) {
   return `#/instruments/${encodeURIComponent(name)}`;
+}
+
+function num(n) {
+  return isNum(n) ? n : null;
 }
 
 export async function renderInstruments(container, route) {
@@ -16,6 +23,36 @@ export async function renderInstruments(container, route) {
   } else {
     await renderList(container);
   }
+}
+
+/** 사진 종목과 거래 종목을 합친다. 정렬: 최근 날짜 내림차순(없으면 맨 뒤), 그다음 이름. */
+function mergeInstruments(photoItems, tradeRows) {
+  const map = new Map();
+  for (const item of photoItems) {
+    if (!item || typeof item.name !== 'string') continue;
+    map.set(foldName(item.name), {
+      name: item.name,
+      photos: num(item.count),
+      trades: null,
+      latest: isValidYmd(item.latest_date) ? item.latest_date : null,
+    });
+  }
+  for (const row of tradeRows) {
+    if (!row || typeof row.name !== 'string' || !row.name) continue;
+    const key = foldName(row.name);
+    const entry = map.get(key) || { name: row.name, photos: null, trades: null, latest: null };
+    entry.trades = num(row.trades);
+    if (isValidYmd(row.last_date) && (!entry.latest || row.last_date > entry.latest)) entry.latest = row.last_date;
+    map.set(key, entry);
+  }
+  return [...map.values()].sort((a, b) => {
+    if (a.latest !== b.latest) {
+      if (!a.latest) return 1;
+      if (!b.latest) return -1;
+      return a.latest < b.latest ? 1 : -1;
+    }
+    return a.name.localeCompare(b.name, 'ko');
+  });
 }
 
 async function renderList(container) {
@@ -33,40 +70,39 @@ async function renderList(container) {
   const root = h(
     'section',
     { class: 'view' },
-    h('div', { class: 'view-head' }, h('h1', { class: 'view-title' }, '종목별'), h('p', { class: 'hint' }, '최근 기록순')),
-    h(
-      'div',
-      { class: 'field' },
-      h('label', { class: 'visually-hidden', for: 'instrument-filter' }, '종목 이름 검색'),
-      search,
-    ),
+    h('div', { class: 'view-head' }, h('h1', { class: 'view-title' }, '종목별'), h('p', { class: 'hint' }, '최근순')),
+    h('div', { class: 'field' }, h('label', { class: 'visually-hidden', for: 'instrument-filter' }, '종목 이름 검색'), search),
     status,
     listEl,
   );
   container.replaceChildren(root);
 
-  let items;
+  let photoItems;
+  let tradeRows = [];
   try {
-    items = await getInstruments();
+    const [photos, dash] = await Promise.all([getInstruments(), getDashboard({}).catch(() => null)]);
+    photoItems = photos;
+    if (dash && Array.isArray(dash.by_instrument)) tradeRows = dash.by_instrument;
   } catch (err) {
     status.textContent = err.message;
     return;
   }
+  const items = mergeInstruments(photoItems, tradeRows);
 
   if (!items.length) {
     status.textContent = '';
     listEl.replaceWith(
-      h('p', { class: 'empty' }, '아직 연결된 종목이 없습니다. 사진 상세에서 종목을 넣으면 여기에 모입니다.'),
+      h('p', { class: 'empty' }, '아직 종목이 없습니다. 사진에 종목을 넣거나 거래를 입력하면 여기에 모입니다.'),
     );
     search.disabled = true;
     return;
   }
 
-  // 서버 순서(최근 기록 날짜 내림차순, 그다음 이름)를 그대로 쓴다.
   const rows = items.map((item) => {
     const meta = [];
-    if (typeof item.count === 'number') meta.push(`사진 ${item.count}장`);
-    meta.push(isValidYmd(item.latest_date) ? `최근 기록 ${formatDateWeekday(item.latest_date)}` : '기록 날짜 없음');
+    if (item.trades !== null) meta.push(`거래 ${groupDigits(item.trades)}건`);
+    if (item.photos !== null) meta.push(`사진 ${groupDigits(item.photos)}장`);
+    meta.push(item.latest ? `최근 ${formatDateWeekday(item.latest)}` : '날짜 없음');
     const el = h(
       'li',
       null,
@@ -96,19 +132,92 @@ async function renderList(container) {
 }
 
 async function renderOne(container, name) {
-  const count = h('p', { class: 'hint', role: 'status' });
-  const listBox = h('div');
+  const summary = h('div', { class: 'inst-sum' });
+  const tradeCount = h('p', { class: 'hint', role: 'status' });
+  const photoCount = h('p', { class: 'hint', role: 'status' });
+  const photoBox = h('div');
+  const addBtn = h('button', { type: 'button', class: 'btn btn-small' }, '거래 입력');
+  const allLink = h('a', { class: 'btn btn-small', href: tradesHash({ instrument: name }), hidden: true }, '거래 내역에서 보기');
+
+  const pager = tradePager({
+    query: { instrument: name },
+    pageSize: 20,
+    groupByDate: true,
+    rowOpts: { showInstrument: false, thumb: true, confirmable: true },
+    onFirst: (total) => {
+      tradeCount.textContent = typeof total === 'number' && total > 0 ? `거래 ${groupDigits(total)}건 · 최근 날짜부터` : '';
+      allLink.hidden = !(total > 0);
+    },
+    onChange: () => loadSummary(),
+    renderEmpty: () => h('p', { class: 'hint' }, '이 종목의 거래가 없습니다.'),
+  });
+  addBtn.addEventListener('click', () =>
+    openTradeDialog({
+      defaults: { instrument: name },
+      onSaved: () => {
+        pager.refresh();
+        loadSummary();
+      },
+    }),
+  );
+
   const root = h(
     'section',
     { class: 'view' },
     h('a', { class: 'btn btn-quiet back-link', href: '#/instruments' }, '‹ 종목 목록'),
     h('h1', { class: 'view-title' }, name),
-    count,
-    listBox,
+    summary,
+    h(
+      'section',
+      { class: 'card day-block' },
+      h('div', { class: 'block-head' }, h('h2', { class: 'block-title' }, '거래'), h('div', { class: 'block-actions' }, allLink, addBtn)),
+      tradeCount,
+      pager.el,
+    ),
+    h('section', { class: 'day-block' }, h('h2', { class: 'block-title' }, '사진'), photoCount, photoBox),
   );
   container.replaceChildren(root);
 
-  const pager = assetPager({
+  let summaryToken = 0;
+  async function loadSummary() {
+    summaryToken += 1;
+    const token = summaryToken;
+    let dash;
+    try {
+      dash = await getDashboard({});
+    } catch {
+      if (token === summaryToken) summary.replaceChildren();
+      return;
+    }
+    if (token !== summaryToken) return;
+    const key = foldName(name);
+    const row = (Array.isArray(dash.by_instrument) ? dash.by_instrument : []).find(
+      (r) => r && typeof r.name === 'string' && foldName(r.name) === key,
+    );
+    if (!row) {
+      summary.replaceChildren();
+      return;
+    }
+    const line = (label, value) => h('div', { class: 'sum-row' }, h('dt', null, label), h('dd', { class: 'num' }, value));
+    summary.replaceChildren(
+      h(
+        'section',
+        { class: 'card summary', 'aria-label': `${name} 거래 요약` },
+        h('p', { class: 'summary-label' }, '실현손익 (전체 기간)'),
+        h('p', { class: 'month-pnl' }, pnlNode(num(row.realized_pnl))),
+        h(
+          'dl',
+          { class: 'sum-rows' },
+          line('매수 금액', formatWon(num(row.buy_amount))),
+          line('매도 금액', formatWon(num(row.sell_amount))),
+          line('거래', formatCount(num(row.trades))),
+          line('마지막 거래', isValidYmd(row.last_date) ? formatDateWeekday(row.last_date) : '—'),
+        ),
+      ),
+    );
+  }
+
+  const photos = assetPager({
     query: { instrument: name },
     // 서버가 가장 최근 기록 날짜 내림차순으로 주므로, 그 날짜를 묶음 제목으로 쓴다.
     groupBy: (asset) => {
@@ -117,10 +226,11 @@ async function renderOne(container, name) {
       return latest ? { key: latest, label: formatDateLong(latest) } : { key: '', label: '기록 날짜 없음' };
     },
     onFirst: (total) => {
-      if (total > 0) count.textContent = `사진 ${total}장 · 최근 날짜부터`;
+      if (total > 0) photoCount.textContent = `사진 ${total}장 · 최근 날짜부터`;
     },
-    renderEmpty: () => h('p', { class: 'empty' }, '이 종목에 연결된 사진이 없습니다.'),
+    renderEmpty: () => h('p', { class: 'hint' }, '이 종목에 연결된 사진이 없습니다.'),
   });
-  listBox.replaceChildren(pager.el);
-  await pager.load();
+  photoBox.replaceChildren(photos.el);
+  loadSummary();
+  await Promise.all([pager.load(), photos.load()]);
 }

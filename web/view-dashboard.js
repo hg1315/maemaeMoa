@@ -4,36 +4,14 @@
 import { h } from './dom.js';
 import { getDashboard } from './state.js';
 import { NONE, formatCount, formatWon, groupDigits, isNum } from './format.js';
-import { addMonths, daysInMonth, formatDateWeekday, formatMonth, isValidYmd, monthOf, parseMonth, parseYmd, todayYmd, ymd } from './dates.js';
-import { openTradeDialog, pnlNode, tradeItem } from './trades.js';
+import { PERIODS, addMonths, formatDateWeekday, formatMonth, isValidYmd, parseMonth, periodRange, todayYmd } from './dates.js';
+import { openTradeDialog, pnlNode, tradeRow } from './trades.js';
 import { instrumentHash } from './view-instruments.js';
+import { tradesHash } from './view-trades.js';
 
-const PERIODS = [
-  ['all', '전체'],
-  ['month', '이번 달'],
-  ['3m', '최근 3개월'],
-  ['year', '올해'],
-];
 const PERIOD_KEYS = PERIODS.map(([key]) => key);
 const LIST_LIMIT = 10;
 const CHART_MONTHS = 24;
-
-/** 기간 → {from, to}. '전체'는 빈 값(조건 없음). */
-function periodRange(period, today) {
-  const t = parseYmd(today);
-  const monthEnd = ymd(t.y, t.m, daysInMonth(t.y, t.m));
-  switch (period) {
-    case 'month':
-      return { from: ymd(t.y, t.m, 1), to: monthEnd };
-    case '3m':
-      // 이번 달을 포함한 최근 세 달(달 단위).
-      return { from: `${addMonths(monthOf(today), -2)}-01`, to: monthEnd };
-    case 'year':
-      return { from: ymd(t.y, 1, 1), to: ymd(t.y, 12, 31) };
-    default:
-      return { from: '', to: '' };
-  }
-}
 
 function dashboardHash(period, scope) {
   const q = new URLSearchParams();
@@ -219,7 +197,7 @@ function notice(text, action) {
   return h('div', { class: 'notice notice-row' }, h('p', null, text), action || null);
 }
 
-function summaryCard(t) {
+function summaryCard(t, listHash) {
   const buyCount = num(t.buy_count);
   const sellCount = num(t.sell_count);
   let pnlHint;
@@ -232,6 +210,11 @@ function summaryCard(t) {
     tradeText.push(`매수 ${isNum(buyCount) ? groupDigits(buyCount) : NONE} · 매도 ${isNum(sellCount) ? groupDigits(sellCount) : NONE}`);
   }
   const row = (label, value) => h('div', { class: 'sum-row' }, h('dt', null, label), h('dd', { class: 'num' }, value));
+  // 거래 수를 누르면 같은 기간의 거래 내역으로 간다.
+  const tradeValue =
+    num(t.trades) > 0
+      ? h('a', { class: 'sum-link', href: listHash }, tradeText.join(' · '), h('span', { 'aria-hidden': 'true' }, ' ›'))
+      : tradeText.join(' · ');
 
   return h(
     'section',
@@ -244,7 +227,7 @@ function summaryCard(t) {
       { class: 'sum-rows' },
       row('매수 금액', formatWon(num(t.buy_amount))),
       row('매도 금액', formatWon(num(t.sell_amount))),
-      row('거래', tradeText.join(' · ')),
+      row('거래', tradeValue),
       row('종목', formatCount(num(t.instruments), '개')),
     ),
   );
@@ -275,7 +258,7 @@ function emptyAll(ctx, assets) {
       'div',
       { class: 'empty-actions' },
       h('a', { class: 'btn btn-primary', href: '#/upload' }, '캡처 올리기'),
-      h('button', { type: 'button', class: 'btn', onclick: () => openTradeDialog({ onSaved: () => ctx.reload() }) }, '직접 추가'),
+      h('button', { type: 'button', class: 'btn', onclick: () => openTradeDialog({ onSaved: () => ctx.reload() }) }, '거래 직접 입력'),
     ),
     assetsLine(assets),
   );
@@ -301,13 +284,21 @@ export async function renderDashboard(container, route, ctx) {
   const addBtn = h(
     'button',
     { type: 'button', class: 'btn', onclick: () => openTradeDialog({ onSaved: () => ctx.reload() }) },
-    '거래 추가',
+    '거래 입력',
   );
+  // 거래 내역으로 갈 때는 지금 보고 있는 기간과 집계 범위를 그대로 넘긴다.
+  const listQuery = {
+    from: range.from || undefined,
+    to: range.to || undefined,
+    status: scope === 'confirmed' ? 'confirmed' : undefined,
+  };
+  const listHash = tradesHash(listQuery);
+  const listLink = h('a', { class: 'btn', href: tradesHash({}) }, '거래 내역');
   container.replaceChildren(
     h(
       'section',
       { class: 'view dashboard' },
-      h('div', { class: 'view-head' }, h('h1', { class: 'view-title' }, '대시보드'), addBtn),
+      h('div', { class: 'view-head' }, h('h1', { class: 'view-title' }, '대시보드'), h('div', { class: 'head-actions' }, listLink, addBtn)),
       periodNav,
       rangeText,
       body,
@@ -338,6 +329,7 @@ export async function renderDashboard(container, route, ctx) {
   if (!firstDate && !(num(t.trades) > 0)) {
     periodNav.hidden = true;
     addBtn.hidden = true;
+    listLink.hidden = true;
     body.replaceChildren(emptyAll(ctx, data.assets));
     return;
   }
@@ -378,7 +370,7 @@ export async function renderDashboard(container, route, ctx) {
   if (num(t.missing_pnl) > 0) missing.push(`실현손익이 적히지 않은 매도 ${groupDigits(t.missing_pnl)}건은 실현손익 합계에서 빠졌습니다.`);
   if (missing.length) nodes.push(h('div', { class: 'notice notice-soft' }, missing.map((m) => h('p', null, m))));
 
-  nodes.push(summaryCard(t));
+  nodes.push(summaryCard(t, listHash));
 
   // 월별
   const byMonth = Array.isArray(data.by_month) ? data.by_month : [];
@@ -420,7 +412,7 @@ export async function renderDashboard(container, route, ctx) {
                 cell: (row) =>
                   row.name
                     ? h('a', { class: 'cell-link', href: instrumentHash(row.name) }, row.name)
-                    : h('span', { class: 'cell-plain is-missing' }, '종목 없음'),
+                    : h('a', { class: 'cell-link is-missing', href: tradesHash({ ...listQuery, no_instrument: true }) }, '종목 없음'),
               },
               ...moneyCols,
             ],
@@ -464,7 +456,21 @@ export async function renderDashboard(container, route, ctx) {
     nodes.push(
       section(
         '최근 거래',
-        h('ul', { class: 'trade-list' }, recent.map((trade) => tradeItem(trade, { thumb: true }))),
+        h(
+          'ul',
+          { class: 'trade-list' },
+          recent.map((trade) =>
+            tradeRow(trade, {
+              thumb: true,
+              onEdit: (tr) => openTradeDialog({ trade: tr, onSaved: () => ctx.reload(), onDeleted: () => ctx.reload() }),
+            }),
+          ),
+        ),
+        h(
+          'a',
+          { class: 'btn btn-block', href: listHash },
+          num(t.trades) > recent.length ? `전체 보기 (${groupDigits(t.trades)}건)` : '전체 보기',
+        ),
       ),
     );
   }

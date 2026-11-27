@@ -29,13 +29,18 @@ export function resetData() {
   cache.clear();
 }
 
-function cached(key, loader) {
-  if (cache.has(key)) return cache.get(key);
+// 거래 집계·달력은 다른 기기에서 바뀔 수 있으므로 30초가 지나면 화면을 열 때 다시 읽는다.
+const FRESH_MS = 30000;
+
+function cached(key, loader, maxAge = Infinity) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < maxAge) return hit.promise;
   const promise = loader().catch((err) => {
-    if (cache.get(key) === promise) cache.delete(key);
+    const current = cache.get(key);
+    if (current && current.promise === promise) cache.delete(key);
     throw err;
   });
-  cache.set(key, promise);
+  cache.set(key, { promise, at: Date.now() });
   return promise;
 }
 
@@ -58,12 +63,16 @@ export function getTags() {
 /** 대시보드 집계. query: {from, to, scope} */
 export function getDashboard(query) {
   const key = `dashboard:${query.from || ''}:${query.to || ''}:${query.scope || 'all'}`;
-  return cached(key, () => api.dashboard(query));
+  return cached(key, () => api.dashboard(query), FRESH_MS);
 }
 
 export function getCalendar(month, basis) {
-  return cached(`calendar:${basis}:${month}`, async () => {
-    const res = await api.calendar(month, basis);
-    return Array.isArray(res.days) ? res.days : [];
-  });
+  return cached(
+    `calendar:${basis}:${month}`,
+    async () => {
+      const res = await api.calendar(month, basis);
+      return Array.isArray(res.days) ? res.days : [];
+    },
+    FRESH_MS,
+  );
 }
