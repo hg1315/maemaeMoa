@@ -630,6 +630,27 @@ def _asset_summary(connection: sqlite3.Connection) -> dict[str, int]:
     }
 
 
+def instrument_totals(
+    connection: sqlite3.Connection, lower: str | None, upper: str | None, scope: str
+) -> list[sqlite3.Row]:
+    """기간·범위 안 종목별 합계(대시보드 by_instrument와 종목 지도가 함께 쓴다). key는 같은 종목 판정 열쇠
+    (종목 없는 거래는 key가 NULL인 한 줄로, 맨 뒤). 정렬: 최근 날짜 내림차순, 그다음 이름."""
+    where, values = date_range(lower, upper)
+    picked = f" WHERE {' AND '.join([*where, scope_filter(scope)])}"
+    return connection.execute(
+        "SELECT t.instrument_key AS key, COALESCE(MIN(i.name), MIN(t.instrument)) AS name, COUNT(*) AS trades, "
+        "SUM(CASE WHEN t.side = 'buy' THEN t.quantity END) AS buy_quantity, "
+        "SUM(CASE WHEN t.side = 'buy' THEN t.amount END) AS buy_amount, "
+        "SUM(CASE WHEN t.side = 'sell' THEN t.quantity END) AS sell_quantity, "
+        "SUM(CASE WHEN t.side = 'sell' THEN t.amount END) AS sell_amount, "
+        "SUM(CASE WHEN t.side = 'sell' THEN t.realized_pnl END) AS realized_pnl, "
+        "MAX(t.date) AS last_date "
+        f"FROM trades t {DISPLAY_JOIN}{picked} "
+        "GROUP BY t.instrument_key ORDER BY t.instrument_key IS NULL, last_date DESC, name",
+        values,
+    ).fetchall()
+
+
 def dashboard(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict[str, Any]:
     lower, upper = bounds(params, with_day=False)
     scope = parse_scope(params)
@@ -673,18 +694,7 @@ def dashboard(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict
         ).fetchall()
         return [{label: row["bucket"], "trades": row["trades"], **{k: row[k] for k in _SUM_KEYS}} for row in rows]
 
-    instrument_rows = connection.execute(
-        "SELECT COALESCE(MIN(i.name), MIN(t.instrument)) AS name, COUNT(*) AS trades, "
-        "SUM(CASE WHEN t.side = 'buy' THEN t.quantity END) AS buy_quantity, "
-        "SUM(CASE WHEN t.side = 'buy' THEN t.amount END) AS buy_amount, "
-        "SUM(CASE WHEN t.side = 'sell' THEN t.quantity END) AS sell_quantity, "
-        "SUM(CASE WHEN t.side = 'sell' THEN t.amount END) AS sell_amount, "
-        "SUM(CASE WHEN t.side = 'sell' THEN t.realized_pnl END) AS realized_pnl, "
-        "MAX(t.date) AS last_date "
-        f"FROM trades t {DISPLAY_JOIN}{picked} "
-        "GROUP BY t.instrument_key ORDER BY t.instrument_key IS NULL, last_date DESC, name",
-        values,
-    ).fetchall()
+    instrument_rows = instrument_totals(connection, lower, upper, scope)
     by_instrument = [
         {
             key: row[key]
@@ -737,7 +747,7 @@ async def _field_error(request: Request, exc: Exception) -> JSONResponse:
 
 def register(app: FastAPI, runtime: Runtime) -> None:
     """거래·대시보드·통계·보유·CSV 경로를 붙인다. 인증·Origin·본문 크기는 GuardMiddleware가 이미 검사한다."""
-    from . import ledger_io, ledger_stats  # 두 모듈이 이 모듈을 불러 쓰므로 여기서 불러온다.
+    from . import ledger_io, ledger_map, ledger_stats  # 이 모듈을 불러 쓰는 모듈들이라 여기서 불러온다.
 
     # FieldError는 ApiError보다 구체적인 형이라 이 처리기가 먼저 잡는다. 다른 경로의 오류 형태는 그대로다.
     app.add_exception_handler(FieldError, _field_error)
@@ -804,6 +814,11 @@ def register(app: FastAPI, runtime: Runtime) -> None:
     def get_dashboard(request: Request) -> JSONResponse:
         with runtime.database.read() as connection:
             return JSONResponse(dashboard(connection, request.query_params))
+
+    @app.get("/api/instruments/map")
+    def instruments_map(request: Request) -> JSONResponse:
+        with runtime.database.read() as connection:
+            return JSONResponse(ledger_map.instrument_map(connection, request.query_params))
 
     @app.get("/api/holdings")
     def get_holdings(request: Request) -> JSONResponse:
