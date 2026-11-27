@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>매매모아 로고</title>
+<style>
+  @font-face { font-family: 'LaundryGothic'; src: url('../../web/fonts/LaundryGothic-Bold.woff2') format('woff2'); font-weight: 700; }
+  @font-face { font-family: 'LaundryGothic'; src: url('../../web/fonts/LaundryGothic-Regular.woff2') format('woff2'); font-weight: 400; }
+  body { margin: 0; font: 15px/1.5 'LaundryGothic', system-ui, sans-serif; background: #eef1f5; color: #1b2233; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 24px 40px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 30px 0 10px; color: #4a5568; font-weight: 700; }
+  p { margin: 0 0 6px; color: #4a5568; }
+  .row { display: flex; gap: 22px; align-items: flex-end; flex-wrap: wrap; }
+  .tile { border-radius: 22.6%; display: block; }
+  .card { background: #fff; border-radius: 18px; padding: 18px 22px; }
+  .dark { background: #12151b; color: #f2f4f8; }
+  .word { display: flex; align-items: center; gap: 12px; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
+  .alt figure { margin: 0; text-align: center; color: #4a5568; font-size: 13px; }
+  .alt figcaption { margin-top: 8px; }
+  .phone { width: 86px; text-align: center; font-size: 12px; color: #1b2233; }
+  .phone img { width: 62px; height: 62px; border-radius: 22.6%; display: block; margin: 0 auto 6px; }
+</style></head><body><main>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+  <symbol id="applied" viewBox="0 0 512 512">
+    <g fill="var(--sq)"><rect x="96" y="96" width="150" height="150" rx="40"/><rect x="266" y="96" width="150" height="150" rx="40"/><rect x="96" y="266" width="150" height="150" rx="40"/></g>
+    <circle cx="320" cy="320" r="96" fill="var(--dot)"/>
+    <clipPath id="c1"><circle cx="320" cy="320" r="96"/></clipPath>
+    <g clip-path="url(#c1)" fill="var(--mix)"><rect x="266" y="96" width="150" height="150" rx="40"/><rect x="96" y="266" width="150" height="150" rx="40"/></g>
+  </symbol>
+  <symbol id="gap" viewBox="0 0 512 512">
+    <mask id="m1"><rect width="512" height="512" fill="#fff"/><circle cx="321" cy="321" r="107" fill="#000"/></mask>
+    <g mask="url(#m1)" fill="var(--sq)"><rect x="96" y="96" width="150" height="150" rx="40"/><rect x="266" y="96" width="150" height="150" rx="40"/><rect x="96" y="266" width="150" height="150" rx="40"/></g>
+    <circle cx="321" cy="321" r="95" fill="var(--dot)"/>
+  </symbol>
+  <symbol id="ring" viewBox="0 0 512 512">
+    <g fill="var(--sq)"><rect x="96" y="96" width="150" height="150" rx="40"/><rect x="266" y="96" width="150" height="150" rx="40"/><rect x="96" y="266" width="150" height="150" rx="40"/></g>
+    <circle cx="321" cy="321" r="95" fill="none" stroke="var(--dot)" stroke-width="34"/>
+  </symbol>
+</defs></svg>
+
+<h1>매매모아 로고</h1>
+<p>ㅁㅁ / ㅁㅇ — 매·매·모·아의 첫 닿소리. 동그라미가 옆 네모 둘에 살짝 걸쳐 이어집니다.</p>
+
+<h2>지금 앱에 넣은 것</h2>
+<div class="row">
+  <img class="tile" src="../../web/icons/logo.svg" width="168" height="168" alt="">
+  <img class="tile" src="../../web/icons/logo.svg" width="96" height="96" alt="">
+  <img class="tile" src="../../web/icons/logo.svg" width="48" height="48" alt="">
+  <img class="tile" src="../../web/icons/logo.svg" width="32" height="32" alt="">
+  <img class="tile" src="../../web/icons/logo.svg" width="16" height="16" alt="">
+  <div class="card"><div class="word"><img src="../../web/icons/logo.svg" width="40" height="40" alt="">매매모아</div></div>
+  <div class="card dark"><div class="word"><img src="../../web/icons/logo.svg" width="40" height="40" alt="">매매모아</div></div>
+</div>
+
+<h2>홈 화면에서</h2>
+<div class="row card">
+  <div class="phone"><img src="../../web/icons/icon-maskable-192.png" alt="">매매모아</div>
+</div>
+
+<h2>다른 안 (바꾸고 싶으면 이름으로 말씀해 주세요)</h2>
+<div class="row alt">
+  <figure><svg class="tile" width="120" height="120" style="--sq:#fff;--dot:#ffc83d;background:#2b5cf6"><use href="#gap"/></svg><figcaption>틈 — 겹친 자리를 가늘게 떼어 냄</figcaption></figure>
+  <figure><svg class="tile" width="120" height="120" style="--sq:#fff;--dot:#ffc83d;background:#2b5cf6"><use href="#ring"/></svg><figcaption>고리 — ㅇ을 고리로</figcaption></figure>
+  <figure><svg class="tile" width="120" height="120" style="--sq:#1b2233;--dot:#ff5a47;--mix:#a3322a;background:#fff"><use href="#applied"/></svg><figcaption>먹색·주홍 — 흰 바탕</figcaption></figure>
+  <figure><svg class="tile" width="120" height="120" style="--sq:#f2f4f8;--dot:#ff5a47;--mix:#ff9c8f;background:#151a26"><use href="#applied"/></svg><figcaption>밤 — 어두운 바탕</figcaption></figure>
+</div>
+</main></body></html>
