@@ -87,10 +87,14 @@ class TradeRowTests(TradeRowCase):
 
     def test_reanalysis_replaces_only_untouched_auto_trades(self):
         asset = self.analyzed(TRADE_SCREEN_TEXT)
+        before = {t["side"]: t for t in self.asset_trades(asset["id"])}
         self.reanalyze(asset["id"], screen(["2026.01.29 100 4 400", "매수 100 4 -"],
                                            ["2026.01.28 200 2 400", "매도 - 0 50(14.29%)"]))
-        self.assertCountEqual([values(t) for t in self.asset_trades(asset["id"])],
+        after = self.asset_trades(asset["id"])
+        self.assertCountEqual([values(t) for t in after],
                               [{**BUY, "quantity": 4, "amount": 400}, SELL], "같은 행이 두 번 생겼거나 바뀌지 않았습니다.")
+        # Lead 알림(2026-11-28, B4 확정 규칙): 다시 인식해도 같은 행의 거래 id는 그대로. 계약 문구에는 아직 없다(C-4).
+        self.assertEqual({t["side"]: t["id"] for t in after}, {side: t["id"] for side, t in before.items()})
 
     def test_reanalysis_keeps_edited_and_confirmed_trades(self):
         asset = self.analyzed(TRADE_SCREEN_TEXT)
