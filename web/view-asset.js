@@ -1,5 +1,8 @@
-// 캡처 상세: 캡처를 크게(누르면 확대), 아래 판에 인식된 날짜·종목·유형 칩, 모음에 추가, 확인,
-// 내 모음, 연결된 거래, 자동 인식(다시 인식·날짜 후보), 정보 고치기, 파일·다운로드·삭제.
+// 캡처 상세. 자동 인식이 이 앱의 주 기능이므로 그림 바로 아래에 자동 인식 판을 둔다(계약 "화면 구조", F7a).
+// 1. 캡처 그림(누르면 확대)
+// 2. 자동 인식 판: 상태 한 줄과 다시 인식, 읽은 값 칩, 날짜 후보, 읽지 못한 행, 이 캡처의 거래, 모두 맞아요·고치기
+// 3. 모음에 추가와 내 모음(한 줄)
+// 4. 정보 고치기(접힘), 파일·원본 받기·삭제
 
 import { h } from './dom.js';
 import { api } from './api.js';
@@ -7,7 +10,7 @@ import { bumpData } from './state.js';
 import { confirmDialog, metaForm, openModal, toast } from './components.js';
 import { KIND_LABEL, SIDE_LABEL, assetName, downloadUrl, formatBytes, originalUrl } from './format.js';
 import { formatDateTime, formatDateWeekday, isValidYmd } from './dates.js';
-import { FAILED_MESSAGE, analysisOf, autoFields, autoMark, dateCandidates, isAnalyzing, pollAsset, skippedRows } from './analysis.js';
+import { analysisOf, autoFields, autoMark, dateCandidates, isAnalyzing, pollAsset, skippedRows } from './analysis.js';
 import { openTradeDialog, tradePager } from './trades.js';
 import { groupDigits } from './format.js';
 import { openCollectionPicker } from './collections.js';
@@ -25,114 +28,29 @@ function tradeDefaults(asset) {
   return defaults;
 }
 
-/** 사진 상세의 '이 캡처의 거래' 카드. */
-function tradesCard(getAsset) {
-  const count = h('p', { class: 'hint', role: 'status' });
-  const waitNote = h('p', { class: 'hint', hidden: true }, '인식이 끝나면 읽은 거래가 여기에 나타납니다.');
-  const msg = h('p', { class: 'form-msg', role: 'status' });
-  const addBtn = h('button', { type: 'button', class: 'btn btn-small' }, '거래 추가');
-  const confirmAllBtn = h('button', { type: 'button', class: 'btn btn-small btn-primary', hidden: true }, '모두 확인');
+// 상태 줄에서 '무엇을 읽었는지' 말할 때의 이름
+const READ_LABEL = { dates: '날짜', instruments: '종목', kind: '유형', side: '매수/매도', text: '글자' };
+// 글자(검색용 본문)는 거의 늘 읽으므로 상태 줄에서는 말하지 않는다.
+const READ_ORDER = ['dates', 'instruments', 'kind', 'side'];
 
-  const say = (text, isError = false) => {
-    msg.textContent = text;
-    msg.classList.toggle('is-error', Boolean(text) && isError);
-  };
+function hasBatchim(word) {
+  const last = word.charCodeAt(word.length - 1);
+  if (last < 0xac00 || last > 0xd7a3) return null;
+  return (last - 0xac00) % 28 !== 0;
+}
 
-  const pager = tradePager({
-    query: { asset_id: getAsset().id },
-    pageSize: 100,
-    rowOpts: { confirmable: true },
-    onFirst: (total, items) => {
-      const pending = items.filter((t) => t.status === 'needs_review').length;
-      count.textContent =
-        typeof total === 'number' && total > 0
-          ? `거래 ${groupDigits(total)}건${pending ? ` · 확인 전 ${groupDigits(pending)}건` : ''}`
-          : '';
-      confirmAllBtn.hidden = pending === 0;
-    },
-    onChange: () => say(''),
-    renderEmpty: () =>
-      h('p', { class: 'hint' }, '이 캡처에 연결된 거래가 없습니다. 체결 내역 캡처라면 ‘거래 추가’로 적을 수 있습니다.'),
-  });
-
-  function openAdd() {
-    const asset = getAsset();
-    say('');
-    openTradeDialog({ assetId: asset.id, defaults: tradeDefaults(asset), onSaved: () => pager.refresh() });
-  }
-  addBtn.addEventListener('click', openAdd);
-
-  // 자동 인식이 단가·수량·금액이 맞지 않아 만들지 않은 행이 있으면 직접 입력을 권한다.
-  const skipBox = h('div', { class: 'notice notice-row skipped-rows', hidden: true });
-  function renderSkipped() {
-    const n = skippedRows(getAsset());
-    skipBox.hidden = n === 0;
-    if (n === 0) {
-      skipBox.replaceChildren();
-      return;
-    }
-    skipBox.replaceChildren(
-      h('p', null, `읽지 못한 거래 행 ${groupDigits(n)}개가 있습니다. 캡처를 보고 직접 입력해 주세요.`),
-      h('button', { type: 'button', class: 'btn btn-small', onclick: openAdd }, '거래 직접 입력'),
-    );
-  }
-  renderSkipped();
-
-  confirmAllBtn.addEventListener('click', async () => {
-    confirmAllBtn.disabled = true;
-    say('');
-    try {
-      const res = await api.confirmTrades({ asset_id: getAsset().id });
-      bumpData();
-      const n = typeof res.updated === 'number' ? res.updated : null;
-      say(n === null ? '모두 확인했습니다.' : `거래 ${groupDigits(n)}건을 확인했습니다.`);
-    } catch (err) {
-      say(err.message, true);
-    } finally {
-      confirmAllBtn.disabled = false;
-    }
-    pager.refresh();
-  });
-
-  const el = h(
-    'section',
-    { class: 'card trades-card', 'aria-label': '이 캡처의 거래' },
-    h(
-      'div',
-      { class: 'block-head' },
-      h('h2', { class: 'section-title' }, '이 캡처의 거래'),
-      h('div', { class: 'block-actions' }, confirmAllBtn, addBtn),
-    ),
-    count,
-    waitNote,
-    skipBox,
-    pager.el,
-    msg,
-  );
-  return {
-    el,
-    load: () => pager.load(),
-    refresh: () => {
-      renderSkipped();
-      return pager.refresh();
-    },
-    total: () => pager.items().length,
-    setAnalyzing: (busy) => {
-      waitNote.hidden = !busy;
-    },
-  };
+/** '날짜와 종목을', '날짜, 종목과 유형을' */
+function readPhrase(words) {
+  const tail = words[words.length - 1];
+  const obj = hasBatchim(tail) === null ? '을(를)' : hasBatchim(tail) ? '을' : '를';
+  if (words.length === 1) return `${tail}${obj}`;
+  const before = words[words.length - 2];
+  const and = hasBatchim(before) ? '과' : '와';
+  return `${words.slice(0, -1).join(', ')}${and} ${tail}${obj}`;
 }
 
 const ZOOM_CLASSES = ['z1', 'z2', 'z3', 'z4', 'z5'];
 const ZOOM_LABELS = ['화면 맞춤', '1.5배', '2배', '3배', '4배'];
-
-const FIELD_LABEL = {
-  dates: '기록 날짜',
-  instruments: '종목',
-  kind: '자료 유형',
-  side: '매수/매도',
-  text: '검색용 본문',
-};
 
 /** 원본을 전체 화면으로 크게 본다. 확대하면 창 안에서 밀어서 본다. */
 function openViewer(asset) {
@@ -182,7 +100,7 @@ function build(root, initial, ctx, title) {
   let asset = initial;
   title.textContent = assetName(asset);
 
-  // ----- 원본 -----
+  // ----- 1. 그림 -----
   const photo = h('img', { class: 'detail-img', src: originalUrl(asset), alt: `${assetName(asset)} 원본`, decoding: 'async' });
   if (asset.width > 0 && asset.height > 0) {
     photo.setAttribute('width', asset.width);
@@ -196,28 +114,79 @@ function build(root, initial, ctx, title) {
     'button',
     { type: 'button', class: 'photo-btn', 'aria-label': '원본 크게 보기', onclick: () => openViewer(asset) },
     photo,
+    h('span', { class: 'photo-zoom', 'aria-hidden': 'true' }, icon('zoom', { size: 20 })),
   );
 
-  // ----- 확인 처리 -----
-  const statusBadge = h('span', { class: 'badge' });
-  const confirmBtn = h('button', { type: 'button', class: 'btn' });
-  const collectBtn = h('button', { type: 'button', class: 'btn' }, icon('folderPlus', { size: 20 }), '모음에 추가');
-  const actionMsg = h('p', { class: 'form-msg', role: 'status' });
+  // ----- 2. 자동 인식 판 -----
+  const anaState = h('p', { class: 'ana-state', role: 'status' });
+  const anaDetail = h('p', { class: 'hint ana-detail' });
+  const reBtn = h('button', { type: 'button', class: 'btn btn-small ana-re' }, icon('refresh', { size: 18 }), h('span', null, '다시 인식'));
+  const reLabel = reBtn.querySelector('span');
+  const facts = h('div', { class: 'detail-facts', 'aria-label': '읽은 날짜·종목·유형' });
+  const candBox = h('div', { class: 'candidates' });
+  const skipBox = h('div', { class: 'notice notice-row skipped-rows', hidden: true });
 
-  function renderStatus() {
-    const confirmed = asset.status === 'confirmed';
-    statusBadge.textContent = confirmed ? '확인됨' : '확인 필요';
-    statusBadge.className = confirmed ? 'badge badge-ok' : 'badge badge-warn';
-    confirmBtn.textContent = confirmed ? '확인 취소' : '확인 완료';
-    // 강조 단추는 하나: 확인 전이면 '확인', 확인했으면 '모음에 추가'.
-    confirmBtn.className = confirmed ? 'btn' : 'btn btn-primary';
-    collectBtn.className = confirmed ? 'btn btn-primary' : 'btn';
-    // 인식 중에 확인하면 아직 채워지지 않은 값을 확인하는 셈이므로 끝날 때까지 막는다.
-    confirmBtn.disabled = !confirmed && isAnalyzing(asset);
+  // 이 캡처의 거래
+  const tradeCount = h('p', { class: 'ana-sub-title' });
+  const addBtn = h('button', { type: 'button', class: 'btn btn-small' }, icon('plus', { size: 18 }), '거래 추가');
+  let tradeItems = null; // 읽기 전에는 null
+  const notRecognized = () => {
+    const a = analysisOf(asset);
+    return !a || a.state === 'skipped';
+  };
+  const pager = tradePager({
+    query: { asset_id: asset.id },
+    pageSize: 100,
+    rowOpts: { confirmable: true },
+    onFirst: (total, items) => {
+      tradeItems = Array.isArray(items) ? items : [];
+      const pending = tradeItems.filter((t) => t.status === 'needs_review').length;
+      tradeCount.textContent =
+        typeof total === 'number' && total > 0
+          ? `거래 ${groupDigits(total)}건${pending ? ` · 확인 전 ${groupDigits(pending)}건` : ''}`
+          : '거래';
+      renderAnalysis();
+    },
+    onChange: () => say(''),
+    renderEmpty: () =>
+      h(
+        'p',
+        { class: 'hint' },
+        isAnalyzing(asset)
+          ? '인식이 끝나면 읽은 거래가 여기에 나타납니다.'
+          : notRecognized()
+            ? '아직 읽지 않았습니다. ‘지금 인식’을 누르거나 ‘거래 추가’로 적으세요.'
+            : '이 캡처에서 읽은 거래가 없습니다. 체결 내역 캡처라면 ‘거래 추가’로 적을 수 있습니다.',
+      ),
+  });
+
+  const editBtn = h('button', { type: 'button', class: 'btn' }, icon('edit', { size: 20 }), '고치기');
+  const allBtn = h('button', { type: 'button', class: 'btn btn-primary' }, icon('check', { size: 20 }), '모두 맞아요');
+  const doneNote = h('p', { class: 'done-note ana-done', hidden: true }, icon('checkCircle', { size: 20 }), '모두 확인했습니다');
+  const undoBtn = h('button', { type: 'button', class: 'btn btn-small', hidden: true }, '확인 취소');
+  const anaMsg = h('p', { class: 'form-msg', role: 'status' });
+
+  const anaPanel = h(
+    'section',
+    { class: 'card ana-panel', 'aria-label': '자동 인식' },
+    h('div', { class: 'ana-head' }, h('div', { class: 'ana-head-text' }, anaState, anaDetail), reBtn),
+    facts,
+    candBox,
+    skipBox,
+    h('div', { class: 'ana-trades' }, tradeCount, pager.el, addBtn),
+    h('div', { class: 'ana-foot' }, editBtn, allBtn, doneNote),
+    undoBtn,
+    anaMsg,
+  );
+
+  let busy = false;
+  let pollToken = 0;
+
+  function say(message, isError = false) {
+    anaMsg.textContent = message;
+    anaMsg.classList.toggle('is-error', Boolean(message) && isError);
   }
 
-  // ----- 인식된 값(칩) -----
-  const facts = h('div', { class: 'detail-facts', 'aria-label': '기록 날짜·종목·유형' });
   function renderFacts() {
     const auto = autoFields(asset);
     const fact = (text, key, missing = false) => h('span', { class: `fact${missing ? ' is-missing' : ''}` }, text, key && auto.has(key) ? autoMark() : null);
@@ -237,102 +206,6 @@ function build(root, initial, ctx, title) {
     facts.replaceChildren(...nodes);
   }
 
-  // ----- 내 모음(사진 태그) -----
-  const collections = h('div', { class: 'collection-chips' });
-  function renderCollections() {
-    const tags = Array.isArray(asset.tags) ? asset.tags.filter((t) => typeof t === 'string') : [];
-    collections.replaceChildren(
-      ...(tags.length
-        ? tags.map((name) => h('a', { class: 'collection-chip', href: collectionHash(`tag:${name}`) }, icon('tag', { size: 16 }), name))
-        : [h('p', { class: 'hint' }, '아직 넣은 모음이 없습니다. ‘모음에 추가’로 이 캡처를 묶어 두세요.')]),
-    );
-  }
-  async function openCollect() {
-    const current = Array.isArray(asset.tags) ? asset.tags.filter((t) => typeof t === 'string') : [];
-    await openCollectionPicker({
-      ids: [asset.id],
-      current,
-      onDone: async () => {
-        try {
-          setAsset(await api.getAsset(asset.id));
-        } catch {
-          // 다음에 열 때 다시 읽는다.
-        }
-      },
-    });
-  }
-  collectBtn.addEventListener('click', openCollect);
-
-  // ----- 정보 수정 -----
-  const form = metaForm(asset, {
-    onSaved: (updated) => {
-      asset = updated;
-      title.textContent = assetName(asset);
-      renderStatus();
-      renderAnalysis();
-      renderFacts();
-      renderCollections();
-    },
-  });
-
-  // ----- 거래 -----
-  const trades = tradesCard(() => asset);
-
-  /** 서버의 새 값을 화면 전체에 반영한다(폼은 저장하지 않은 편집을 지킨다). */
-  function setAsset(updated) {
-    const wasAnalyzing = isAnalyzing(asset);
-    asset = updated;
-    form.refresh(updated);
-    title.textContent = assetName(asset);
-    renderStatus();
-    renderAnalysis();
-    renderFacts();
-    renderCollections();
-    // 인식이 끝나면 자동 인식이 만든 거래가 생겼을 수 있다.
-    if (wasAnalyzing && !isAnalyzing(asset)) trades.refresh();
-  }
-
-  confirmBtn.addEventListener('click', async () => {
-    const next = asset.status === 'confirmed' ? 'needs_review' : 'confirmed';
-    confirmBtn.disabled = true;
-    actionMsg.textContent = '';
-    actionMsg.classList.remove('is-error');
-    try {
-      setAsset(await api.patchAsset(asset.id, { status: next }));
-      bumpData();
-      actionMsg.textContent = asset.status === 'confirmed' ? '확인했습니다.' : '확인 필요로 되돌렸습니다.';
-    } catch (err) {
-      actionMsg.textContent = err.message;
-      actionMsg.classList.add('is-error');
-    } finally {
-      renderStatus();
-    }
-  });
-
-  // ----- 자동 인식 -----
-  const anaState = h('p', { class: 'ana-state', role: 'status' });
-  const anaDetail = h('p', { class: 'hint' });
-  const candBox = h('div', { class: 'candidates' });
-  const reBtn = h('button', { type: 'button', class: 'btn' }, '다시 인식');
-  const anaMsg = h('p', { class: 'form-msg', role: 'status' });
-  const anaCard = h(
-    'section',
-    { class: 'card analysis', 'aria-label': '자동 인식' },
-    h('h2', { class: 'section-title' }, '자동 인식'),
-    anaState,
-    anaDetail,
-    candBox,
-    h('div', { class: 'detail-actions' }, reBtn),
-    anaMsg,
-  );
-  let anaBusy = false;
-  let pollToken = 0;
-
-  function say(message, isError = false) {
-    anaMsg.textContent = message;
-    anaMsg.classList.toggle('is-error', Boolean(message) && isError);
-  }
-
   function renderCandidates() {
     const list = dateCandidates(asset);
     if (!list.length) {
@@ -348,7 +221,7 @@ function build(root, initial, ctx, title) {
           const shown = c.text.length > 20 ? `${c.text.slice(0, 20)}…` : c.text;
           return h(
             'button',
-            { type: 'button', class: 'btn candidate', disabled: anaBusy, onclick: () => addCandidate(c.date) },
+            { type: 'button', class: 'btn candidate', disabled: busy, onclick: () => addCandidate(c.date) },
             shown ? `${shown} → ${c.date} 추가` : `${c.date} 추가`,
           );
         }),
@@ -356,43 +229,82 @@ function build(root, initial, ctx, title) {
     );
   }
 
+  function openAdd() {
+    say('');
+    openTradeDialog({ assetId: asset.id, defaults: tradeDefaults(asset), onSaved: () => pager.refresh() });
+  }
+  addBtn.addEventListener('click', openAdd);
+
+  // 자동 인식이 단가·수량·금액이 맞지 않아 만들지 않은 행이 있으면 직접 입력을 권한다.
+  function renderSkipped() {
+    const n = skippedRows(asset);
+    skipBox.hidden = n === 0;
+    if (n === 0) {
+      skipBox.replaceChildren();
+      return;
+    }
+    skipBox.replaceChildren(
+      h('p', null, `읽지 못한 거래 행 ${groupDigits(n)}개가 있습니다. 캡처를 보고 직접 입력해 주세요.`),
+      h('button', { type: 'button', class: 'btn btn-small', onclick: openAdd }, '거래 직접 입력'),
+    );
+  }
+
+  /** 상태 한 줄: 결과를 말한다. */
+  function stateText(a) {
+    if (!a || a.state === 'skipped') return { text: '자동 인식을 쓰지 않은 캡처입니다', kind: 'none' };
+    if (a.state === 'pending' || a.state === 'running') return { text: '읽는 중…', kind: 'busy' };
+    if (a.state === 'failed') return { text: `읽지 못했습니다: ${a.error || '이유를 알 수 없습니다'}`, kind: 'error' };
+    const auto = tradeItems ? tradeItems.filter((t) => t.source === 'auto').length : 0;
+    if (auto > 0) return { text: `거래 ${groupDigits(auto)}건을 읽었습니다`, kind: 'done' };
+    const read = READ_ORDER.filter((key) => a.applied.includes(key)).map((key) => READ_LABEL[key]);
+    if (read.length) return { text: `${readPhrase(read)} 읽었습니다(거래 없음)`, kind: 'done' };
+    return { text: '읽은 값이 없습니다', kind: 'done' };
+  }
+
   function renderAnalysis() {
     const a = analysisOf(asset);
-    anaCard.hidden = !a;
-    if (!a) return;
-    const analyzing = a.state === 'pending' || a.state === 'running';
-    anaState.classList.toggle('is-error', a.state === 'failed');
-    anaState.classList.toggle('is-busy', analyzing);
-    if (analyzing) {
-      anaState.textContent = '인식 중…';
-      anaDetail.textContent = '끝나면 이 화면에 자동으로 채워집니다.';
-    } else if (a.state === 'failed') {
-      anaState.textContent = FAILED_MESSAGE;
-      anaDetail.textContent = a.error;
-    } else if (a.state === 'skipped') {
-      anaState.textContent = '자동 인식을 쓰지 않았습니다.';
-      anaDetail.textContent = '인식 기능이 꺼져 있거나 설치되어 있지 않습니다.';
-    } else {
-      const auto = [...autoFields(asset)].map((key) => FIELD_LABEL[key]).filter(Boolean);
-      if (asset.status === 'confirmed') anaState.textContent = '인식을 마쳤습니다. 확인한 사진입니다.';
-      else if (auto.length) anaState.textContent = `자동으로 채운 항목: ${auto.join(', ')}. 맞으면 ‘확인 완료’를 누르세요.`;
-      else anaState.textContent = '인식을 마쳤지만 자동으로 채운 항목이 없습니다.';
-      anaDetail.textContent = [formatDateTime(a.analyzedAt), a.engine].filter(Boolean).join(' · ');
-    }
-    reBtn.disabled = anaBusy || analyzing;
-    trades.setAnalyzing(analyzing);
+    const analyzing = isAnalyzing(asset);
+    const { text, kind } = stateText(a);
+    anaState.textContent = text;
+    anaState.classList.toggle('is-busy', kind === 'busy');
+    anaState.classList.toggle('is-error', kind === 'error');
+    anaState.classList.toggle('is-none', kind === 'none');
+    if (kind === 'busy') anaDetail.textContent = '끝나면 이 화면에 자동으로 채워집니다.';
+    else if (kind === 'error') anaDetail.textContent = '다시 인식하거나 아래 값을 직접 고쳐 주세요.';
+    else if (kind === 'none') anaDetail.textContent = '지금 인식하면 날짜·종목·거래를 읽어 채웁니다.';
+    else anaDetail.textContent = formatDateTime(a.analyzedAt) ? `${formatDateTime(a.analyzedAt)}에 읽음` : '';
+    reLabel.textContent = kind === 'none' ? '지금 인식' : '다시 인식';
+    reBtn.className = kind === 'none' ? 'btn btn-small btn-primary ana-re' : 'btn btn-small ana-re';
+    reBtn.disabled = busy || analyzing;
     renderCandidates();
+    renderSkipped();
+    renderFoot();
+  }
+
+  /** 주 버튼: 캡처와 거래가 모두 확인됐으면 '모두 확인했습니다', 아니면 '모두 맞아요'. */
+  function renderFoot() {
+    const pending = tradeItems ? tradeItems.filter((t) => t.status === 'needs_review').length : 0;
+    const allDone = asset.status === 'confirmed' && tradeItems !== null && pending === 0;
+    allBtn.hidden = allDone;
+    // 강조 단추는 하나: 아직 읽지 않은 캡처는 '지금 인식'이 주 버튼이다.
+    allBtn.className = notRecognized() ? 'btn' : 'btn btn-primary';
+    doneNote.hidden = !allDone;
+    undoBtn.hidden = !allDone;
+    // 인식 중에 확인하면 아직 채워지지 않은 값을 확인하는 셈이므로 끝날 때까지 막는다.
+    allBtn.disabled = busy || isAnalyzing(asset) || tradeItems === null;
+    editBtn.disabled = busy;
+    undoBtn.disabled = busy;
   }
 
   async function addCandidate(date) {
-    if (anaBusy) return;
+    if (busy) return;
     const dates = Array.isArray(asset.dates) ? asset.dates : [];
     const next = [...new Set([...dates, date])].sort();
     if (next.length > 50) {
       say('날짜는 50개까지 넣을 수 있습니다.', true);
       return;
     }
-    anaBusy = true;
+    busy = true;
     say('');
     renderAnalysis();
     try {
@@ -404,7 +316,7 @@ function build(root, initial, ctx, title) {
     } catch (err) {
       say(err.message, true);
     } finally {
-      anaBusy = false;
+      busy = false;
       renderAnalysis();
     }
   }
@@ -427,24 +339,123 @@ function build(root, initial, ctx, title) {
   }
 
   reBtn.addEventListener('click', async () => {
-    if (anaBusy) return;
-    anaBusy = true;
+    if (busy) return;
+    busy = true;
     say('');
     renderAnalysis();
     try {
       setAsset(await api.analyze(asset.id));
-      say(isAnalyzing(asset) ? '다시 인식을 요청했습니다.' : '');
+      say(isAnalyzing(asset) ? '인식을 시작했습니다.' : '');
       bumpData();
     } catch (err) {
-      say(err.message, true);
+      say(err.status === 409 ? `지금은 자동 인식을 쓸 수 없습니다. ${err.message}` : err.message, true);
     } finally {
-      anaBusy = false;
+      busy = false;
       renderAnalysis();
     }
     startPoll();
   });
 
-  // ----- 파일 정보 -----
+  // 모두 맞아요: 이 캡처와 이 캡처의 거래를 한 번에 확인한다.
+  allBtn.addEventListener('click', async () => {
+    if (busy) return;
+    const pending = tradeItems ? tradeItems.filter((t) => t.status === 'needs_review').length : 0;
+    busy = true;
+    say('');
+    renderFoot();
+    let confirmedTrades = 0;
+    try {
+      if (pending > 0) {
+        const res = await api.confirmTrades({ asset_id: asset.id });
+        confirmedTrades = typeof res.updated === 'number' ? res.updated : pending;
+      }
+      if (asset.status !== 'confirmed') setAsset(await api.patchAsset(asset.id, { status: 'confirmed' }));
+      bumpData();
+      say(confirmedTrades > 0 ? `캡처와 거래 ${groupDigits(confirmedTrades)}건을 확인했습니다.` : '캡처를 확인했습니다.');
+    } catch (err) {
+      say(err.message, true);
+      if (confirmedTrades > 0) bumpData();
+    } finally {
+      busy = false;
+      await pager.refresh();
+      renderAnalysis();
+    }
+  });
+
+  undoBtn.addEventListener('click', async () => {
+    if (busy) return;
+    busy = true;
+    renderFoot();
+    try {
+      setAsset(await api.patchAsset(asset.id, { status: 'needs_review' }));
+      bumpData();
+      say('캡처를 확인 필요로 되돌렸습니다. 확인한 거래는 그대로입니다.');
+    } catch (err) {
+      say(err.message, true);
+    } finally {
+      busy = false;
+      renderAnalysis();
+    }
+  });
+
+  // ----- 3. 모음 -----
+  const collectBtn = h('button', { type: 'button', class: 'btn btn-small collect-btn' }, icon('folderPlus', { size: 18 }), '모음에 추가');
+  const collections = h('div', { class: 'collection-chips' });
+  function renderCollections() {
+    const tags = Array.isArray(asset.tags) ? asset.tags.filter((t) => typeof t === 'string') : [];
+    collections.replaceChildren(
+      ...(tags.length
+        ? tags.map((name) => h('a', { class: 'collection-chip', href: collectionHash(`tag:${name}`) }, icon('tag', { size: 16 }), name))
+        : [h('span', { class: 'hint' }, '넣은 모음 없음')]),
+    );
+  }
+  collectBtn.addEventListener('click', async () => {
+    const current = Array.isArray(asset.tags) ? asset.tags.filter((t) => typeof t === 'string') : [];
+    await openCollectionPicker({
+      ids: [asset.id],
+      current,
+      onDone: async () => {
+        try {
+          setAsset(await api.getAsset(asset.id));
+        } catch {
+          // 다음에 열 때 다시 읽는다.
+        }
+      },
+    });
+  });
+
+  // ----- 4. 정보 고치기 -----
+  const form = metaForm(asset, {
+    onSaved: (updated) => {
+      asset = updated;
+      title.textContent = assetName(asset);
+      renderAnalysis();
+      renderFacts();
+      renderCollections();
+    },
+  });
+  const metaDetails = h('details', { class: 'filters meta-details' }, h('summary', { class: 'filters-summary' }, '정보 고치기'), form.el);
+  editBtn.addEventListener('click', () => {
+    metaDetails.open = true;
+    metaDetails.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    const first = form.el.querySelector('input, select, textarea');
+    if (first) first.focus({ preventScroll: true });
+  });
+
+  /** 서버의 새 값을 화면 전체에 반영한다(폼은 저장하지 않은 편집을 지킨다). */
+  function setAsset(updated) {
+    const wasAnalyzing = isAnalyzing(asset);
+    asset = updated;
+    form.refresh(updated);
+    title.textContent = assetName(asset);
+    renderAnalysis();
+    renderFacts();
+    renderCollections();
+    // 인식이 끝나면 자동 인식이 만든 거래가 생겼을 수 있다.
+    if (wasAnalyzing && !isAnalyzing(asset)) pager.refresh();
+  }
+
+  // ----- 파일·삭제 -----
   const size = formatBytes(asset.size);
   const dimensions = asset.width > 0 && asset.height > 0 ? `${asset.width} × ${asset.height}` : '';
   const info = h(
@@ -454,13 +465,12 @@ function build(root, initial, ctx, title) {
     infoRow('올린 시각', formatDateTime(asset.uploaded_at)),
     infoRow('크기', size),
     infoRow('해상도', dimensions),
+    infoRow('인식 엔진', analysisOf(asset) ? analysisOf(asset).engine : ''),
   );
-
-  // ----- 삭제 -----
   const deleteMsg = h('p', { class: 'form-msg is-error', role: 'alert' });
   const deleteBtn = h('button', { type: 'button', class: 'btn btn-danger' }, icon('trash', { size: 20 }), '캡처 삭제');
   deleteBtn.addEventListener('click', async () => {
-    const linked = trades.total();
+    const linked = tradeItems ? tradeItems.length : 0;
     const ok = await confirmDialog({
       title: '이 사진을 삭제할까요?',
       message:
@@ -484,7 +494,6 @@ function build(root, initial, ctx, title) {
     }
   });
 
-  renderStatus();
   renderAnalysis();
   renderFacts();
   renderCollections();
@@ -496,23 +505,9 @@ function build(root, initial, ctx, title) {
       h(
         'div',
         { class: 'detail-side' },
-        h(
-          'section',
-          { class: 'card detail-panel', 'aria-label': '이 캡처' },
-          h('div', { class: 'card-head' }, statusBadge, h('span', { class: 'hint' }, formatDateTime(asset.uploaded_at) ? `올린 시각 ${formatDateTime(asset.uploaded_at)}` : '')),
-          facts,
-          h('div', { class: 'panel-actions' }, collectBtn, confirmBtn),
-          actionMsg,
-        ),
-        h(
-          'section',
-          { class: 'card detail-panel', 'aria-label': '내 모음' },
-          h('div', { class: 'card-head' }, h('h2', { class: 'section-title' }, '내 모음')),
-          collections,
-        ),
-        trades.el,
-        anaCard,
-        h('details', { class: 'filters meta-details' }, h('summary', { class: 'filters-summary' }, '정보 고치기'), form.el),
+        anaPanel,
+        h('section', { class: 'card collect-row', 'aria-label': '내 모음' }, collectBtn, collections),
+        metaDetails,
         h(
           'section',
           { class: 'card detail-panel' },
@@ -524,7 +519,7 @@ function build(root, initial, ctx, title) {
       ),
     ),
   );
-  trades.load();
+  pager.load();
   startPoll();
 }
 
