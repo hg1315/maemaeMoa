@@ -215,33 +215,42 @@ export async function renderMap(container, route) {
   const range = periodRange(period, todayYmd());
   const link = (over) => instrumentsHash({ ...state, ...over });
 
-  const nav = (aria, pairs, key, current, cls) =>
-    h(
-      'nav',
-      { class: `segmented segmented-fill ${cls}`, 'aria-label': aria },
-      pairs.map(([k, text]) => h('a', { class: 'seg-btn', href: link({ [key]: k }), 'aria-current': k === current ? 'true' : null }, text)),
+  // 지도가 주인공이다: `지도 / 목록` 바로 아래, 한 줄의 칩(기간·크기·색) 다음에 지도를 둔다.
+  // 지도 아래로 전환을 내리는 방식과 스크린샷으로 비교했다(L6): 칩은 지도를 첫 화면에 둔 채 지금 고른 것을 보여 주고
+  // 한 번에 바꿀 수 있다. 아래로 내리면 바꾸려고 범례·안내를 지나 한참 내려가야 한다.
+  const chip = (aria, pairs, key, current) => {
+    const select = h(
+      'select',
+      { class: 'map-chip-select', 'aria-label': aria },
+      pairs.map(([k, text]) => h('option', { value: k, selected: k === current }, text)),
     );
+    select.addEventListener('change', () => {
+      location.hash = link({ [key]: select.value });
+    });
+    return h('span', { class: 'map-chip' }, select);
+  };
   const status = h('p', { class: 'list-status', role: 'status' }, '불러오는 중…');
   const frame = h('div', { class: 'map-frame' });
   const detail = h('div', { class: 'map-detail', role: 'status', 'aria-live': 'polite' }, h('p', { class: 'hint' }, DETAIL_HINT));
   const legend = h('div', { class: 'map-legend' });
   const notes = h('div', { class: 'map-notes' });
-  const card = h('section', { class: 'card map-card', hidden: true }, frame, detail, legend, notes, h('p', { class: 'hint map-note' }, NOTE));
-  const tableBox = h('div');
   const asOf = range.to ? `${formatDateWeekday(range.to)} 기준` : '오늘 기준';
+  const basis = h('p', { class: 'hint map-note' }, `보유 원가·수량은 ${asOf}, 매수 금액·실현손익은 고른 기간의 거래입니다.`);
+  const card = h('section', { class: 'card map-card', hidden: true }, frame, detail, legend, basis, notes, h('p', { class: 'hint map-note' }, NOTE));
+  const tableBox = h('div');
+  const chipRow = h(
+    'div',
+    { class: 'map-chips' },
+    chip('기간', PERIODS, 'period', period),
+    chip('크기 기준', SIZES, 'size', size),
+    chip('색 기준', COLORS, 'color', color),
+  );
   const root = h(
     'section',
     { class: 'view map-view' },
     h('header', { class: 'view-head' }, h('h1', { class: 'view-title' }, '종목'), scope === 'confirmed' ? h('p', { class: 'hint' }, '확인된 거래만') : null),
     viewSwitch('map'),
-    nav('기간', PERIODS, 'period', period, 'map-periods'),
-    h(
-      'div',
-      { class: 'map-controls' },
-      h('div', { class: 'map-control' }, h('span', { class: 'map-control-label', 'aria-hidden': 'true' }, '크기'), nav('크기 기준', SIZES, 'size', size, 'seg-3')),
-      h('div', { class: 'map-control' }, h('span', { class: 'map-control-label', 'aria-hidden': 'true' }, '색'), nav('색 기준', COLORS, 'color', color, 'seg-2')),
-    ),
-    h('p', { class: 'hint' }, `보유 원가·수량은 ${asOf}, 매수 금액·실현손익은 고른 기간의 거래입니다.`),
+    chipRow,
     status,
     card,
     tableBox,
