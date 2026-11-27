@@ -1,6 +1,7 @@
 """컨테이너 시작 스크립트.
 
-하는 일은 네 가지다.
+하는 일은 다섯 가지다.
+0. 이미지에 든 앱 버전과 커밋을 로그에 한 줄 남긴다(업데이트 뒤 docker logs로 어느 판이 떴는지 본다).
 1. 데이터 폴더가 제대로 연결되었는지 확인한다. 연결이 빠진 채로 뜨면 앱이 빈 DB로
    시작해서 "처음 접속한 사람이 소유자가 되는" 상태가 다시 열린다. 그 상태로는 띄우지 않는다.
 2. 업로드 임시 파일과 인식용 임시 이미지가 메모리(tmpfs)가 아니라 데이터 디스크에 쓰이도록 TMPDIR을 정한다.
@@ -18,7 +19,8 @@ import shutil
 import sys
 from pathlib import Path
 
-DB_NAME = "moa.sqlite3"  # app/runtime.py 가 만드는 DB 파일 이름
+DB_NAME = "moa.sqlite3"  # app/runtime.py 가 만드는 DB 파일 이름(DATABASE_NAME)
+VERSION_FILE = Path(__file__).resolve().parent.parent / "VERSION"  # 이미지에서는 /opt/moa/VERSION
 SPOOL_NAME = ".spool"  # 앱의 tmp/ 와 겹치지 않는 이름. 앱은 시작할 때 tmp/ 를 비운다.
 # 중간에 죽은 프로세스가 남기는 임시 파일: tempfile(업로드 조각)은 tmp*, pytesseract는 tess_*
 LEFTOVER_PATTERNS = ("tmp*", "tess_*")
@@ -67,6 +69,16 @@ def prepare_spool(data: Path) -> Path:
     return spool
 
 
+def report_version() -> None:
+    """앱 버전(VERSION)과 커밋(빌드 때 넣은 MOA_COMMIT)을 알린다. 없어도 시작은 한다."""
+    try:
+        version = VERSION_FILE.read_text(encoding="utf-8").strip() or "(비어 있음)"
+    except OSError:
+        version = "(VERSION 파일 없음)"
+    commit = os.environ.get("MOA_COMMIT", "").strip() or "(커밋 모름: --build-arg MOA_COMMIT 없이 빌드함)"
+    print(f"[매매모아] 버전 {version} · {commit}", flush=True)
+
+
 def report_ocr() -> None:
     """자동 인식 설정을 점검해 한 줄로 알린다. 시작을 막지는 않는다."""
     # Tesseract는 OpenMP로 여러 스레드를 쓴다. 2코어 NAS에서 앱 응답과 DSM이 밀리지 않게 1개로 묶는다.
@@ -93,6 +105,7 @@ def report_ocr() -> None:
 
 
 def main() -> None:
+    report_version()
     data = Path(os.environ.get("MOA_DATA_DIR") or "/data")
     check_data_dir(data)
     os.environ["MOA_DATA_DIR"] = str(data)

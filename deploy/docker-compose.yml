@@ -47,6 +47,9 @@ services:
     ports:
       - "${MOA_BIND:-0.0.0.0}:${MOA_PORT:-8765}:8765"
 
+    # /data 안에 앱이 만드는 것: moa.sqlite3, originals/, thumbnails/, tmp/(업로드 배치와 전체 백업 zip을 만드는 곳,
+    # 시작할 때 비운다), .spool/(TMPDIR, 시작 스크립트가 지정), issues/(제보 첨부, 이슈 기능이 들어오면).
+    # 전체 백업을 받는 동안 tmp/에 보관함 크기만큼의 zip이 잠깐 생기므로 그만큼 여유 공간이 있어야 한다(문서 4절).
     volumes:
       - "${MOA_DATA_PATH:?MOA_DATA_PATH 를 .env 에 넣으세요}:/data"
       - "${MOA_BACKUP_PATH:?MOA_BACKUP_PATH 를 .env 에 넣으세요}:/backup"
