@@ -50,8 +50,20 @@ def _analysis_json(row: sqlite3.Row | None) -> dict[str, Any]:
     }
 
 
+def _origin_json(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    """올린 곳 기록(읽기 전용). 웹에서 origin 없이 올린 사진은 null."""
+    if row is None:
+        return None
+    return {"device": row["device"], "app": row["app"], "captured_at": row["captured_at"], "path": row["path"]}
+
+
 def _asset_json(
-    row: sqlite3.Row, dates: list[str], instruments: list[str], tags: list[str], analysis: sqlite3.Row | None
+    row: sqlite3.Row,
+    dates: list[str],
+    instruments: list[str],
+    tags: list[str],
+    analysis: sqlite3.Row | None,
+    origin: sqlite3.Row | None = None,
 ) -> dict[str, Any]:
     asset_id = row["id"]
     return {
@@ -74,6 +86,7 @@ def _asset_json(
         "thumbnail_url": f"/api/assets/{asset_id}/thumbnail",
         "original_url": f"/api/assets/{asset_id}/original",
         "analysis": _analysis_json(analysis),
+        "origin": _origin_json(origin),
     }
 
 
@@ -102,6 +115,10 @@ def _hydrate(connection: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> lis
         row["asset_seq"]: row
         for row in connection.execute(f"SELECT * FROM asset_analysis WHERE asset_seq IN ({marks})", seqs)
     }
+    origins = {
+        row["asset_seq"]: row
+        for row in connection.execute(f"SELECT * FROM asset_origins WHERE asset_seq IN ({marks})", seqs)
+    }
     return [
         _asset_json(
             row,
@@ -109,6 +126,7 @@ def _hydrate(connection: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> lis
             names["instruments"][row["seq"]],
             names["tags"][row["seq"]],
             analyses.get(row["seq"]),
+            origins.get(row["seq"]),
         )
         for row in rows
     ]

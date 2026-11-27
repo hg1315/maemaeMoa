@@ -15,6 +15,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import ClientDisconnect, HTTPConnection
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from . import devices
 from .config import MAX_ISSUE_UPLOAD_BYTES, MAX_JSON_BYTES, MAX_UPLOAD_BYTES, SESSION_COOKIE
 from .errors import error_response
 from .runtime import Runtime
@@ -36,7 +37,8 @@ SECURITY_HEADERS = (
 
 _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _ISSUE_ATTACHMENT_PATH = re.compile(r"/api/issues/[0-9]+/attachments")
-_PUBLIC_API_PATHS = {"/api/auth/status", "/api/auth/setup", "/api/auth/login"}
+# 인증 없이 부르는 경로. 기기 연결(pair)은 사용자명·비밀번호로 토큰을 받는 곳이라 여기에 든다.
+_PUBLIC_API_PATHS = {"/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/devices/pair"}
 
 
 class _BodyTooLarge(Exception):
@@ -107,25 +109,47 @@ class GuardMiddleware:
             await reply(500)
 
     async def _reject(self, scope: Scope, method: str, path: str, is_api: bool, body_limit: int) -> int | None:
-        """앱으로 넘기기 전에 거절할 요청이면 상태 코드를 돌려준다."""
-        headers = Headers(scope=scope)
+        """앱으로 넘기기 전에 거절할 요청이면 상태 코드를 돌려준다.
 
-        if method in _WRITE_METHODS:
-            origin = headers.get("origin")
-            if origin is not None and not origin_allowed(
-                origin, headers.get("host", ""), self.runtime.allowed_origins
-            ):
-                return 403
+        인증: 세션 쿠키가 유효하면 그것을 따른다(쿠키와 기기 토큰이 함께 와도). 쿠키가 없거나 유효하지 않으면
+        기기 토큰(Authorization: Bearer)을 보고, 토큰은 devices.TOKEN_ROUTES와 자기 사진 경로에만 통한다.
+        Origin: 브라우저 요청(쿠키·인증 없음)의 쓰기는 지금처럼 검사한다. 유효한 기기 토큰이 든 요청은 검사하지
+        않는다(브라우저는 CORS 없이 다른 출처로 Authorization 헤더를 보낼 수 없다)."""
+        headers = Headers(scope=scope)
+        protected = is_api and path not in _PUBLIC_API_PATHS
+        bearer = devices.bearer_token(headers) if protected else None
+        origin = headers.get("origin")
+        bad_origin = (
+            method in _WRITE_METHODS
+            and origin is not None
+            and not origin_allowed(origin, headers.get("host", ""), self.runtime.allowed_origins)
+        )
+        if bad_origin and bearer is None:
+            return 403
 
         if is_api:
             if not self.runtime.ready:
                 await run_in_threadpool(self.runtime.ensure_ready)
-            if path not in _PUBLIC_API_PATHS:
-                token = HTTPConnection(scope).cookies.get(SESSION_COOKIE)
-                session = await run_in_threadpool(self.runtime.auth.resolve, token) if token else None
+            if protected:
+                cookie = HTTPConnection(scope).cookies.get(SESSION_COOKIE)
+                session = await run_in_threadpool(self.runtime.auth.resolve, cookie) if cookie else None
+                device = await run_in_threadpool(self.runtime.devices.resolve, bearer) if bearer else None
+                if session is None and device is None:
+                    return 403 if bad_origin else 401
+                if bad_origin and device is None:
+                    return 403
                 if session is None:
-                    return 401
-                scope[SESSION_SCOPE_KEY] = session
+                    assert device is not None
+                    denied = await run_in_threadpool(
+                        self.runtime.devices.authorize, device, method, path, scope.get("query_string", b"")
+                    )
+                    if denied is not None:
+                        return denied
+                else:
+                    scope[SESSION_SCOPE_KEY] = session
+                if device is not None:
+                    # 쿠키를 따르는 요청이라도 함께 온 유효한 토큰은 올린 곳 기록(origin.device)에 쓴다.
+                    scope[devices.DEVICE_SCOPE_KEY] = device
 
         declared = headers.get("content-length", "")
         if declared.isascii() and declared.isdigit() and int(declared) > body_limit:
