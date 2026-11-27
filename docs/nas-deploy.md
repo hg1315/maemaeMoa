@@ -292,11 +292,14 @@ CPU: Tesseract 하나가 2코어 중 하나를 인식 시간 내내 쓴다. 스�
 
 **HTTPS일 때 앱 설정(계약과 맞춤):**
 
-- `MOA_SECURE_COOKIE=1`. 이 값을 켜면 HTTP 주소로는 로그인이 유지되지 않으므로 접속 주소를 HTTPS 하나로 통일한다.
+- `MOA_SECURE_COOKIE=1`. **집 밖에서 열 때는 반드시 켠다**(보안 점검 P7). 이 값을 켜면 HTTP 주소로는 로그인이 유지되지 않으므로 접속 주소를 HTTPS 하나로 통일한다.
+- **HSTS**: HTTPS를 끝내는 앞단에서 `Strict-Transport-Security`를 켜 브라우저가 HTTP로 내려가지 않게 한다. 앱은 이 헤더를 보내지 않는다(HTTP로 검증하는 단계까지 막지 않으려고). DSM 역방향 프록시에는 HSTS 켜기 항목이 있다고 알려져 있고, `tailscale serve`에는 헤더를 붙이는 설정이 없다 [미확인: 둘 다 직접 보지 못했다]. `*.ts.net` 이름은 tailnet 안에서만 풀리므로 HSTS가 없어도 위험이 작다.
+- `MOA_ALLOWED_HOSTS=<접속 호스트>[,<집 안 주소:포트>]`: 목록 밖 `Host`로 온 요청은 400으로 거절한다(DNS 재바인딩 방지, 보안 점검 P5). 브라우저가 기본 포트로 열면 `Host`에 포트가 없으니 적지 않는다. 컨테이너 상태 점검이 쓰는 `127.0.0.1`·`localhost`는 늘 통과한다 [저장소: `app/security.py`의 `host_allowed`].
 - `MOA_ALLOWED_ORIGINS=https://<접속 호스트>`. 프록시가 `Host`를 바꿔 전달하면 계약의 Origin 검사(`docs/api-contract.md:12`)가 모든 쓰기를 403으로 막으므로 항상 넣는다.
 - 프록시 헤더: uvicorn은 `FORWARDED_ALLOW_IPS`에 있는 주소에서 온 `X-Forwarded-For`만 믿는다(기본 127.0.0.1) [공식 20]. 프록시를 쓸 때는 컨테이너에서 보이는 프록시 주소(Docker 브리지 게이트웨이)만 넣고, 게시 주소를 `127.0.0.1:8765`로 좁힌다. `*`는 쓰지 않는다(로그인 시도 제한을 우회할 수 있다).
+- `MOA_TRUSTED_PROXY`에는 **`X-Forwarded-For`를 덧붙이는** 프록시(받은 헤더 뒤에 실제 접속 주소를 붙인다. nginx의 `proxy_add_x_forwarded_for` 같은 것)의 주소만 넣는다. 받은 헤더를 그대로 넘기는 터널을 믿으면 밖에서 보낸 가짜 주소가 접속 주소가 되어 로그인 시도 제한을 끝없이 넘을 수 있다(보안 점검 D2·P1). PC의 `start.ps1`은 프록시 헤더를 아예 믿지 않는다(`--no-proxy-headers`).
 - 업로드 크기: 계약상 요청당 최대 20×15MB = 300MB. uvicorn에는 본문 크기 제한이 없고 [공식 20] 앱이 받는 도중에 막는다 [저장소: `app/guard.py`의 `limited_receive`]. 프록시를 쓰면 프록시의 본문 제한·시간 제한이 300MB 업로드를 통과시키는지 시험한다 [미확인].
-- `.env`에서는 `MOA_SECURE_COOKIE`, `MOA_ALLOWED_ORIGINS`, `MOA_TRUSTED_PROXY`(프록시 주소), `MOA_BIND`(게시 주소)가 이 설정들이다 [저장소: `deploy/nas.env.example`].
+- `.env`에서는 `MOA_SECURE_COOKIE`, `MOA_ALLOWED_ORIGINS`, `MOA_ALLOWED_HOSTS`, `MOA_TRUSTED_PROXY`(프록시 주소), `MOA_BIND`(게시 주소)가 이 설정들이다 [저장소: `deploy/nas.env.example`].
 - Tailscale 위에서 HTTPS가 필요하면 `tailscale serve`로 tailnet 안에서만 HTTPS를 제공할 수 있다 [공식 21]. Synology 패키지에서의 동작과 전달 헤더는 [미확인].
 
 ### HTTPS와 홈 화면 설치(PWA)
@@ -323,16 +326,29 @@ CPU: Tesseract 하나가 2코어 중 하나를 인식 시간 내내 쓴다. 스�
 A로 옮길 때의 앱 설정(14단계):
 - `MOA_SECURE_COOKIE=1`
 - `MOA_ALLOWED_ORIGINS=https://<기기 이름>.<tailnet 이름>.ts.net`
+- `MOA_ALLOWED_HOSTS=<기기 이름>.<tailnet 이름>.ts.net`
 - `MOA_BIND=127.0.0.1`: 같은 NAS의 `tailscale serve`만 앱 포트에 닿게 한다. Tailscale 문서도 백엔드를 localhost에만 열라고 권한다 [공식 21].
 - `MOA_TRUSTED_PROXY=172.30.87.1`(compose 네트워크의 게이트웨이)
 - `tailscale serve`가 `X-Forwarded-For`를 넣는지는 Tailscale 문서에 없다 [공식 21, 미확인]. 넣지 않으면 앱의 로그인 시도 제한이 모든 접속을 한 주소로 센다. 다른 사람이 10번 틀리면 소유자도 10분 동안 로그인할 수 없지만, tailnet 안에서만 열리므로 실제 위험은 작다.
 
 ## 6. 최초 계정 선점 방지
 
-앱은 처음 접속한 사람이 소유자가 된다(`docs/api-contract.md:20`). 외부에 열기 전에 끝낸다.
+계정이 없는 서버에서는 계정을 만든 사람이 소유자가 된다. 밖에 열린 서버에 먼저 닿은 사람이 주인이 되지 않도록, 앱은 **설정 코드**를 요구한다(계약 "엔드포인트 › setup", 보안 점검 P2) [저장소: `app/setup_code.py`].
+
+- 계정이 없는 서버는 시작할 때 숫자 8자리 코드를 만들어 **서버 로그에만** 찍는다(응답·파일·DB에는 없다). 같은 PC(접속 주소가 127.0.0.1·::1이고 프록시 헤더가 없는 요청)에서는 코드 없이 계정을 만들 수 있고, 그 밖에서는 계정 만들기 화면에 코드를 넣어야 한다.
+- 코드를 5번 틀리면 새 코드를 만들어 다시 찍는다. 서버를 재시작해도 새 코드다. 계정이 생기면 코드는 더는 쓰이지 않는다(그 뒤 계정 만들기는 409).
+- **NAS 컨테이너에서는 늘 코드가 필요하다.** 컨테이너 안에서 보면 요청이 Docker 브리지 게이트웨이(예: 172.30.87.1)에서 오므로, NAS 자신의 브라우저도 "같은 PC"가 아니다. 코드는 SSH에서 이렇게 읽는다:
+
+  ```sh
+  sudo docker logs maemae-moa 2>&1 | grep '설정 코드' | tail -1
+  ```
+
+- 남는 한계: 같은 PC에 헤더를 붙이지 않는 TCP 터널(ssh -L, socat 등)을 두고 밖에 열면, 밖의 요청도 접속 주소가 127.0.0.1이라 "같은 PC"로 보인다. 그런 구성에서는 열기 전에 계정을 먼저 만든다. 판정 근거는 `docs/security.md` P2.
+
+설정 코드가 있어도 아래 순서는 그대로 권한다(외부에 열기 전에 계정을 끝낸다).
 
 1. **권장: PC에서 계정을 먼저 만든 데이터 폴더를 NAS로 옮긴다.** 이미 PC에서 쓰던 `data/`가 있으면 앱의 설정 화면에서 `전체 백업 받기`로 zip을 받아 NAS의 빈 `data` 폴더에 푼다(7절 "앱에서 받은 전체 백업 zip으로 복원"과 같은 절차). 앱을 끄고 `moa.sqlite3`, `originals/`, `thumbnails/`(있으면 `issues/`도)를 그대로 복사해도 된다. NAS에서는 처음부터 `setup_required:false`라 선점할 틈이 없다. DB에는 사진 ID와 형식만 있고 절대 경로가 없어서 옮겨도 된다 [저장소: `app/database.py`의 `assets` 표, `app/uploads.py`의 `original_path`·`thumbnail_path`]. 옮긴 뒤 `verify`로 대조한다(7절).
-2. NAS에서 새로 시작한다면: 외부 접속 수단(Tailscale, 포트포워딩)이 전혀 없는 상태에서 `.env`의 `MOA_ALLOW_EMPTY_DATA=1`로 컨테이너를 띄우고 곧바로 계정을 만든다. 만든 뒤 `0`으로 되돌리고 `up -d`를 다시 한다.
+2. NAS에서 새로 시작한다면: 외부 접속 수단(Tailscale, 포트포워딩)이 전혀 없는 상태에서 `.env`의 `MOA_ALLOW_EMPTY_DATA=1`로 컨테이너를 띄우고, 위 명령으로 설정 코드를 읽어 곧바로 계정을 만든다. 만든 뒤 `0`으로 되돌리고 `up -d`를 다시 한다.
 3. 어느 쪽이든 `GET /api/auth/status`가 `setup_required:false`이고 내 계정으로 로그인되는지 확인한 뒤에만 다음 단계로 간다. 내가 만들 때 409가 나오면 컨테이너를 멈추고 데이터 폴더를 비운 뒤 다시 한다.
 
 **빈 DB로 다시 열리는 것 막기:** 공유 폴더가 연결되지 않은 채(폴더 삭제, 암호화 폴더 미마운트 등) 컨테이너가 뜨면 앱은 빈 DB를 새로 만들고, 계정 만들기가 다시 열린다. 그래서 시작 스크립트는 `MOA_ALLOW_EMPTY_DATA=0`일 때 데이터 폴더에 `moa.sqlite3`이 없으면 시작하지 않는다 [저장소: `deploy/entrypoint.py`].

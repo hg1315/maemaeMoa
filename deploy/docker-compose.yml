@@ -32,6 +32,8 @@ services:
       MOA_DATA_DIR: /data
       MOA_SECURE_COOKIE: "${MOA_SECURE_COOKIE:-0}"
       MOA_ALLOWED_ORIGINS: "${MOA_ALLOWED_ORIGINS:-}"
+      # 허용 Host 목록(DNS 재바인딩 방지). 비우면 검사하지 않는다. 상태 점검의 127.0.0.1은 늘 통과한다.
+      MOA_ALLOWED_HOSTS: "${MOA_ALLOWED_HOSTS:-}"
       MOA_ALLOW_EMPTY_DATA: "${MOA_ALLOW_EMPTY_DATA:-0}"
       # uvicorn 이 X-Forwarded-For 를 믿을 프록시 주소. 프록시를 쓸 때만 바꾼다.
       FORWARDED_ALLOW_IPS: "${MOA_TRUSTED_PROXY:-127.0.0.1}"

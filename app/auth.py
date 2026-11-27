@@ -12,6 +12,7 @@ from .config import SESSION_SECONDS
 from .database import Database
 from .errors import ApiError
 from .metadata import invalid, is_storable
+from .setup_code import SetupCode
 from .security import (
     LoginLimiter,
     burn_password_check,
@@ -53,10 +54,19 @@ def _check_new_password(password: str) -> None:
         raise invalid(f"비밀번호는 {PASSWORD_MIN}~{PASSWORD_MAX}자로 입력해 주세요.")
 
 
+SETUP_CODE_MISSING = "이 기기에서 첫 계정을 만들려면 설정 코드가 필요합니다. 서버 로그에 찍힌 8자리 코드를 넣어 주세요."
+SETUP_CODE_WRONG = "설정 코드가 맞지 않습니다. 서버 로그에 찍힌 8자리 코드를 넣어 주세요(5번 틀리면 새 코드가 찍힙니다)."
+
+
 class AuthService:
-    def __init__(self, database: Database, limiter: LoginLimiter) -> None:
+    def __init__(self, database: Database, limiter: LoginLimiter, setup_code: SetupCode | None = None) -> None:
         self._database = database
         self._limiter = limiter
+        self._setup_code = setup_code or SetupCode()
+
+    def has_owner(self) -> bool:
+        with self._database.read() as connection:
+            return connection.execute("SELECT 1 FROM users").fetchone() is not None
 
     def resolve(self, token: str | None) -> Session | None:
         if not token or len(token) > _MAX_TOKEN_LENGTH:
@@ -70,12 +80,13 @@ class AuthService:
             ).fetchone()
         return Session(row["username"], token_hash) if row else None
 
-    def status(self, token: str | None) -> dict[str, Any]:
-        with self._database.read() as connection:
-            has_owner = connection.execute("SELECT 1 FROM users").fetchone() is not None
+    def status(self, token: str | None, same_machine: bool = True) -> dict[str, Any]:
+        has_owner = self.has_owner()
         session = self.resolve(token) if has_owner else None
         return {
             "setup_required": not has_owner,
+            # 계정이 없고, 이 요청의 주소에서는 설정 코드가 필요한가(화면이 코드 칸을 보인다).
+            "setup_code_required": not has_owner and not same_machine,
             "authenticated": session is not None,
             "username": session.username if session else None,
         }
@@ -90,17 +101,26 @@ class AuthService:
         )
         return token
 
-    def setup(self, payload: Any) -> tuple[str, str]:
+    def setup(self, payload: Any, same_machine: bool = True) -> tuple[str, str]:
+        """첫 계정. same_machine이 아니면(다른 기기) 서버 로그에 찍힌 설정 코드가 맞아야 한다(app/setup_code.py)."""
         username, password = _credentials(payload)
         if not USERNAME_MIN <= len(username) <= USERNAME_MAX:
             raise invalid(f"사용자명은 {USERNAME_MIN}~{USERNAME_MAX}자로 입력해 주세요.")
         _check_new_password(password)
+        code = payload.get("setup_code")
+        if code is not None and not isinstance(code, str):
+            raise invalid("설정 코드는 숫자 8자리 문자열로 보내 주세요.")
 
         already = ApiError(409, "이미 계정이 만들어져 있습니다. 로그인해 주세요.")
-        # 계정이 있으면 해시를 계산하기 전에 끝낸다.
+        # 계정이 있으면 코드도 해시도 보지 않고 끝낸다(계정이 생긴 뒤에는 코드가 무의미하다).
         with self._database.read() as connection:
             if connection.execute("SELECT 1 FROM users").fetchone():
                 raise already
+        if not same_machine:
+            if not code or not code.strip():
+                raise ApiError(403, SETUP_CODE_MISSING)
+            if not self._setup_code.check(code):
+                raise ApiError(403, SETUP_CODE_WRONG)
         password_hash = hash_password(password)
         created_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         with self._database.write() as connection:
@@ -112,6 +132,7 @@ class AuthService:
                 (username, password_hash, created_at),
             )
             token = self._open_session(connection, 1)
+        self._setup_code.clear()
         return username, token
 
     def check_credentials(self, payload: Any, ip: str) -> tuple[int, str]:

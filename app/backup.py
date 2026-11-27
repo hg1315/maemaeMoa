@@ -18,6 +18,11 @@ zip 안은 데이터 폴더와 같은 모양이다: moa.sqlite3, originals/…, 
 정리
 - 응답할 파일을 연 뒤 바로 지운다(리눅스는 열린 파일을 지울 수 있고, 닫힐 때 공간이 돌아온다).
 - Windows처럼 열린 파일을 못 지우면 전송이 끝날 때 지운다. 그래도 남으면 tmp/는 서버 시작 때 비워진다.
+
+동시 요청(계약: 진행 중이면 409, docs/security.md D4)
+- 백업은 만들기부터 보내기 끝까지 한 번에 하나다(_Lease). 보관함 크기만큼 디스크를 쓰므로 겹치면 그 배수가 된다.
+- 응답이 끝나는 자리(정상·끊김·예외)에서 풀린다. 혹시 풀리지 못해도 STALE초 동안 만들기·보내기가 한 조각도
+  나아가지 않으면 다음 요청이 가져간다(끊긴 다운로드 뒤에 다음 백업이 영영 409가 되지 않게).
 """
 
 from __future__ import annotations
@@ -27,8 +32,9 @@ import shutil
 import sqlite3
 import tempfile
 import threading
+import time
 import zipfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -40,6 +46,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
+from .errors import ApiError
+
 if TYPE_CHECKING:
     from .runtime import Runtime
 
@@ -47,8 +55,37 @@ ARCHIVE_DB_NAME = "moa.sqlite3"
 MISSING_LIST = "missing-files.txt"
 _CHUNK = 64 * 1024
 _SEOUL = ZoneInfo("Asia/Seoul")
-# 백업을 동시에 여러 개 만들면 디스크를 그만큼 더 쓴다. 만드는 동안만 하나씩 한다(전송은 겹쳐도 된다).
-_build_lock = threading.Lock()
+BUSY = "백업을 만드는 중입니다. 끝난 뒤에 다시 받아 주세요."
+
+
+class _Lease:
+    """백업 한 건의 자리. take()가 None이면 진행 중인 백업이 있다."""
+
+    STALE = 600.0  # 초. 이만큼 아무 진행이 없으면 끊긴 것으로 보고 다음 요청이 가져간다.
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._holder: object | None = None
+        self._active = 0.0
+
+    def take(self) -> object | None:
+        with self._lock:
+            now = time.monotonic()
+            if self._holder is not None and now - self._active < self.STALE:
+                return None
+            self._holder = object()
+            self._active = now
+            return self._holder
+
+    def touch(self, token: object) -> None:
+        with self._lock:
+            if self._holder is token:
+                self._active = time.monotonic()
+
+    def release(self, token: object) -> None:
+        with self._lock:
+            if self._holder is token:
+                self._holder = None
 
 
 def _snapshot(database_path: Path, target: Path) -> None:
@@ -59,13 +96,13 @@ def _snapshot(database_path: Path, target: Path) -> None:
         raise RuntimeError("백업한 DB 사본이 무결성 검사를 통과하지 못했습니다.")
 
 
-def build_archive(runtime: Runtime) -> tuple[Path, Path]:
-    """zip을 디스크에 만들고 (zip 경로, 지울 작업 폴더)를 돌려준다."""
+def build_archive(runtime: Runtime, progress: Callable[[], None] | None = None) -> tuple[Path, Path]:
+    """zip을 디스크에 만들고 (zip 경로, 지울 작업 폴더)를 돌려준다. progress는 파일 하나를 넣을 때마다 부른다."""
     staging = runtime.data_dir / "tmp"
     staging.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="backup-", dir=staging))
     try:
-        with _build_lock:
+        if True:  # 한 번에 하나는 register()의 _Lease가 지킨다(만들기부터 보내기 끝까지)
             db_copy = work / ARCHIVE_DB_NAME
             _snapshot(runtime.database.path, db_copy)
             with closing(sqlite3.connect(db_copy)) as connection:
@@ -90,6 +127,8 @@ def build_archive(runtime: Runtime) -> tuple[Path, Path]:
                         bundle.write(path, name, compress_type=zipfile.ZIP_STORED)
                     else:
                         missing.append(name)
+                    if progress is not None:
+                        progress()
                 if missing:
                     bundle.writestr(MISSING_LIST, "\n".join(missing) + "\n")
             db_copy.unlink()
@@ -107,13 +146,23 @@ class _ArchiveResponse(StreamingResponse):
     tmp/에 남았다(리눅스는 지운 파일의 디스크 공간이 열린 핸들에 묶여 남는다). 응답의 __call__이 끝나는
     자리(정상·예외·취소 모두)에서 정리한다."""
 
-    def __init__(self, handle: IO[bytes], work: Path, headers: dict[str, str]) -> None:
+    def __init__(
+        self,
+        handle: IO[bytes],
+        work: Path,
+        headers: dict[str, str],
+        on_chunk: Callable[[], None] = lambda: None,
+        on_done: Callable[[], None] = lambda: None,
+    ) -> None:
         self._handle = handle
         self._work = work
+        self._on_chunk = on_chunk
+        self._on_done = on_done
         super().__init__(self._chunks(), media_type="application/zip", headers=headers)
 
     async def _chunks(self) -> AsyncIterator[bytes]:
         while chunk := await run_in_threadpool(self._handle.read, _CHUNK):
+            self._on_chunk()
             yield chunk
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -122,6 +171,7 @@ class _ArchiveResponse(StreamingResponse):
         finally:
             self._handle.close()
             shutil.rmtree(self._work, ignore_errors=True)
+            self._on_done()  # 백업 자리를 푼다(끊겨도 여기를 지난다)
 
 
 def archive_filename() -> str:
@@ -129,22 +179,33 @@ def archive_filename() -> str:
 
 
 def register(app: FastAPI, runtime: Runtime) -> None:
+    lease = _Lease()  # 이 앱에서 백업은 한 번에 하나
+
     @app.get("/api/export/backup")
     def export_backup() -> StreamingResponse:
-        archive, work = build_archive(runtime)
-        size = archive.stat().st_size
-        handle = open(archive, "rb")
+        token = lease.take()
+        if token is None:
+            raise ApiError(409, BUSY)
         try:
-            os.remove(archive)  # 리눅스: 지금 지워도 열린 핸들로 끝까지 읽는다.
-            shutil.rmtree(work, ignore_errors=True)
-        except OSError:
-            pass  # Windows: 응답이 끝나는 자리(_ArchiveResponse.__call__)에서 지운다.
-        return _ArchiveResponse(
-            handle,
-            work,
-            {
-                "Content-Length": str(size),
-                "Content-Disposition": f'attachment; filename="{archive_filename()}"',
-                "Cache-Control": "no-store",
-            },
-        )
+            archive, work = build_archive(runtime, progress=lambda: lease.touch(token))
+            size = archive.stat().st_size
+            handle = open(archive, "rb")
+            try:
+                os.remove(archive)  # 리눅스: 지금 지워도 열린 핸들로 끝까지 읽는다.
+                shutil.rmtree(work, ignore_errors=True)
+            except OSError:
+                pass  # Windows: 응답이 끝나는 자리(_ArchiveResponse.__call__)에서 지운다.
+            return _ArchiveResponse(
+                handle,
+                work,
+                {
+                    "Content-Length": str(size),
+                    "Content-Disposition": f'attachment; filename="{archive_filename()}"',
+                    "Cache-Control": "no-store",
+                },
+                on_chunk=lambda: lease.touch(token),
+                on_done=lambda: lease.release(token),
+            )
+        except BaseException:
+            lease.release(token)
+            raise

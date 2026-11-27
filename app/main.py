@@ -26,6 +26,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from . import collections_api, devices, images, issues, ledger, library
 from . import account, backup, pwa
 from .compression import CompressionMiddleware
+from .setup_code import is_same_machine
 from .config import IMAGE_CACHE_CONTROL, MAX_JSON_BYTES, SESSION_COOKIE, SESSION_SECONDS, WEB_DIR
 from .security import session_cookie
 from .errors import ApiError, install_error_handlers
@@ -170,12 +171,14 @@ def create_app(
 
     @app.get("/api/auth/status")
     def auth_status(request: Request) -> JSONResponse:
-        return JSONResponse(runtime.auth.status(request.cookies.get(SESSION_COOKIE)))
+        same = is_same_machine(request.client.host if request.client else None, request.headers)
+        return JSONResponse(runtime.auth.status(request.cookies.get(SESSION_COOKIE), same))
 
     @app.post("/api/auth/setup")
     async def auth_setup(request: Request) -> JSONResponse:
         payload = await _read_json(request)
-        username, token = await run_in_threadpool(runtime.auth.setup, payload)
+        same = is_same_machine(request.client.host if request.client else None, request.headers)
+        username, token = await run_in_threadpool(runtime.auth.setup, payload, same)
         return session_response(username, token)
 
     @app.post("/api/auth/login")

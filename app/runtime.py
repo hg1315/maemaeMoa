@@ -15,6 +15,7 @@ from .devices import DeviceStore
 from .issues import IssueStore
 from .ocr import EngineStatus
 from .security import LoginLimiter
+from .setup_code import SetupCode
 from .uploads import UploadService
 
 DATABASE_NAME = "moa.sqlite3"
@@ -33,12 +34,17 @@ class Runtime:
         self._env_dir = config.env_data_dir() if data_dir is None else None
         self._secure_cookie = config.env_flag(config.ENV_SECURE_COOKIE)
         self._allowed_origins = config.env_allowed_origins()
+        self._allowed_hosts = config.env_allowed_hosts()
         self._ocr_mode = config.env_text(config.ENV_OCR)
         self._recognizer = recognizer
         self._sync_analysis = sync_analysis
         self._init_lock = threading.Lock()
         self.ready = False
-        self.limiter = LoginLimiter(config.LOGIN_FAILURE_LIMIT, config.LOGIN_FAILURE_WINDOW)
+        self.limiter = LoginLimiter(
+            config.LOGIN_FAILURE_LIMIT, config.LOGIN_FAILURE_WINDOW, config.LOGIN_GLOBAL_FAILURE_LIMIT
+        )
+        # 첫 계정 설정 코드(계정이 없을 때만 쓰인다). 프로세스마다 새로 만든다.
+        self.setup_code = SetupCode()
         # 앱 버전과 커밋은 서버를 시작할 때 한 번 읽는다(파일만 읽고 아무것도 만들지 않는다).
         self.app_version = version.read_version()
         self.app_commit = version.find_commit()
@@ -57,6 +63,10 @@ class Runtime:
     @property
     def allowed_origins(self) -> frozenset[str]:
         return self._allowed_origins | config.env_allowed_origins()
+
+    @property
+    def allowed_hosts(self) -> frozenset[str]:
+        return self._allowed_hosts | config.env_allowed_hosts()
 
     def _root(self) -> Path:
         return self._explicit_dir or self._env_dir or config.env_data_dir() or config.DEFAULT_DATA_DIR
@@ -96,13 +106,15 @@ class Runtime:
             uploads.set_analysis_state(analyzer.initial_state)
             self.data_dir = root
             self.database = database
-            self.auth = AuthService(database, self.limiter)
+            self.auth = AuthService(database, self.limiter, self.setup_code)
             self.uploads = uploads
             self.analyzer = analyzer
             self.issues = IssueStore(database, root, self.app_version, self.app_commit)
             self.devices = DeviceStore(database)
             # 재시작 전에 대기 중이던 사진을 다시 처리한다(동기 모드면 여기서 끝낸다).
             analyzer.recover()
+            if not self.auth.has_owner():
+                self.setup_code.announce()
             self.ready = True
 
     def resume(self) -> None:
@@ -111,6 +123,9 @@ class Runtime:
             self.analyzer.start()
         elif self.has_database():
             self.ensure_ready()
+        else:
+            # 데이터가 없으면 계정도 없다. 폴더를 만들지 않고 설정 코드만 찍어 둔다.
+            self.setup_code.announce()
 
     def shutdown(self) -> None:
         if self.ready:
