@@ -2,7 +2,8 @@
 
     python -m uvicorn app.main:app --host 127.0.0.1 --port 8765
 
-`create_app(data_dir)`은 호출할 때마다 서로 독립된 앱을 만든다. 데이터 폴더는 첫 API 요청 때 만든다.
+`create_app(data_dir, ocr=None, sync_analysis=False)`은 호출할 때마다 서로 독립된 앱을 만든다.
+데이터 폴더는 첫 API 요청 때 만든다(이미 데이터가 있으면 서버 시작 때 열어 대기 중인 인식을 이어서 한다).
 """
 
 from __future__ import annotations
@@ -10,7 +11,8 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -126,9 +128,26 @@ def _static_file(request: Request, relative: str) -> Response:
     return Response(content, media_type=media_type, headers=headers)
 
 
-def create_app(data_dir: str | os.PathLike[str] | None = None) -> FastAPI:
-    runtime = Runtime(data_dir)
-    app = FastAPI(title="매매모아", docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
+def create_app(
+    data_dir: str | os.PathLike[str] | None = None,
+    ocr: Callable[[Path], str] | None = None,
+    sync_analysis: bool = False,
+) -> FastAPI:
+    """`ocr`: 테스트용 인식기 주입(Tesseract 대신 쓴다). `sync_analysis`: 응답 전에 인식을 끝낸다(테스트용)."""
+    runtime = Runtime(data_dir, recognizer=ocr, sync_analysis=sync_analysis)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        # 재시작 전에 대기 중이던 사진을 이어서 처리한다. 데이터가 없으면 폴더를 만들지 않는다.
+        await run_in_threadpool(runtime.resume)
+        try:
+            yield
+        finally:
+            await run_in_threadpool(runtime.shutdown)
+
+    app = FastAPI(
+        title="매매모아", docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False, lifespan=lifespan
+    )
     app.state.runtime = runtime
     install_error_handlers(app)
     app.add_middleware(GuardMiddleware, runtime=runtime)
@@ -195,10 +214,12 @@ def create_app(data_dir: str | os.PathLike[str] | None = None) -> FastAPI:
                     if not isinstance(value, str):
                         raise invalid("metadata는 JSON 문자열로 보내 주세요.")
                     metadata = value
-            result = await run_in_threadpool(runtime.uploads.store, uploads, metadata)
+            new_ids, duplicate_ids = await run_in_threadpool(runtime.uploads.store, uploads, metadata)
         finally:
             await form.close()
-        return JSONResponse(result)
+        # 기본은 백그라운드 작업자를 깨우기만 한다. 동기 모드면 여기서 인식을 끝낸다.
+        await run_in_threadpool(runtime.analyzer.after_upload, new_ids)
+        return JSONResponse(await run_in_threadpool(runtime.uploads.render, new_ids, duplicate_ids))
 
     @app.get("/api/assets/{asset_id}")
     def get_asset(asset_id: str) -> JSONResponse:
@@ -270,6 +291,28 @@ def create_app(data_dir: str | os.PathLike[str] | None = None) -> FastAPI:
             raise ApiError(404, "원본 파일을 찾을 수 없습니다.") from None
         # 원본은 최대 15MB라 메모리에 올리지 않고 흘려보낸다.
         return StreamingResponse(_stream_file(path), media_type=images.MEDIA_TYPES[image_format], headers=headers)
+
+    # ── 자동 인식 ────────────────────────────────────────────────────
+
+    @app.post("/api/assets/{asset_id}/analyze")
+    def analyze_asset(asset_id: str) -> JSONResponse:
+        with runtime.database.read() as connection:
+            if library.find_file(connection, asset_id) is None:
+                raise ApiError(404, _NOT_FOUND)
+        if not runtime.analyzer.enabled:
+            reason = runtime.analyzer.reason or "인식 엔진이 준비되지 않았습니다."
+            raise ApiError(409, f"자동 인식을 쓸 수 없습니다. {reason}")
+        if not runtime.analyzer.request(asset_id):
+            raise ApiError(404, _NOT_FOUND)
+        with runtime.database.read() as connection:
+            asset = library.get_asset(connection, asset_id)
+        if asset is None:
+            raise ApiError(404, _NOT_FOUND)
+        return JSONResponse(asset)
+
+    @app.get("/api/analysis/status")
+    def analysis_status() -> JSONResponse:
+        return JSONResponse(runtime.analyzer.status())
 
     # ── 모아 보기 ────────────────────────────────────────────────────
 

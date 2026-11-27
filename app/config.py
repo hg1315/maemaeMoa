@@ -9,9 +9,21 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = BASE_DIR / "web"
 DEFAULT_DATA_DIR = BASE_DIR / "data"
 
+NAMES_FILE = Path(__file__).resolve().parent / "data" / "krx_names.tsv"
+REPO_TESSDATA_DIR = BASE_DIR / ".tools" / "tessdata"
+
 ENV_DATA_DIR = "MOA_DATA_DIR"
 ENV_SECURE_COOKIE = "MOA_SECURE_COOKIE"
 ENV_ALLOWED_ORIGINS = "MOA_ALLOWED_ORIGINS"
+ENV_OCR = "MOA_OCR"
+ENV_TESSERACT_CMD = "MOA_TESSERACT_CMD"
+ENV_TESSDATA_DIR = "MOA_TESSDATA_DIR"
+ENV_OCR_LANG = "MOA_OCR_LANG"
+
+DEFAULT_OCR_LANG = "kor+eng"
+OCR_MAX_EDGE = 2600
+OCR_TIMEOUT_SECONDS = 60
+MAX_TEXT_LENGTH = 20000
 
 SESSION_COOKIE = "moa_session"
 SESSION_SECONDS = 14 * 24 * 60 * 60
@@ -45,6 +57,16 @@ def normalize_origin(origin: str) -> str:
 def env_allowed_origins() -> frozenset[str]:
     raw = os.environ.get(ENV_ALLOWED_ORIGINS, "")
     return frozenset(filter(None, (normalize_origin(part) for part in raw.split(","))))
+
+
+def env_text(name: str) -> str | None:
+    value = os.environ.get(name, "").strip()
+    return value or None
+
+
+def ocr_switched_off(value: str | None) -> bool:
+    """MOA_OCR 값. off·0·false·no만 끈다. 비었거나 그 밖의 값은 auto다."""
+    return (value or "").strip().lower() in {"off", "0", "false", "no"}
 
 
 def env_data_dir() -> Path | None:

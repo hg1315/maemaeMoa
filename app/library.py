@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from .metadata import SEARCH_SEPARATOR, AssetQuery, fold, search_part
+from .metadata import SEARCH_SEPARATOR, AssetQuery, name_key, search_part
 
 # 표 이름과 열 이름은 이 상수에서만 온다. 사용자 값은 항상 ? 로 바인딩한다.
 _NAME_TABLES = {
@@ -17,12 +18,41 @@ _SCALAR_FIELDS = ("title", "kind", "side", "status", "note", "text")
 
 _LATEST_DATE = "(SELECT MAX(d.date) FROM asset_dates d WHERE d.asset_seq = a.seq)"
 
+# side=buy는 buy와 both, side=sell은 sell과 both를 찾는다.
+_SIDE_MATCHES = {"buy": ("buy", "both"), "sell": ("sell", "both"), "both": ("both",), "none": ("none",)}
+# analysis=pending은 running도 찾는다.
+_ANALYSIS_MATCHES = {
+    "pending": ("pending", "running"),
+    "done": ("done",),
+    "failed": ("failed",),
+    "skipped": ("skipped",),
+}
+
+# 자동 인식이 채울 수 있는 필드(계약의 applied 순서).
+AUTO_FIELDS = ("dates", "instruments", "kind", "side", "text")
+
 
 def _placeholders(count: int) -> str:
     return ", ".join("?" * count)
 
 
-def _asset_json(row: sqlite3.Row, dates: list[str], instruments: list[str], tags: list[str]) -> dict[str, Any]:
+def _analysis_json(row: sqlite3.Row | None) -> dict[str, Any]:
+    if row is None:
+        # 인식 상태 행이 없는 사진은 없어야 하지만, 있더라도 화면이 깨지지 않게 건너뜀으로 보인다.
+        return {"state": "skipped", "engine": None, "analyzed_at": None, "error": None, "applied": [], "suggested": None}
+    return {
+        "state": row["state"],
+        "engine": row["engine"],
+        "analyzed_at": row["analyzed_at"],
+        "error": row["error"],
+        "applied": json.loads(row["applied"]),
+        "suggested": json.loads(row["suggested"]) if row["suggested"] else None,
+    }
+
+
+def _asset_json(
+    row: sqlite3.Row, dates: list[str], instruments: list[str], tags: list[str], analysis: sqlite3.Row | None
+) -> dict[str, Any]:
     asset_id = row["id"]
     return {
         "id": asset_id,
@@ -43,11 +73,12 @@ def _asset_json(row: sqlite3.Row, dates: list[str], instruments: list[str], tags
         "size": row["size"],
         "thumbnail_url": f"/api/assets/{asset_id}/thumbnail",
         "original_url": f"/api/assets/{asset_id}/original",
+        "analysis": _analysis_json(analysis),
     }
 
 
 def _hydrate(connection: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> list[dict[str, Any]]:
-    """사진 행에 날짜·종목·태그를 붙인다. 사진 수와 무관하게 쿼리 3번."""
+    """사진 행에 날짜·종목·태그·인식 상태를 붙인다. 사진 수와 무관하게 쿼리 4번."""
     if not rows:
         return []
     seqs = [row["seq"] for row in rows]
@@ -67,8 +98,18 @@ def _hydrate(connection: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> lis
         ):
             grouped[seq].append(name)
         names[field] = grouped
+    analyses = {
+        row["asset_seq"]: row
+        for row in connection.execute(f"SELECT * FROM asset_analysis WHERE asset_seq IN ({marks})", seqs)
+    }
     return [
-        _asset_json(row, dates[row["seq"]], names["instruments"][row["seq"]], names["tags"][row["seq"]])
+        _asset_json(
+            row,
+            dates[row["seq"]],
+            names["instruments"][row["seq"]],
+            names["tags"][row["seq"]],
+            analyses.get(row["seq"]),
+        )
         for row in rows
     ]
 
@@ -110,8 +151,8 @@ def _replace_names(connection: sqlite3.Connection, field: str, seq: int, names: 
     table, link, column = _NAME_TABLES[field]
     ids: list[int] = []
     for name in names:
-        key = fold(name)
-        # 대소문자만 다른 이름이 이미 있으면 먼저 저장된 표기에 연결한다.
+        key = name_key(name)
+        # 대소문자나 공백만 다른 이름이 이미 있으면 먼저 저장된 표기에 연결한다.
         row = connection.execute(f"SELECT id FROM {table} WHERE name_key = ?", (key,)).fetchone()
         if row is None:
             cursor = connection.execute(f"INSERT INTO {table} (name, name_key) VALUES (?, ?)", (name, key))
@@ -132,15 +173,16 @@ def _drop_unused_names(connection: sqlite3.Connection, field: str) -> None:
     connection.execute(f"DELETE FROM {table} WHERE id NOT IN (SELECT {column} FROM {link})")
 
 
-def _refresh_search(connection: sqlite3.Connection, seq: int) -> None:
+def refresh_search(connection: sqlite3.Connection, seq: int) -> None:
     """q 검색 대상(파일명·제목·메모·본문·종목·태그)을 접어서 한 열에 모아 둔다."""
     row = connection.execute("SELECT filename, title, note, text FROM assets WHERE seq = ?", (seq,)).fetchone()
     parts = [search_part(row["filename"]), search_part(row["title"]), search_part(row["note"]), search_part(row["text"])]
     for table, link, column in _NAME_TABLES.values():
+        # 이름 키는 공백을 지우므로, q 부분 일치에는 보이는 표기를 접어서 쓴다.
         parts.extend(
-            key
-            for (key,) in connection.execute(
-                f"SELECT n.name_key FROM {link} l JOIN {table} n ON n.id = l.{column} "
+            search_part(name)
+            for (name,) in connection.execute(
+                f"SELECT n.name FROM {link} l JOIN {table} n ON n.id = l.{column} "
                 "WHERE l.asset_seq = ? ORDER BY l.position",
                 (seq,),
             )
@@ -162,15 +204,44 @@ def apply_changes(connection: sqlite3.Connection, seq: int, changes: dict[str, A
     for field in _NAME_TABLES:
         if field in changes:
             _replace_names(connection, field, seq, changes[field])
-    _refresh_search(connection, seq)
+    refresh_search(connection, seq)
 
 
 def update_asset(connection: sqlite3.Connection, asset_id: str, changes: dict[str, Any]) -> dict[str, Any] | None:
+    """사용자의 PATCH. 사용자가 보낸 필드는 자동 반영 표시(applied)에서 뺀다."""
     row = connection.execute("SELECT seq FROM assets WHERE id = ?", (asset_id,)).fetchone()
     if row is None:
         return None
     apply_changes(connection, row["seq"], changes)
+    analysis = connection.execute("SELECT applied FROM asset_analysis WHERE asset_seq = ?", (row["seq"],)).fetchone()
+    if analysis is not None:
+        applied = json.loads(analysis["applied"])
+        remaining = [field for field in applied if field not in changes]
+        if remaining != applied:
+            connection.execute(
+                "UPDATE asset_analysis SET applied = ? WHERE asset_seq = ?", (json.dumps(remaining), row["seq"])
+            )
     return get_asset(connection, asset_id)
+
+
+def current_values(connection: sqlite3.Connection, seq: int) -> dict[str, Any]:
+    """자동 인식이 채울 수 있는 필드의 지금 값."""
+    row = connection.execute("SELECT kind, side, text FROM assets WHERE seq = ?", (seq,)).fetchone()
+    values: dict[str, Any] = {"kind": row["kind"], "side": row["side"], "text": row["text"]}
+    values["dates"] = [day for (day,) in connection.execute(
+        "SELECT date FROM asset_dates WHERE asset_seq = ? ORDER BY date", (seq,)
+    )]
+    table, link, column = _NAME_TABLES["instruments"]
+    values["instruments"] = [name for (name,) in connection.execute(
+        f"SELECT n.name FROM {link} l JOIN {table} n ON n.id = l.{column} WHERE l.asset_seq = ? ORDER BY l.position",
+        (seq,),
+    )]
+    return values
+
+
+def instrument_names(connection: sqlite3.Connection) -> list[str]:
+    """DB에 있는 종목 이름(먼저 저장된 것부터)."""
+    return [name for (name,) in connection.execute("SELECT name FROM instruments ORDER BY id")]
 
 
 def delete_asset(connection: sqlite3.Connection, asset_id: str) -> sqlite3.Row | None:
@@ -227,13 +298,21 @@ def search_assets(connection: sqlite3.Connection, query: AssetQuery) -> tuple[li
         where.append("a.kind = ?")
         values.append(query.kind)
     if query.side is not None:
-        where.append("a.side = ?")
-        values.append(query.side)
+        sides = _SIDE_MATCHES[query.side]
+        where.append(f"a.side IN ({_placeholders(len(sides))})")
+        values.extend(sides)
     if query.status == "undated":
         where.append("NOT EXISTS (SELECT 1 FROM asset_dates d WHERE d.asset_seq = a.seq)")
     elif query.status is not None:
         where.append("a.status = ?")
         values.append(query.status)
+    if query.analysis is not None:
+        states = _ANALYSIS_MATCHES[query.analysis]
+        where.append(
+            "EXISTS (SELECT 1 FROM asset_analysis x WHERE x.asset_seq = a.seq "
+            f"AND x.state IN ({_placeholders(len(states))}))"
+        )
+        values.extend(states)
 
     condition = f" WHERE {' AND '.join(where)}" if where else ""
     total = connection.execute(f"SELECT COUNT(*) FROM assets a{condition}", values).fetchone()[0]

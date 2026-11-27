@@ -7,20 +7,33 @@ import shutil
 import threading
 from pathlib import Path
 
-from . import config, ledger
+from . import config, ledger, ocr
+from .analysis import Analyzer, Recognizer
 from .auth import AuthService
 from .database import Database
+from .ocr import EngineStatus
 from .security import LoginLimiter
 from .uploads import UploadService
 
+DATABASE_NAME = "moa.sqlite3"
+INJECTED_ENGINE = "사용자 지정 인식기"
+
 
 class Runtime:
-    def __init__(self, data_dir: str | os.PathLike[str] | None = None) -> None:
+    def __init__(
+        self,
+        data_dir: str | os.PathLike[str] | None = None,
+        recognizer: Recognizer | None = None,
+        sync_analysis: bool = False,
+    ) -> None:
         self._explicit_dir = Path(data_dir).expanduser().absolute() if data_dir is not None else None
         # 환경 변수는 앱을 만들 때와 요청을 처리할 때 어느 쪽에 설정되어 있어도 인정한다.
         self._env_dir = config.env_data_dir() if data_dir is None else None
         self._secure_cookie = config.env_flag(config.ENV_SECURE_COOKIE)
         self._allowed_origins = config.env_allowed_origins()
+        self._ocr_mode = config.env_text(config.ENV_OCR)
+        self._recognizer = recognizer
+        self._sync_analysis = sync_analysis
         self._init_lock = threading.Lock()
         self.ready = False
         self.limiter = LoginLimiter(config.LOGIN_FAILURE_LIMIT, config.LOGIN_FAILURE_WINDOW)
@@ -28,6 +41,7 @@ class Runtime:
         self.database: Database
         self.auth: AuthService
         self.uploads: UploadService
+        self.analyzer: Analyzer
 
     @property
     def secure_cookie(self) -> bool:
@@ -37,13 +51,28 @@ class Runtime:
     def allowed_origins(self) -> frozenset[str]:
         return self._allowed_origins | config.env_allowed_origins()
 
+    def _root(self) -> Path:
+        return self._explicit_dir or self._env_dir or config.env_data_dir() or config.DEFAULT_DATA_DIR
+
+    def has_database(self) -> bool:
+        """폴더를 만들지 않고, 이어서 처리할 데이터가 이미 있는지만 본다."""
+        return (self._root() / DATABASE_NAME).is_file()
+
+    def _engine(self) -> tuple[Recognizer | None, EngineStatus]:
+        if self._recognizer is not None:
+            # 주입한 인식기는 MOA_OCR보다 앞선다(테스트가 전역으로 off를 두고 인식 테스트만 주입한다).
+            return self._recognizer, EngineStatus(True, INJECTED_ENGINE, None)
+        if config.ocr_switched_off(self._ocr_mode or config.env_text(config.ENV_OCR)):
+            return None, EngineStatus(False, None, "자동 인식이 꺼져 있습니다(MOA_OCR=off).")
+        return ocr.probe()
+
     def ensure_ready(self) -> None:
         if self.ready:
             return
         with self._init_lock:
             if self.ready:
                 return
-            root = self._explicit_dir or self._env_dir or config.env_data_dir() or config.DEFAULT_DATA_DIR
+            root = self._root()
             originals, thumbnails, staging = root / "originals", root / "thumbnails", root / "tmp"
             for folder in (root, originals, thumbnails):
                 folder.mkdir(parents=True, exist_ok=True)
@@ -51,11 +80,29 @@ class Runtime:
             shutil.rmtree(staging, ignore_errors=True)
             staging.mkdir(parents=True, exist_ok=True)
 
-            database = Database(root / "moa.sqlite3")
+            database = Database(root / DATABASE_NAME)
             database.initialize()
             ledger.initialize(database)
+            recognizer, status = self._engine()
+            uploads = UploadService(database, originals, thumbnails, staging)
+            analyzer = Analyzer(database, uploads.original_path, recognizer, status, sync=self._sync_analysis)
+            uploads.set_analysis_state(analyzer.initial_state)
             self.data_dir = root
             self.database = database
             self.auth = AuthService(database, self.limiter)
-            self.uploads = UploadService(database, originals, thumbnails, staging)
+            self.uploads = uploads
+            self.analyzer = analyzer
+            # 재시작 전에 대기 중이던 사진을 다시 처리한다(동기 모드면 여기서 끝낸다).
+            analyzer.recover()
             self.ready = True
+
+    def resume(self) -> None:
+        """lifespan 시작. 이어서 처리할 데이터가 있을 때만 준비한다(빈 폴더를 만들지 않는다)."""
+        if self.ready:
+            self.analyzer.start()
+        elif self.has_database():
+            self.ensure_ready()
+
+    def shutdown(self) -> None:
+        if self.ready:
+            self.analyzer.stop()

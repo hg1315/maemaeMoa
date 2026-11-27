@@ -14,10 +14,11 @@ from .errors import ApiError
 
 EDITABLE_FIELDS = ("title", "dates", "instruments", "tags", "kind", "side", "status", "note", "text")
 KINDS = ("trade", "holdings", "profit", "memo", "other")
-SIDES = ("buy", "sell", "none")
+SIDES = ("buy", "sell", "both", "none")
 STATUSES = ("needs_review", "confirmed")
 STATUS_FILTERS = (*STATUSES, "undated")
 DATE_BASES = ("record", "upload")
+ANALYSIS_FILTERS = ("pending", "done", "failed", "skipped")
 
 TEXT_LIMITS = {"title": 200, "note": 5000, "text": 20000}
 ENUMS = {"kind": KINDS, "side": SIDES, "status": STATUSES}
@@ -61,8 +62,13 @@ def is_storable(value: str) -> bool:
 
 
 def fold(value: str) -> str:
-    """대소문자 무시 비교용 키."""
+    """대소문자 무시 비교용 문자열(q 검색용, 공백은 남긴다)."""
     return unicodedata.normalize("NFC", value).casefold()
+
+
+def name_key(value: str) -> str:
+    """종목·태그가 같은 것인지 가리는 키: NFC, 대소문자 무시, 모든 공백 제거."""
+    return "".join(fold(value).split())
 
 
 def normalize_name(value: str) -> str:
@@ -131,7 +137,7 @@ def _parse_names(value: Any, field: str) -> list[str]:
             continue
         if len(name) > MAX_NAME_LENGTH:
             raise invalid(f"{label} 이름은 {MAX_NAME_LENGTH}자까지 입력할 수 있습니다.")
-        names.setdefault(fold(name), name)
+        names.setdefault(name_key(name), name)
     if len(names) > MAX_NAMES:
         raise invalid(f"{label}은(는) 사진 한 장에 {MAX_NAMES}개까지 넣을 수 있습니다.")
     return list(names.values())
@@ -169,6 +175,7 @@ class AssetQuery:
     kind: str | None
     side: str | None
     status: str | None
+    analysis: str | None
     limit: int
     offset: int
 
@@ -206,7 +213,7 @@ def _name_key(params: Mapping[str, str], name: str) -> str | None:
     value = _given(params, name)
     if value is None:
         return None
-    return fold(normalize_name(value)) or None
+    return name_key(value) or None
 
 
 def parse_asset_query(params: Mapping[str, str]) -> AssetQuery:
@@ -232,6 +239,7 @@ def parse_asset_query(params: Mapping[str, str]) -> AssetQuery:
         kind=_choice(params, "kind", KINDS, "자료 유형"),
         side=_choice(params, "side", SIDES, "매수·매도 구분"),
         status=_choice(params, "status", STATUS_FILTERS, "확인 상태"),
+        analysis=_choice(params, "analysis", ANALYSIS_FILTERS, "자동 인식 상태"),
         limit=_integer(params, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT, "limit"),
         offset=min(_integer(params, "offset", 0, 0, None, "offset"), _SQLITE_MAX_OFFSET),
     )

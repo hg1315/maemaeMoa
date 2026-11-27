@@ -9,6 +9,7 @@ import os
 import shutil
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -61,13 +62,25 @@ def _label(index: int, filename: str) -> str:
 
 
 class UploadService:
-    def __init__(self, database: Database, originals: Path, thumbnails: Path, staging: Path) -> None:
+    def __init__(
+        self,
+        database: Database,
+        originals: Path,
+        thumbnails: Path,
+        staging: Path,
+        analysis_state: Callable[[], str] = lambda: "skipped",
+    ) -> None:
         self._database = database
         self._originals = originals
         self._thumbnails = thumbnails
         self._staging = staging
+        # 새 사진의 자동 인식 첫 상태(pending, 인식을 쓸 수 없으면 skipped).
+        self._analysis_state = analysis_state
         # 한 번에 한 배치만 디코딩한다. RAM 2GB 장비에서 큰 이미지 여러 장이 겹치지 않게 한다.
         self._lock = threading.Lock()
+
+    def set_analysis_state(self, analysis_state: Callable[[], str]) -> None:
+        self._analysis_state = analysis_state
 
     def original_path(self, asset_id: str, image_format: str) -> Path:
         return self._originals / f"{asset_id}.{images.EXTENSIONS[image_format]}"
@@ -75,7 +88,8 @@ class UploadService:
     def thumbnail_path(self, asset_id: str) -> Path:
         return self._thumbnails / f"{asset_id}.webp"
 
-    def store(self, uploads: list[UploadFile], metadata: str | None) -> dict[str, Any]:
+    def store(self, uploads: list[UploadFile], metadata: str | None) -> tuple[list[str], list[str]]:
+        """(새로 만든 사진 id, 이미 있던 사진 id). 올린 파일 하나마다 둘 중 한 곳에 한 번씩 나온다."""
         if not uploads:
             raise invalid("올릴 사진 파일을 한 개 이상 선택해 주세요.")
         if len(uploads) > MAX_FILES:
@@ -123,7 +137,9 @@ class UploadService:
                 f"{_label(index, filename)}은 지원하지 않는 이미지입니다. JPEG, PNG, WebP 파일만 올릴 수 있습니다.",
             ) from None
 
-    def _store_batch(self, uploads: list[UploadFile], filenames: list[str], changes: dict[str, Any]) -> dict[str, Any]:
+    def _store_batch(
+        self, uploads: list[UploadFile], filenames: list[str], changes: dict[str, Any]
+    ) -> tuple[list[str], list[str]]:
         batch_dir = self._staging / uuid.uuid4().hex
         batch_dir.mkdir(parents=True)
         try:
@@ -167,7 +183,6 @@ class UploadService:
         finally:
             shutil.rmtree(batch_dir, ignore_errors=True)
 
-        # 올린 파일 하나마다 items 또는 duplicates 중 한 곳에 한 번씩 나온다.
         new_ids: list[str] = []
         duplicate_ids: list[str] = []
         reported: set[str] = set()
@@ -177,6 +192,9 @@ class UploadService:
                 new_ids.append(created[digest])
             else:
                 duplicate_ids.append(created.get(digest) or existing[digest])
+        return new_ids, duplicate_ids
+
+    def render(self, new_ids: list[str], duplicate_ids: list[str]) -> dict[str, Any]:
         with self._database.read() as connection:
             assets = library.assets_by_id(connection, {*new_ids, *duplicate_ids})
         return {
@@ -193,6 +211,7 @@ class UploadService:
         upload_date = now.astimezone(SEOUL).date().isoformat()
         created: dict[str, str] = {}
         placed: list[Path] = []
+        state = self._analysis_state()
         try:
             with self._database.write() as connection:
                 for digest, item in staged.items():
@@ -203,6 +222,11 @@ class UploadService:
                     record = {**item.record, "uploaded_at": uploaded_at, "upload_date": upload_date}
                     seq = library.insert_asset(connection, record)
                     library.apply_changes(connection, seq, changes)
+                    connection.execute(
+                        "INSERT INTO asset_analysis (asset_seq, state, queued_seq) "
+                        "VALUES (?, ?, (SELECT COALESCE(MAX(queued_seq), 0) + 1 FROM asset_analysis))",
+                        (seq, state),
+                    )
                     for source, target in (
                         (item.original, self.original_path(record["id"], record["format"])),
                         (item.thumbnail, self.thumbnail_path(record["id"])),
