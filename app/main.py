@@ -25,6 +25,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from . import collections_api, images, issues, ledger, library
 from . import account, backup, pwa
+from .compression import CompressionMiddleware
 from .config import IMAGE_CACHE_CONTROL, MAX_JSON_BYTES, SESSION_COOKIE, SESSION_SECONDS, WEB_DIR
 from .errors import ApiError, install_error_handlers
 from .guard import SESSION_SCOPE_KEY, GuardMiddleware
@@ -161,6 +162,8 @@ def create_app(
     app.state.runtime = runtime
     install_error_handlers(app)
     app.add_middleware(GuardMiddleware, runtime=runtime)
+    # 나중에 더한 미들웨어가 바깥이다. 압축은 Guard가 붙인 헤더와 오류 응답까지 본 뒤에 한다.
+    app.add_middleware(CompressionMiddleware)
 
     def session_response(username: str, token: str) -> JSONResponse:
         response = JSONResponse({"username": username})
