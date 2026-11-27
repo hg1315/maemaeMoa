@@ -1,4 +1,4 @@
-"""자동 인식(로컬 OCR) 계약 테스트. 기준: docs/api-contract.md "자동 인식 (로컬 OCR)".
+﻿"""자동 인식(로컬 OCR) 계약 테스트. 기준: docs/api-contract.md "자동 인식 (로컬 OCR)".
 
 대부분은 create_app(data_dir, ocr=가짜, sync_analysis=True)로 돌린다. 가짜 OCR이 돌려주는 글자에는
 실제 금액·계좌를 쓰지 않는다. 실제 Tesseract 테스트는 엔진과 한국어 데이터가 있을 때만 돈다.
@@ -31,6 +31,8 @@ from moa_testkit import (  # noqa: E402
 )
 
 POLL_SECONDS = 30
+# 계약: unrecognized(skipped·failed 사진 수)가 더해졌다(B8 한 번에 인식 실행)
+STATUS_KEYS = {"enabled", "engine", "pending", "reason", "unrecognized"}
 TRADE_TEXT = "체결 내역\n2024.03.05 매수\n삼성전자"
 
 
@@ -144,7 +146,7 @@ class StateTests(AnalysisCase):
         self.assertEqual(response.status_code, 200, response.text[:300])
         self.assert_no_store(response)
         body = response.json()
-        self.assertEqual(set(body), {"enabled", "engine", "pending", "reason"})
+        self.assertEqual(set(body), STATUS_KEYS)
         self.assertIs(body["enabled"], True)
         self.assertIsNone(body["reason"])
         self.assertIs(type(body["pending"]), int)
@@ -209,7 +211,7 @@ class OcrOffTests(MoaTestCase):
 
     def test_status_endpoint_explains_why(self):
         body = self.get_json("/api/analysis/status")
-        self.assertEqual(set(body), {"enabled", "engine", "pending", "reason"})
+        self.assertEqual(set(body), STATUS_KEYS)
         self.assertIs(body["enabled"], False)
         self.assertIsNone(body["engine"])
         self.assertEqual(body["pending"], 0)
