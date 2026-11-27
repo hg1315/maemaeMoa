@@ -443,7 +443,7 @@ class KindSideRuleTests(AnalysisCase):
         ("매매손익 화면", "매매손익 합계", "profit", "none"),
         ("잔고 화면", "잔고\n평가금액", "holdings", "none"),
         ("보유 화면", "보유 종목", "holdings", "none"),
-        ("보유 화면의 매수 낱말", "보유\n매수", "holdings", "none"),
+        # "보유\n매수"처럼 보유 낱말과 매수 낱말이 함께 있을 때의 우선순위는 계약에 없다(R5 C-3). 검사하지 않는다.
         ("체결 매수", "체결 내역\n매수", "trade", "buy"),
         ("거래내역 매도", "거래내역\n매도", "trade", "sell"),
         ("매수·매도가 함께", "체결\n매수\n매도", "trade", "both"),  # 계약 5f50bb0

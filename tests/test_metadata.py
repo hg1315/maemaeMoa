@@ -366,9 +366,11 @@ class NameNormalizationTests(MoaTestCase):
                 self.assertEqual(uploaded[field], [first])
                 self.assertIn((first, len(variants) + 2), self.names(endpoint))
                 names = [name for name, _ in self.names(endpoint)]
+                self.assertEqual(names.count(first), 1)
                 for variant in variants:
-                    if variant.strip() != first:
-                        self.assertNotIn(" ".join(variant.split()), names, "공백만 다른 이름이 따로 생겼습니다.")
+                    collapsed = " ".join(variant.split())   # 연속 공백만 줄인 표기
+                    if collapsed != first:
+                        self.assertNotIn(collapsed, names, "공백만 다른 이름이 따로 생겼습니다.")
 
     def test_thirty_names_are_allowed_and_thirty_one_are_not(self):
         names = distinct_names(31)

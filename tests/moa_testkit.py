@@ -419,6 +419,8 @@ FEATURES = {
     "trades_import": "거래 CSV 가져오기(L2)가 main에 없다: POST /api/import/trades",
     "backup": "전체 백업(B5)이 main에 없다: GET /api/export/backup",
     "password": "비밀번호 변경(B5)이 main에 없다: POST /api/auth/password",
+    "trade_error_field": "거래 422 본문의 field(계약 68037aa)가 main에 없다",
+    "skipped_rows": "analysis.suggested.skipped_rows(계약 68037aa)가 main에 없다",
 }
 _ROUTE_FEATURES = {
     "trade_tag_list": ("GET", "/api/trades/tags"),
@@ -461,9 +463,30 @@ def _probe_features():
             trade = client.post("/api/trades", json={"date": "2026-01-02", "side": "buy"})
             if trade.status_code == 200 and "tags" in trade.json():
                 found.add("trade_tags")
+            invalid = client.post("/api/trades", json={"date": "2026-01-02", "side": "buy", "quantity": 0})
+            if invalid.status_code == 422 and "field" in invalid.json():
+                found.add("trade_error_field")
     finally:
         server.close()
         shutil.rmtree(root, True)
+    if "analysis" in found:
+        # 제안값의 키는 인식이 끝난 사진에서만 보인다. 가짜 ocr로 한 장 인식해 본다.
+        previous = os.environ.get("MOA_OCR")
+        os.environ["MOA_OCR"] = "auto"
+        root = Path(tempfile.mkdtemp(prefix="probe-", dir=SESSION_TMP))
+        server = Server(root / "data", ocr=lambda path: "체결 내역\n매수", sync_analysis=True)
+        try:
+            client = server.client
+            client.post("/api/auth/setup", json={"username": "probe-owner", "password": "probe-passphrase"})
+            response = client.post("/api/assets", files=[("files", ("p.png", png_bytes(), "image/png"))])
+            if response.status_code == 200 and response.json()["items"]:
+                suggested = response.json()["items"][0].get("analysis", {}).get("suggested") or {}
+                if "skipped_rows" in suggested:
+                    found.add("skipped_rows")
+        finally:
+            server.close()
+            shutil.rmtree(root, True)
+            _restore_env("MOA_OCR", previous)
     return frozenset(found)
 
 
@@ -484,6 +507,20 @@ def has_feature(name):
 def detected_features():
     has_feature("analysis")
     return sorted(_detected)
+
+
+_TRADE_PATH = re.compile(r"/api/trades(/[0-9A-Za-z-]+)?")
+
+
+def _is_trade_validation(response):
+    """POST /api/trades·PATCH /api/trades/{id}의 422(일괄 확인·통계·태그·가져오기는 아니다)."""
+    request = response.request
+    path = request.url.path
+    if response.status_code != 422 or request.method not in ("POST", "PATCH"):
+        return False
+    if not _TRADE_PATH.fullmatch(path) or path.rsplit("/", 1)[-1] in ("confirm", "stats", "tags"):
+        return False
+    return (request.method == "POST") == (path == "/api/trades")
 
 
 def requires(*names):
@@ -683,7 +720,12 @@ class MoaTestCase(unittest.TestCase):
         except ValueError:
             self.fail(f"오류 본문이 JSON이 아닙니다. {where}")
         self.assertIsInstance(body, dict, where)
-        self.assertEqual(set(body), {"detail"}, where)
+        if _is_trade_validation(response) and has_feature("trade_error_field"):
+            # 계약 68037aa: 거래 검증 오류(422)는 detail과 함께 field(필드 이름 또는 null)
+            self.assertEqual(set(body), {"detail", "field"}, where)
+            self.assertTrue(body["field"] is None or isinstance(body["field"], str), where)
+        else:
+            self.assertEqual(set(body), {"detail"}, where)
         detail = body["detail"]
         self.assertIsInstance(detail, str, where)
         self.assertTrue(detail.strip(), where)
@@ -785,11 +827,17 @@ class MoaTestCase(unittest.TestCase):
         suggested = analysis["suggested"]
         if suggested is not None:
             self.assertIsInstance(suggested, dict)
-            self.assertEqual(
-                set(suggested) - {TRADE_SUGGESTION_KEY}, SUGGESTED_KEYS, "제안값에 계약에 없는 항목(수량·금액 등)"
-            )
+            extra = {TRADE_SUGGESTION_KEY, "skipped_rows"}
+            self.assertEqual(set(suggested) - extra, SUGGESTED_KEYS, "제안값에 계약에 없는 항목(수량·금액 등)")
             if TRADE_SUGGESTION_KEY in suggested:
                 self.assertIsInstance(suggested[TRADE_SUGGESTION_KEY], list, "suggested.trades는 배열")
+            if has_feature("skipped_rows"):
+                # 계약 68037aa: 만들지 못한 행 수, 정수, 없으면 0
+                self.assertIn("skipped_rows", suggested)
+                self.assertIs(type(suggested["skipped_rows"]), int)
+                self.assertGreaterEqual(suggested["skipped_rows"], 0)
+            else:
+                self.assertNotIn("skipped_rows", suggested)
             self.assertIn(suggested["kind"], KINDS)
             self.assertIn(suggested["side"], SIDES)
             self.assertEqual(suggested["dates"], sorted(set(suggested["dates"])))
