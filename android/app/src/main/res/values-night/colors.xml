@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="moa_blue">#7C9BFF</color>
+    <color name="moa_bg">#111317</color>
+    <color name="moa_text">#ECEEF2</color>
+    <color name="moa_muted">#A0A7B4</color>
+    <color name="moa_warn">#F0A24A</color>
+    <color name="moa_error">#FF8A80</color>
+    <color name="moa_line">#2C3038</color>
+</resources>

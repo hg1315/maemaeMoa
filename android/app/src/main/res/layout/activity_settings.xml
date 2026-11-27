@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/page_padding"
+        android:paddingEnd="@dimen/page_padding"
+        android:paddingBottom="@dimen/page_padding">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/top_bar"
+            android:layout_marginStart="-12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/back"
+                android:layout_width="@dimen/touch_target"
+                android:layout_height="@dimen/touch_target"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/back"
+                android:src="@drawable/ic_back" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:text="@string/settings_title"
+                android:textColor="@color/moa_text"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 사진 권한 -->
+        <TextView
+            style="@style/Moa.Section"
+            android:layout_marginTop="8dp"
+            android:text="@string/section_photos" />
+
+        <TextView
+            android:id="@+id/photo_status"
+            style="@style/Moa.Body" />
+
+        <Button
+            android:id="@+id/photo_button"
+            style="@style/Moa.Button"
+            android:text="@string/photo_allow" />
+
+        <!-- 올릴 앱 -->
+        <TextView
+            style="@style/Moa.Section"
+            android:text="@string/section_apps" />
+
+        <TextView
+            style="@style/Moa.Muted"
+            android:text="@string/apps_help" />
+
+        <LinearLayout
+            android:id="@+id/app_list"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="vertical" />
+
+        <TextView
+            android:id="@+id/app_empty"
+            style="@style/Moa.Body"
+            android:layout_marginTop="8dp"
+            android:visibility="gone" />
+
+        <!-- 올리기 -->
+        <TextView
+            style="@style/Moa.Section"
+            android:text="@string/section_upload" />
+
+        <Switch
+            android:id="@+id/auto_upload"
+            style="@style/Moa.Field"
+            android:text="@string/auto_upload" />
+
+        <Switch
+            android:id="@+id/wifi_only"
+            style="@style/Moa.Field"
+            android:text="@string/wifi_only" />
+
+        <!-- 알림(13 이상) -->
+        <LinearLayout
+            android:id="@+id/notify_section"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/Moa.Section"
+                android:text="@string/section_notifications" />
+
+            <TextView
+                android:id="@+id/notify_status"
+                style="@style/Moa.Body" />
+
+            <Button
+                android:id="@+id/notify_button"
+                style="@style/Moa.Button"
+                android:text="@string/notify_allow" />
+        </LinearLayout>
+
+        <!-- 대기열 -->
+        <TextView
+            style="@style/Moa.Section"
+            android:text="@string/section_queue" />
+
+        <TextView
+            android:id="@+id/queue_status"
+            style="@style/Moa.Body" />
+
+        <TextView
+            android:id="@+id/last_result"
+            style="@style/Moa.Muted"
+            android:layout_marginTop="4dp"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/upload_now"
+            style="@style/Moa.Button"
+            android:text="@string/upload_now" />
+
+        <TextView
+            style="@style/Moa.Muted"
+            android:layout_marginTop="12dp"
+            android:text="@string/backlog_help" />
+
+        <Button
+            android:id="@+id/backlog"
+            style="@style/Moa.TextButton"
+            android:text="@string/backlog" />
+
+        <!-- 절전 -->
+        <TextView
+            style="@style/Moa.Section"
+            android:text="@string/section_battery" />
+
+        <TextView
+            android:id="@+id/battery_status"
+            style="@style/Moa.Body" />
+
+        <TextView
+            style="@style/Moa.Muted"
+            android:layout_marginTop="4dp"
+            android:text="@string/battery_help" />
+
+        <Button
+            android:id="@+id/battery_button"
+            style="@style/Moa.TextButton"
+            android:text="@string/battery_open" />
+
+        <!-- 연결 -->
+        <TextView
+            style="@style/Moa.Section"
+            android:text="@string/section_connection" />
+
+        <TextView
+            android:id="@+id/connection_info"
+            style="@style/Moa.Body" />
+
+        <Button
+            android:id="@+id/unpair"
+            style="@style/Moa.TextButton"
+            android:text="@string/unpair"
+            android:textColor="@color/moa_error" />
+    </LinearLayout>
+</ScrollView>

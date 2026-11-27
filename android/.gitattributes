@@ -1,0 +1,4 @@
+# gradlew는 sh 스크립트라 LF, gradlew.bat은 CRLF로 둔다. 래퍼 jar는 이진 파일.
+gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary

@@ -25,3 +25,12 @@ Thumbs.db
 .team/
 .tools/
 .demo/
+
+# Android build outputs (android/)
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
+/android/app/build/
+*.apk
+*.aab
+*.hprof

@@ -1,0 +1,289 @@
+package com.maemaemoa.app
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.DownloadManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.ImageButton
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import com.maemaemoa.app.core.ApiException
+import com.maemaemoa.app.core.Links
+import com.maemaemoa.app.core.MoaApi
+import com.maemaemoa.app.core.QueueItem
+import com.maemaemoa.app.core.StatusLine
+import java.io.IOException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/**
+ * 본 화면: 연결한 서버의 웹앱을 그대로 띄운다. 띄우기 전에 기기 토큰으로 웹 세션을 받아 로그인된 상태로 만든다.
+ * 서버 출처 밖의 주소는 열지 않고 기본 브라우저로 넘긴다.
+ */
+class MainActivity : ComponentActivity() {
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private lateinit var connection: Connection
+    private lateinit var web: WebView
+    private lateinit var errorPanel: View
+    private lateinit var errorText: TextView
+    private lateinit var progress: ProgressBar
+    private lateinit var status: TextView
+    private var pendingHash: String? = null
+    private var loaded = false
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+
+    private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val callback = fileCallback ?: return@registerForActivityResult
+        fileCallback = null
+        val data = result.data
+        val uris = if (result.resultCode != Activity.RESULT_OK || data == null) {
+            null
+        } else {
+            val clip = data.clipData
+            when {
+                clip != null -> Array(clip.itemCount) { clip.getItemAt(it).uri }
+                data.data != null -> arrayOf(data.data!!)
+                else -> null
+            }
+        }
+        callback.onReceiveValue(uris)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Notifier.createChannels(this)
+        val stored = ConnectionStore(this).load()
+        if (stored == null || AppSettings(this).disconnected) {
+            openPairing()
+            return
+        }
+        connection = stored
+        setContentView(R.layout.activity_main)
+        fitSystemBars(findViewById(R.id.root))
+        web = findViewById(R.id.web)
+        errorPanel = findViewById(R.id.error_panel)
+        errorText = findViewById(R.id.error_text)
+        progress = findViewById(R.id.progress)
+        status = findViewById(R.id.status)
+        findViewById<ImageButton>(R.id.open_settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
+        findViewById<Button>(R.id.retry).setOnClickListener { openSession() }
+        configureWebView()
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (::web.isInitialized && web.canGoBack()) web.goBack() else finish()
+                }
+            },
+        )
+        pendingHash = intent.getStringExtra(EXTRA_HASH)?.takeIf(Links::isSafeHash)
+        Scheduler.schedule(this, replace = false)
+        openSession()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val hash = intent.getStringExtra(EXTRA_HASH)?.takeIf(Links::isSafeHash) ?: return
+        if (loaded) web.loadUrl(connection.origin + "/" + hash) else pendingHash = hash
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!::connection.isInitialized) return
+        if (AppSettings(this).disconnected || ConnectionStore(this).load() == null) {
+            openPairing()
+            return
+        }
+        val settings = AppSettings(this)
+        val waiting = settings.loadQueue().all().count { it.state == QueueItem.State.WAITING }
+        status.text = StatusLine.of(settings.autoUpload, settings.selectedApps.size, MediaScanner.access(this), waiting)
+    }
+
+    override fun onDestroy() {
+        executor.shutdownNow()
+        fileCallback?.onReceiveValue(null)
+        fileCallback = null
+        if (::web.isInitialized) {
+            web.stopLoading()
+            web.destroy()
+        }
+        super.onDestroy()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView() {
+        WebView.setWebContentsDebuggingEnabled(false)
+        web.settings.apply {
+            // 웹앱이 자바스크립트로 동작한다. 연결한 서버의 출처만 열고, 앱 쪽 기능을 자바스크립트에 내주지 않는다(addJavascriptInterface 없음).
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            setGeolocationEnabled(false)
+            mediaPlaybackRequiresUserGesture = true
+        }
+        val cookies = CookieManager.getInstance()
+        cookies.setAcceptCookie(true)
+        cookies.setAcceptThirdPartyCookies(web, false)
+
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val url = request.url.toString()
+                if (Links.sameOrigin(connection.origin, url)) return false
+                if (Links.openExternally(url)) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, request.url).addCategory(Intent.CATEGORY_BROWSABLE))
+                    } catch (_: ActivityNotFoundException) {
+                        // 열 앱이 없다.
+                    }
+                }
+                return true
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                progress.visibility = View.GONE
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) showError(getString(R.string.error_network))
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                // 화면 엔진이 죽었다. 이 WebView는 더 쓸 수 없으므로 화면을 새로 만든다.
+                recreate()
+                return true
+            }
+        }
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                fileCallback?.onReceiveValue(null)
+                fileCallback = callback
+                val intent = params.createIntent()
+                if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                return try {
+                    pickFiles.launch(intent)
+                    true
+                } catch (_: ActivityNotFoundException) {
+                    fileCallback = null
+                    callback.onReceiveValue(null)
+                    true
+                }
+            }
+        }
+        web.setDownloadListener { url, _, contentDisposition, mimeType, _ -> download(url, contentDisposition, mimeType) }
+    }
+
+    /** 토큰으로 연결을 확인하고, 웹 세션이 없으면 받아서 웹앱을 연다. */
+    private fun openSession() {
+        errorPanel.visibility = View.GONE
+        progress.visibility = View.VISIBLE
+        val origin = connection.origin
+        val cookie = CookieManager.getInstance().getCookie(origin)
+        val api = MoaApi(origin, connection.token)
+        executor.execute {
+            val outcome: Result<String?> = runCatching {
+                api.me()
+                if (api.sessionValid(cookie)) null else api.sessionCookie()
+            }
+            runOnUiThread { afterSession(outcome) }
+        }
+    }
+
+    private fun afterSession(outcome: Result<String?>) {
+        if (isFinishing || isDestroyed) return
+        val failure = outcome.exceptionOrNull()
+        if (failure is ApiException && failure.status == 401) {
+            AppSettings(this).disconnected = true
+            Scheduler.cancelAll(this)
+            openPairing()
+            return
+        }
+        if (failure != null) {
+            showError(if (failure is ApiException) failure.detail else getString(if (failure is IOException) R.string.error_network else R.string.error_not_moa))
+            return
+        }
+        val setCookie = outcome.getOrNull()
+        if (setCookie == null) {
+            load()
+            return
+        }
+        val cookies = CookieManager.getInstance()
+        cookies.setCookie(connection.origin, setCookie) {
+            cookies.flush()
+            load()
+        }
+    }
+
+    private fun load() {
+        val hash = pendingHash ?: ""
+        pendingHash = null
+        loaded = true
+        web.loadUrl(connection.origin + "/" + hash)
+    }
+
+    private fun showError(message: String) {
+        progress.visibility = View.GONE
+        errorText.text = message
+        errorPanel.visibility = View.VISIBLE
+    }
+
+    /** 원본 받기·CSV·백업. 같은 출처만, 웹 세션 쿠키를 붙여 기기의 다운로드 관리자로 받는다. */
+    private fun download(url: String, contentDisposition: String?, mimeType: String?) {
+        if (!Links.sameOrigin(connection.origin, url)) return
+        val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        val request = DownloadManager.Request(Uri.parse(url)).apply {
+            CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
+            if (!mimeType.isNullOrBlank()) setMimeType(mimeType)
+            setTitle(name)
+            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            if (Build.VERSION.SDK_INT >= 29) {
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+            } else {
+                setDestinationInExternalFilesDir(this@MainActivity, Environment.DIRECTORY_DOWNLOADS, name)
+            }
+        }
+        try {
+            getSystemService(DownloadManager::class.java)?.enqueue(request)
+            Toast.makeText(this, R.string.download_started, Toast.LENGTH_SHORT).show()
+        } catch (_: RuntimeException) {
+            Toast.makeText(this, R.string.download_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openPairing() {
+        startActivity(
+            Intent(this, PairActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                .putExtra(PairActivity.EXTRA_DISCONNECTED, AppSettings(this).disconnected),
+        )
+        finish()
+    }
+
+    companion object {
+        const val EXTRA_HASH = "hash"
+    }
+}
