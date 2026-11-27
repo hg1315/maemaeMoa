@@ -731,3 +731,31 @@ Backend가 쓴 `docs/security.md`의 남은 항목을 직접 다시 재현했다
 밖에 열기 전에 꼭 할 것(내 판단): D2 고치기(P1), 첫 계정을 먼저 만들고 열기(P2, 설계상 위험이라 재현 대상 아님), HTTPS와 `MOA_SECURE_COOKIE=1`(P7). D3·D4는 낮음.
 
 확인 못 함: LibreOffice·구글 시트·한셀의 CSV 동작, Tesseract·leptonica 실행 파일 취약점, 실제 NAS 앞단(DSM 역방향 프록시·Tailscale)의 `X-Forwarded-For` 처리, 리눅스에서의 D1·D4, 기기 토큰(B9가 main에 오면 `test_devices.py`가 켜진다).
+
+D2 고친 것 확인(main `d862610` 이후, 실행해서 확인): 실제 `start.ps1 -Port 8773`(지금은 `--no-proxy-headers`)을 임시 `MOA_DATA_DIR`로 띄우고 `X-Forwarded-For`를 바꿔 가며 로그인을 12번 틀렸더니 11번째부터 429. 데이터는 임시 폴더에만 생겼고 끝나고 지웠다.
+
+## 11. 안드로이드 앱 점검 목록 (android/ 병합 뒤)
+
+기준: 계약 "기기 연결 (안드로이드 앱) › 앱", 작업 지시 `docs/tasks/A1-android.md`. 실제 기기가 없으므로 **소스·JVM 단위 테스트·빌드 산출물(APK의 병합된 매니페스트)**을 읽는다. 기계로 뽑을 수 있는 부분은 `tests/check_android.py`(표준 라이브러리 + SDK의 `aapt2`·`apksigner`, 이 PC에 있음: build-tools 36.0.0, JDK `jbr-21.0.11`)가 한다. 빌드(`gradlew`)는 메모리가 모자라므로 Lead와 맞춘 뒤 한 번만 한다.
+
+| # | 항목 | 볼 것 | 근거 |
+|---|---|---|---|
+| A-1 | 권한 최소화 | APK의 병합 매니페스트 권한이 `INTERNET`, `READ_MEDIA_IMAGES`, `READ_EXTERNAL_STORAGE`(`maxSdkVersion` 32), `POST_NOTIFICATIONS`(+ 14의 `READ_MEDIA_VISUAL_USER_SELECTED`)뿐인가. WorkManager가 병합하는 `ACCESS_NETWORK_STATE`·`WAKE_LOCK`·`RECEIVE_BOOT_COMPLETED`·`FOREGROUND_SERVICE`는 이유를 확인. `MANAGE_EXTERNAL_STORAGE`·`WRITE_EXTERNAL_STORAGE`·영상·위치·카메라·연락처·`QUERY_ALL_PACKAGES`·`AD_ID`가 없어야 함. `minSdk` 26·`targetSdk` 35 | 계약 "권한", A1 |
+| A-2 | 내보낸 구성 요소 | `exported=true`는 시작 화면 하나뿐인가. 받는 intent-filter(공유 받기 등)가 있으면 받은 파일을 어떻게 검사하는지 | 일반 |
+| A-3 | 토큰 저장 | 토큰·서버 주소가 `EncryptedSharedPreferences`/Keystore에만 있는가. 비밀번호를 저장하지 않는가(연결 요청에 한 번 쓰고 버림). **WorkManager 입력 `Data`에 토큰을 넣지 않는가**(WorkManager DB는 평문). `allowBackup`·`dataExtractionRules`에서 토큰 저장소가 백업·기기 이전에 빠지는가 | A1 "지킬 것" |
+| A-4 | 로그 | `Log.*`·`println`·`printStackTrace`에 토큰·비밀번호·`Authorization`·응답 본문·파일 내용·금액·종목이 없는가. 실패 로그가 서버 응답 본문을 통째로 찍지 않는가 | A1 |
+| A-5 | 알림 | 알림 글에 금액·종목이 없는가("거래 N건을 읽었습니다"만). 잠금 화면 공개 범위 | 계약 "알림" |
+| A-6 | 올릴 사진 판정 | 순수 Kotlin 판정 함수와 단위 테스트: 기본은 아무것도 올리지 않음, 고른 앱만, "앱 이름 없음" 묶음은 골라야만, 연결 시점 이전 제외("지난 스샷도 올리기"를 눌렀을 때만), 스크린샷 폴더 밖(카메라·다운로드) 제외. **경로 판정이 부분 문자열이면 `Pictures/MyScreenshots`·`Download/Screenshots_old` 같은 폴더도 통과하는지**, 다운로드 폴더의 `Screenshot_…_M-STOCK.jpg`처럼 이름만 흉내 낸 파일이 걸러지는지 | 계약 "고르기", A1 |
+| A-7 | 파일 이름 해석 | `Screenshot_20261128_021500_M-STOCK.jpg`, 앱 이름에 공백·한글·밑줄, 앱 이름 없음, `Screenshot_2026-11-28-02-15-00.png`(다른 제조사), 이상한 이름(경로 문자·아주 긴 이름)에서 죽지 않는지 | A1 완료 조건 2 |
+| A-8 | 평문 HTTP 범위 | 서버 주소 판정: `https` 허용, `http`는 사설(10/8·172.16/12·192.168/16)·`localhost`·`127/8`만 경고와 함께, 공인 `http` 거부. IPv6 사설(`fc00::/7`·`::1`), Tailscale(`100.64/10`)을 어떻게 다루는지 적혀 있는가. 매니페스트·`network_security_config`의 `cleartextTrafficPermitted`가 전체 허용이면 판정이 코드에만 있으므로 WebView 이동·리다이렉트로 공인 `http`에 닿을 수 없는지 | 계약 "서버 주소" |
+| A-9 | WebView | 자바스크립트 켬, `allowFileAccess`·`allowContentAccess`·file URL 교차 접근 끔, `setWebContentsDebuggingEnabled(false)`(디버그 빌드에서도 계약은 끔), `addJavascriptInterface` 없음(있으면 출처 제한), 섞인 콘텐츠 금지, `onReceivedSslError`에서 `proceed()` 안 함, **출처 비교가 scheme+host+port 정확 일치인지**(`startsWith`이면 `https://nas.example.com.evil.com`이 통과), 출처 밖 주소는 기본 브라우저로, 파일 선택(`onShowFileChooser`) 동작, 쿠키(HttpOnly·SameSite=Strict)와 CSP를 깨지 않음 | 계약 "WebView", A1 |
+| A-10 | 네트워크 | 토큰은 `Authorization: Bearer`로만(주소에 넣지 않음), 인증서 검사를 바꾸지 않음(`TrustManager`·`HostnameVerifier`), 401이면 멈추고 알림, 재시도 간격이 늘어나고 상한이 있음, 대기열이 기기에 남음 | 계약 "올리기" |
+| A-11 | 올리는 내용 | `origin`에 `app`·`captured_at`·`path`(상대 경로)만, 사용자 이름이 든 전체 경로를 보내지 않음. 원본 바이트 그대로 | 계약 "올린 곳 기록" |
+| A-12 | 의존성 | AndroidX core·appcompat·WorkManager·security-crypto 정도. Compose·분석·광고·구글 플레이 서비스 없음 | A1 |
+| A-13 | 저장소 | `android/`에 `build/`·APK·`local.properties`·키 저장소가 커밋되지 않음, 루트 `.gitignore` | A1 완료 조건 6 |
+| A-14 | 단위 테스트 실행 | `gradlew :app:testDebugUnitTest` 결과 파일(`app/build/test-results`)을 읽고, 메모리가 되면 한 번 직접 돌림. 실제 서버(8775) 붙이는 흐름 테스트가 연결→올리기→상태→세션 교환을 다 도는지 | A1 완료 조건 1~3 |
+| A-15 | 서버 쪽 | `tests/test_devices.py`(토큰 허용 목록 밖 401, 자기 사진만, `origin`)가 계속 통과하는지. D5(쿠키+토큰 Origin)가 L6에서 고쳐졌는지 | 계약 |
+
+기기에서만 확인할 수 있는 것(앱 쪽 보고와 함께 "확인 못 함"으로 남긴다): 권한 창과 "선택한 사진만" 안내, 저장소 변경 트리거, 삼성 절전, WebView의 쿠키·파일 선택, 알림의 잠금 화면 표시, Wi-Fi에서만.
+
+`check_android.py`는 아직 `android/`가 없어 실제 APK에 돌려 보지 않았다. 매니페스트를 읽는 정규식은 병합 뒤 첫 실행에서 맞는지 확인한다.
