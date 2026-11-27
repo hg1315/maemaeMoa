@@ -43,6 +43,7 @@ atexit.register(shutil.rmtree, SESSION_TMP, True)
 os.environ["MOA_DATA_DIR"] = str(SESSION_TMP / "unused-default" / "data")
 os.environ.pop("MOA_ALLOWED_ORIGINS", None)
 os.environ.pop("MOA_SECURE_COOKIE", None)
+os.environ.pop("MOA_ALLOWED_HOSTS", None)
 # 자동 인식 작업자가 다른 테스트에 끼어들지 않게 기본은 끈다. 자동 인식 테스트만 켠다(test_analysis.py).
 os.environ["MOA_OCR"] = "off"
 
@@ -616,7 +617,8 @@ class MoaTestCase(unittest.TestCase):
     def setUp(self):
         super().setUp()
         skip_unless_features(self, self.REQUIRES)
-        for name in ("MOA_ALLOWED_ORIGINS", "MOA_SECURE_COOKIE", "MOA_OCR", "MOA_TESSDATA_DIR", "MOA_COMMIT"):
+        for name in ("MOA_ALLOWED_ORIGINS", "MOA_SECURE_COOKIE", "MOA_OCR", "MOA_TESSDATA_DIR", "MOA_COMMIT",
+                     "MOA_ALLOWED_HOSTS"):
             self.addCleanup(_restore_env, name, os.environ.pop(name, None))
         os.environ["MOA_OCR"] = "off"
         os.environ.update(self.ENV)
@@ -678,9 +680,17 @@ class MoaTestCase(unittest.TestCase):
         return (client or self.client).post("/api/auth/logout", **kwargs)
 
     def auth_status(self, client=None):
+        """GET /api/auth/status. 계약 L6의 setup_code_required는 여기서 검사하고, 비교하기 쉽게 세 키만 돌려준다."""
         response = (client or self.client).get("/api/auth/status")
         self.assertEqual(response.status_code, 200, response.text[:300])
-        return response.json()
+        body = response.json()
+        self.assertIn("setup_code_required", body, "계약 L6: setup_code_required")
+        code_required = body.pop("setup_code_required")
+        self.assertIs(type(code_required), bool)
+        same_machine = client is not None or self.server.address.host in (None, "127.0.0.1", "::1")
+        self.assertEqual(code_required, body.get("setup_required") is True and not same_machine,
+                         "계정이 없고 같은 PC가 아닐 때만 설정 코드가 필요하다")
+        return body
 
     def forget_cookies(self, client=None):
         """클라이언트 쪽 쿠키만 버린다(서버 세션은 그대로). 미로그인 요청을 만들 때 쓴다."""
