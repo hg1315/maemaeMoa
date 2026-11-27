@@ -126,10 +126,11 @@ class CollectionListTests(CollectionCase):
         """최신 달부터. query는 그 달 1일~말일(윤년 2월 포함)."""
         body = self.collections()
         months = self.group(body, "month")
-        self.assertEqual([(item["id"], item["count"], item["query"]) for item in months], [
-            ("month:2026-03", 2, {"from": "2026-03-01", "to": "2026-03-31"}),
-            ("month:2026-02", 2, {"from": "2026-02-01", "to": "2026-02-28"}),
-            ("month:2024-02", 1, {"from": "2024-02-01", "to": "2024-02-29"}),
+        # 이름 '2026년 2월'은 Lead가 계약으로 인정한 해석(2026-11-28)
+        self.assertEqual([(item["id"], item["name"], item["count"], item["query"]) for item in months], [
+            ("month:2026-03", "2026년 3월", 2, {"from": "2026-03-01", "to": "2026-03-31"}),
+            ("month:2026-02", "2026년 2월", 2, {"from": "2026-02-01", "to": "2026-02-28"}),
+            ("month:2024-02", "2024년 2월", 1, {"from": "2024-02-01", "to": "2024-02-29"}),
         ])
 
     def test_state_collections(self):
@@ -235,6 +236,22 @@ class BulkEditTests(BulkCase):
         self.bulk_ok({"ids": [self.a["id"]], "add_tags": ["새태그"], "remove_tags": ["ETF"], "kind": "profit"})
         stored = self.get_asset(self.a["id"])
         self.assertEqual((stored["tags"], stored["kind"]), (["새태그"], "profit"))
+
+    def test_updated_counts_only_captures_that_changed(self):
+        """Lead가 인정한 해석: updated는 실제로 바뀐 사진 수."""
+        self.assertEqual(self.bulk_ok({"ids": [self.a["id"], self.b["id"]], "add_tags": ["etf"]}), 1, "a는 이미 ETF")
+        self.assertEqual(self.bulk_ok({"ids": [self.a["id"], self.b["id"]], "add_tags": ["ETF"]}), 0)
+        self.assertEqual(self.bulk_ok({"ids": [self.a["id"], self.c["id"]], "kind": "trade"}), 1, "a는 이미 trade")
+        self.assertEqual(self.bulk_ok({"ids": [self.c["id"]], "remove_tags": ["없는태그"]}), 0)
+        self.assertEqual(self.get_asset(self.b["id"])["tags"], ["장기", "ETF"])
+
+    def test_same_tag_added_and_removed_is_422(self):
+        """Lead가 인정한 해석: 같은 태그(대소문자·공백 무시)를 넣고 빼는 요청은 422."""
+        before = self.snapshot()
+        for add, remove in ((["ETF"], ["ETF"]), (["분할 매수"], ["분할매수"]), (["X", "etf"], ["ETF"])):
+            with self.subTest(add=add, remove=remove):
+                self.assert_error(self.bulk({"ids": [self.a["id"]], "add_tags": add, "remove_tags": remove}), 422)
+        self.assertEqual(self.snapshot(), before)
 
     def test_unknown_id_changes_nothing(self):
         before = self.snapshot()
