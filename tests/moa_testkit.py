@@ -422,6 +422,9 @@ FEATURES = {
     "trade_error_field": "거래 422 본문의 field(계약 68037aa)가 main에 없다",
     "skipped_rows": "analysis.suggested.skipped_rows(계약 68037aa)가 main에 없다",
     "pwa": "설치 파일이 main에 없다: GET /manifest.webmanifest(B5)와 web/manifest.webmanifest·sw.js(F5)",
+    "version": "버전(B7)이 main에 없다: GET /api/version",
+    "issues": "이슈(B7)가 main에 없다: GET·POST /api/issues",
+    "issues_tool": "이슈 도구(B7)가 main에 없다: tools/issues.py",
     "collections": "모음 목록(B6)이 main에 없다: GET /api/collections",
     "bulk_edit": "여러 장 한꺼번에 고치기(B6)가 main에 없다: POST /api/assets/bulk",
     "collection_edit": "내 모음 이름 바꾸기·지우기(B6)가 main에 없다: POST /api/collections/rename·delete",
@@ -481,6 +484,12 @@ def _probe_features():
         found.discard("pwa")
     if ("POST", "/api/collections/rename") in routes and ("POST", "/api/collections/delete") in routes:
         found.add("collection_edit")
+    if ("GET", "/api/version") in routes:
+        found.add("version")
+    if ("GET", "/api/issues") in routes and ("POST", "/api/issues") in routes:
+        found.add("issues")
+    if (REPO_ROOT / "tools" / "issues.py").is_file():
+        found.add("issues_tool")
     # 응답에 키가 늘어나는 것(Trade.tags)은 경로로 알 수 없어 빈 임시 서버에 한 번 물어본다.
     root = Path(tempfile.mkdtemp(prefix="probe-", dir=SESSION_TMP))
     server = Server(root / "data")
@@ -593,7 +602,7 @@ class MoaTestCase(unittest.TestCase):
     def setUp(self):
         super().setUp()
         skip_unless_features(self, self.REQUIRES)
-        for name in ("MOA_ALLOWED_ORIGINS", "MOA_SECURE_COOKIE", "MOA_OCR", "MOA_TESSDATA_DIR"):
+        for name in ("MOA_ALLOWED_ORIGINS", "MOA_SECURE_COOKIE", "MOA_OCR", "MOA_TESSDATA_DIR", "MOA_COMMIT"):
             self.addCleanup(_restore_env, name, os.environ.pop(name, None))
         os.environ["MOA_OCR"] = "off"
         os.environ.update(self.ENV)
