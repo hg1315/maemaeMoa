@@ -1,20 +1,31 @@
-// 대시보드(첫 화면): 기간별 거래 요약, 확인 전·빠진 값 안내, 월별 막대, 종목별 표, 날짜별 목록, 최근 거래.
-// 계약: docs/api-contract.md "거래와 대시보드". 합계는 서버가 낸 값을 그대로 쓰고, null은 '—'로 보인다(0으로 바꾸지 않는다).
+// 대시보드(첫 화면): 요약 / 통계 / 보유 전환.
+// 요약: 기간별 거래 요약, 확인 전·빠진 값 안내, 월별 막대, 종목별 표, 날짜별 목록, 최근 거래.
+// 계약: docs/api-contract.md "거래와 대시보드", "통계·보유·내보내기". 합계는 서버 값 그대로, null은 '—'(0으로 바꾸지 않는다).
 
 import { h } from './dom.js';
 import { getDashboard } from './state.js';
 import { NONE, formatCount, formatWon, groupDigits, isNum } from './format.js';
 import { PERIODS, addMonths, formatDateWeekday, formatMonth, isValidYmd, parseMonth, periodRange, todayYmd } from './dates.js';
 import { openTradeDialog, pnlNode, tradeRow } from './trades.js';
+import { svg } from './charts.js';
+import { dataTable, limitedTable } from './table.js';
 import { instrumentHash } from './view-instruments.js';
 import { tradesHash } from './view-trades.js';
+import { renderStats } from './view-stats.js';
+import { renderHoldings } from './view-holdings.js';
 
 const PERIOD_KEYS = PERIODS.map(([key]) => key);
-const LIST_LIMIT = 10;
 const CHART_MONTHS = 24;
+const DASH_VIEWS = [
+  ['summary', '요약'],
+  ['stats', '통계'],
+  ['holdings', '보유'],
+];
+const VIEW_KEYS = DASH_VIEWS.map(([key]) => key);
 
-function dashboardHash(period, scope) {
+export function dashboardHash(period, scope, view = 'summary') {
   const q = new URLSearchParams();
+  if (view !== 'summary') q.set('view', view);
   if (period !== 'all') q.set('period', period);
   if (scope === 'confirmed') q.set('scope', 'confirmed');
   const s = q.toString();
@@ -25,54 +36,6 @@ function num(n) {
   return isNum(n) ? n : null;
 }
 
-// ---------- 표 ----------
-
-/**
- * 좁은 화면에서는 행마다 카드처럼 '항목 값' 줄로 쌓이고, 넓은 화면에서는 보통 표로 보인다.
- * columns: [{label, cell(row) → node|string, cls}]. 첫 열은 행 제목(th).
- */
-function dataTable({ caption, columns, rows }) {
-  return h(
-    'table',
-    { class: 'rtable' },
-    h('caption', { class: 'visually-hidden' }, caption),
-    h('thead', null, h('tr', null, columns.map((c) => h('th', { scope: 'col', class: c.cls }, c.label)))),
-    h(
-      'tbody',
-      null,
-      rows.map((row) =>
-        h(
-          'tr',
-          null,
-          columns.map((c, i) =>
-            i === 0
-              ? h('th', { scope: 'row', class: c.cls }, c.cell(row))
-              : h('td', { class: c.cls, 'data-label': c.label }, c.cell(row)),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-/** 처음 LIST_LIMIT줄만 보이고 '모두 보기'로 펼친다. */
-function limitedTable(opts, unit) {
-  const { rows } = opts;
-  const box = h('div', { class: 'table-box' });
-  const render = (all) => {
-    const shown = all ? rows : rows.slice(0, LIST_LIMIT);
-    const nodes = [dataTable({ ...opts, rows: shown })];
-    if (!all && rows.length > LIST_LIMIT) {
-      nodes.push(
-        h('button', { type: 'button', class: 'btn btn-block', onclick: () => render(true) }, `모두 보기 (${rows.length}${unit})`),
-      );
-    }
-    box.replaceChildren(...nodes);
-  };
-  render(false);
-  return box;
-}
-
 const moneyCols = [
   { label: '매수', cls: 'num', cell: (r) => formatWon(num(r.buy_amount)) },
   { label: '매도', cls: 'num', cell: (r) => formatWon(num(r.sell_amount)) },
@@ -80,18 +43,6 @@ const moneyCols = [
 ];
 
 // ---------- 월별 막대 ----------
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-function svg(tag, attrs, ...children) {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [key, value] of Object.entries(attrs || {})) el.setAttribute(key, String(value));
-  for (const child of children) {
-    if (child === null || child === undefined) continue;
-    el.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
-  }
-  return el;
-}
 
 function monthLabel(month, sameYear) {
   const p = parseMonth(month);
@@ -268,15 +219,23 @@ function emptyAll(ctx, assets) {
 
 export async function renderDashboard(container, route, ctx) {
   const params = route.params;
+  const view = VIEW_KEYS.includes(params.get('view')) ? params.get('view') : 'summary';
   const period = PERIOD_KEYS.includes(params.get('period')) ? params.get('period') : 'all';
   const scope = params.get('scope') === 'confirmed' ? 'confirmed' : 'all';
   const range = periodRange(period, todayYmd());
 
+  const viewNav = h(
+    'nav',
+    { class: 'segmented segmented-fill seg-3 dash-views', 'aria-label': '대시보드 보기' },
+    DASH_VIEWS.map(([key, label]) =>
+      h('a', { class: 'seg-btn', href: dashboardHash(period, scope, key), 'aria-current': key === view ? 'page' : null }, label),
+    ),
+  );
   const periodNav = h(
     'nav',
-    { class: 'segmented segmented-fill', 'aria-label': '기간' },
+    { class: 'segmented segmented-fill', 'aria-label': '기간', hidden: view === 'holdings' },
     PERIODS.map(([key, label]) =>
-      h('a', { class: 'seg-btn', href: dashboardHash(key, scope), 'aria-current': key === period ? 'true' : null }, label),
+      h('a', { class: 'seg-btn', href: dashboardHash(key, scope, view), 'aria-current': key === period ? 'true' : null }, label),
     ),
   );
   const rangeText = h('p', { class: 'hint range-text' });
@@ -299,11 +258,32 @@ export async function renderDashboard(container, route, ctx) {
       'section',
       { class: 'view dashboard' },
       h('div', { class: 'view-head' }, h('h1', { class: 'view-title' }, '대시보드'), h('div', { class: 'head-actions' }, listLink, addBtn)),
+      viewNav,
       periodNav,
       rangeText,
       body,
     ),
   );
+
+  const shared = {
+    body,
+    rangeText,
+    range,
+    scope,
+    ctx,
+    scopeHash: (nextScope) => dashboardHash(period, nextScope, view),
+    allPeriodHash: dashboardHash('all', scope, view),
+    period,
+    emptyAll: () => emptyAll(ctx, null),
+  };
+  if (view === 'stats') {
+    await renderStats(shared);
+    return;
+  }
+  if (view === 'holdings') {
+    await renderHoldings(shared);
+    return;
+  }
 
   let data;
   try {
@@ -340,14 +320,14 @@ export async function renderDashboard(container, route, ctx) {
     nodes.push(
       notice(
         unconfirmed > 0 ? `확인된 거래만 보고 있습니다. 확인 전 ${groupDigits(unconfirmed)}건은 빠졌습니다.` : '확인된 거래만 보고 있습니다.',
-        h('a', { class: 'btn btn-small', href: dashboardHash(period, 'all') }, '전체 보기'),
+        h('a', { class: 'btn btn-small', href: dashboardHash(period, 'all', view) }, '전체 보기'),
       ),
     );
   } else if (unconfirmed > 0) {
     nodes.push(
       notice(
         `자동 인식 등 확인 전 거래 ${groupDigits(unconfirmed)}건이 합계에 들어 있습니다.`,
-        h('a', { class: 'btn btn-small', href: dashboardHash(period, 'confirmed') }, '확인된 것만 보기'),
+        h('a', { class: 'btn btn-small', href: dashboardHash(period, 'confirmed', view) }, '확인된 것만 보기'),
       ),
     );
   }

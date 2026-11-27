@@ -28,6 +28,7 @@ export function tradesHash(q = {}) {
   else if (q.no_instrument) p.set('no_instrument', '1');
   if (q.side === 'buy' || q.side === 'sell') p.set('side', q.side);
   if (q.status === 'needs_review' || q.status === 'confirmed') p.set('status', q.status);
+  if (q.tag) p.set('tag', q.tag);
   const s = p.toString();
   return s ? `#/trades?${s}` : '#/trades';
 }
@@ -41,11 +42,13 @@ function readQuery(params) {
   else if (params.get('no_instrument') === '1') q.no_instrument = true;
   if (SIDE_TEXT[params.get('side')]) q.side = params.get('side');
   if (STATUS_TEXT[params.get('status')]) q.status = params.get('status');
+  const tag = normalizeName(params.get('tag') || '').slice(0, 20);
+  if (tag) q.tag = tag;
   return q;
 }
 
 function hasFilter(q) {
-  return Boolean(q.from || q.to || q.instrument || q.no_instrument || q.side || q.status);
+  return Boolean(q.from || q.to || q.instrument || q.no_instrument || q.side || q.status || q.tag);
 }
 
 function selectField(id, label, options, value, onChange) {
@@ -126,6 +129,18 @@ export async function renderTrades(container, route, ctx) {
       noInstBtn.setAttribute('aria-pressed', 'false');
     }
   });
+  const tagIn = h('input', {
+    type: 'text',
+    class: 'input',
+    id: 'trades-tag',
+    list: 'dl-trade-tags',
+    maxlength: 20,
+    autocomplete: 'off',
+    autocapitalize: 'off',
+    enterkeyhint: 'search',
+    placeholder: '태그 이름',
+    value: q.tag || '',
+  });
   const fromIn = h('input', { type: 'date', class: 'input', id: 'trades-from', min: '1900-01-01', max: '9999-12-31', value: q.from || '' });
   const toIn = h('input', { type: 'date', class: 'input', id: 'trades-to', min: '1900-01-01', max: '9999-12-31', value: q.to || '' });
   const customMsg = h('p', { class: 'field-msg is-error', role: 'alert' });
@@ -139,6 +154,7 @@ export async function renderTrades(container, route, ctx) {
       instIn,
       h('div', { class: 'toggle-row' }, noInstBtn),
     ),
+    h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'trades-tag' }, '태그'), tagIn),
     h(
       'div',
       { class: 'field-pair' },
@@ -166,18 +182,20 @@ export async function renderTrades(container, route, ctx) {
       return;
     }
     const instrument = normalizeName(instIn.value).slice(0, 60);
+    const tag = normalizeName(tagIn.value).replace(/^#/, '').slice(0, 20);
     apply({
       ...q,
       from: from || undefined,
       to: to || undefined,
       instrument: instrument || undefined,
       no_instrument: !instrument && noInst ? true : undefined,
+      tag: tag || undefined,
     });
   });
   const custom = h(
     'details',
-    { class: 'card filters', open: Boolean(q.instrument || q.no_instrument || ((q.from || q.to) && !presetOf)) },
-    h('summary', { class: 'filters-summary' }, '종목·기간 직접 지정'),
+    { class: 'card filters', open: Boolean(q.instrument || q.no_instrument || q.tag || ((q.from || q.to) && !presetOf)) },
+    h('summary', { class: 'filters-summary' }, '종목·태그·기간 직접 지정'),
     customForm,
   );
 
@@ -188,6 +206,7 @@ export async function renderTrades(container, route, ctx) {
   if (q.no_instrument) conds.push('종목 없음');
   if (q.side) conds.push(SIDE_TEXT[q.side]);
   if (q.status) conds.push(STATUS_TEXT[q.status]);
+  if (q.tag) conds.push(`#${q.tag}`);
   const countText = h('p', { class: 'trades-count', role: 'status' });
   const condLine = h(
     'div',
@@ -204,6 +223,7 @@ export async function renderTrades(container, route, ctx) {
     no_instrument: q.no_instrument ? 1 : undefined,
     side: q.side,
     status: q.status,
+    tag: q.tag,
   };
   const pager = tradePager({
     query,
@@ -237,6 +257,7 @@ export async function renderTrades(container, route, ctx) {
   function addTrade() {
     const defaults = {};
     if (q.instrument) defaults.instrument = q.instrument;
+    if (q.tag) defaults.tags = [q.tag];
     if (q.side) defaults.side = q.side;
     openTradeDialog({ defaults, onSaved: () => pager.refresh() });
   }

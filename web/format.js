@@ -73,6 +73,25 @@ export function formatPnl(n) {
   return { text: '0원', cls: 'pnl-zero' };
 }
 
+/** 비율(0.6667) → '66.7%'. signed면 '+3.21%'. null은 '—'. */
+export function formatPercent(rate, digits = 1, signed = false) {
+  if (!isNum(rate)) return NONE;
+  const text = Math.abs(rate * 100).toFixed(digits);
+  const sign = signed && rate > 0 ? '+' : rate < 0 ? '-' : '';
+  return `${sign}${text}%`;
+}
+
+/** 배수(2.3456) → '2.35'. null은 '—'. */
+export function formatRatio(n) {
+  return isNum(n) ? n.toFixed(2) : NONE;
+}
+
+/** 부호 있는 금액의 색 class(이익 빨강·손실 파랑). */
+export function signClass(n) {
+  if (!isNum(n)) return 'pnl-none';
+  return n > 0 ? 'pnl-plus' : n < 0 ? 'pnl-minus' : 'pnl-zero';
+}
+
 // 줄여 쓰기 단위: [이 값 미만이면, 나눌 값, 소수 한 자리 여부, 단위]
 const COMPACT_STEPS = [
   [1e6, 1e4, true, '만'],

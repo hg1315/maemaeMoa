@@ -4,12 +4,13 @@
 
 import { h, uid } from './dom.js';
 import { api } from './api.js';
-import { bumpData } from './state.js';
-import { confirmDialog, openModal, toast } from './components.js';
+import { bumpData, getHoldings } from './state.js';
+import { confirmDialog, listEditor, openModal, toast } from './components.js';
 import {
   NONE,
   TRADE_SIDE_LABEL,
   assetHash,
+  foldName,
   formatPnl,
   formatShares,
   formatWon,
@@ -52,6 +53,7 @@ export function tradeBody(trade, { showDate = true, showInstrument = true } = {}
 
   const pairs = [kv('수량', formatShares(trade.quantity)), kv('단가', formatWon(trade.price)), kv('금액', formatWon(trade.amount))];
   if (trade.side === 'sell') pairs.push(kv('실현손익', pnlNode(trade.realized_pnl)));
+  const tags = Array.isArray(trade.tags) ? trade.tags.filter((t) => typeof t === 'string' && t) : [];
 
   return h(
     'span',
@@ -65,6 +67,7 @@ export function tradeBody(trade, { showDate = true, showInstrument = true } = {}
     ),
     badges.length ? h('span', { class: 'badge-row' }, badges) : null,
     h('span', { class: 'trade-kv' }, pairs),
+    tags.length ? h('span', { class: 'pill-row' }, tags.map((t) => h('span', { class: 'pill' }, `#${t}`))) : null,
     trade.note ? h('span', { class: 'trade-note' }, trade.note) : null,
   );
 }
@@ -293,8 +296,22 @@ function numberInput(value, label) {
   return input;
 }
 
-// 서버 오류 문장 → 칸. 매수 거래에 실현손익을 넣었다는 문장에는 '매수'도 들어 있으므로 실현손익을 먼저 본다.
+// 서버가 422에 준 field(필드 이름) → 칸.
+const SERVER_FIELDS = {
+  date: 'date',
+  side: 'side',
+  instrument: 'instrument',
+  quantity: 'quantity',
+  price: 'price',
+  amount: 'amount',
+  realized_pnl: 'pnl',
+  tags: 'tags',
+  note: 'note',
+};
+
+// field가 없을 때: 서버 오류 문장 → 칸. 매수 거래에 실현손익을 넣었다는 문장에는 '매수'도 들어 있으므로 실현손익을 먼저 본다.
 const ERROR_FIELDS = [
+  ['태그', 'tags'],
   ['실현손익', 'pnl'],
   ['수량', 'quantity'],
   ['단가', 'price'],
@@ -305,9 +322,31 @@ const ERROR_FIELDS = [
   ['매수·매도', 'side'],
 ];
 
-function fieldForMessage(message) {
-  for (const [word, key] of ERROR_FIELDS) if (message.includes(word)) return key;
+function fieldForError(err) {
+  if (err.field && SERVER_FIELDS[err.field]) return SERVER_FIELDS[err.field];
+  for (const [word, key] of ERROR_FIELDS) if (err.message.includes(word)) return key;
   return null;
+}
+
+const TAG_FORBIDDEN = /[,;\r\n]/;
+
+/** 거래 태그 칸: 최대 10개, 각 1~20자, 쉼표·세미콜론·줄바꿈 불가(계약). */
+function tagEditor(values) {
+  return listEditor({
+    kind: 'text',
+    label: '태그',
+    values,
+    max: 10,
+    maxLength: 20,
+    datalist: 'dl-trade-tags',
+    placeholder: '예: 분할매수',
+    validate: (name) => (TAG_FORBIDDEN.test(name) ? '태그에는 쉼표(,)나 세미콜론(;)을 넣을 수 없습니다.' : null),
+  });
+}
+
+/** 정수 반올림 나눗셈(0.5는 위로). a, b는 0 이상. */
+function roundDiv(a, b) {
+  return (2n * a + b) / (2n * b);
 }
 
 /**
@@ -391,8 +430,22 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
   pnlIn.id = uid('t');
   const pnlHint = h('p', { class: 'field-hint' });
 
-  // 메모
+  // 메모·태그
   const noteIn = h('textarea', { class: 'input', rows: 2, maxlength: 1000, value: base.note || '' });
+  const baseTags = Array.isArray(base.tags) ? base.tags.filter((t) => typeof t === 'string') : [];
+  const startTags = editing ? baseTags : Array.isArray(defaults.tags) ? defaults.tags.filter((t) => typeof t === 'string') : [];
+  const tags = tagEditor(startTags);
+  const tagInput = tags.el.querySelector('input');
+  fields.tags = { control: tagInput, msg: tags.el.querySelector('.field-msg') };
+
+  // 예상 손익(매도): 보유 추정이 complete일 때만, 눌러야 채운다.
+  const estBtn = h('button', { type: 'button', class: 'btn btn-small fill-btn', hidden: true });
+  const estHint = h(
+    'p',
+    { class: 'field-hint', hidden: true },
+    '기록된 거래로 계산한 추정입니다. 수수료·세금은 빠져 있으니 캡처에 실현손익이 보이면 그 값을 넣으세요.',
+  );
+  let estValue = null;
 
   const formMsg = h('p', { class: 'form-msg is-error', role: 'alert' });
   const cancelBtn = h('button', { type: 'button', class: 'btn' }, '취소');
@@ -401,7 +454,7 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
 
   const pnlField = fieldBox('pnl', '실현손익(원)', h('div', { class: 'pnl-input' }, pnlSign, pnlIn), {
     labelEl: h('label', { class: 'field-label', for: pnlIn.id }, '실현손익(원)'),
-    extra: pnlHint,
+    extra: [estBtn, estHint, pnlHint],
   });
   // fieldBox가 고른 첫 입력은 부호 선택이므로, 오류 칸은 숫자 칸으로 바꾼다.
   fields.pnl.control = pnlIn;
@@ -440,6 +493,7 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
       hint: '캡처에 보이는 체결 금액을 넣으세요. 수수료·세금 때문에 수량×단가와 다를 수 있어 저절로 채우지 않습니다.',
     }),
     pnlField,
+    tags.el,
     fieldBox('note', '메모', noteIn),
   );
   const form = h(
@@ -474,6 +528,7 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
     pnlHint.textContent =
       side === 'sell' ? '매도 캡처에 실현손익이 보일 때만 넣으세요.' : '매수 거래에는 실현손익을 넣지 않습니다. 칸을 비우거나 매도로 바꾸세요.';
     pnlHint.classList.toggle('is-warn', side !== 'sell');
+    scheduleEstimate();
   }
 
   function setSide(next) {
@@ -482,6 +537,73 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
     clearError('side');
     syncSide();
   }
+
+  // 예상 손익: 그날까지의 보유 추정(/api/holdings?as_of=)이 그 종목에 complete일 때만.
+  let estToken = 0;
+  let estTimer = null;
+
+  function hideEstimate() {
+    estValue = null;
+    estBtn.hidden = true;
+    estHint.hidden = true;
+  }
+
+  function scheduleEstimate() {
+    clearTimeout(estTimer);
+    estToken += 1;
+    hideEstimate();
+    estTimer = setTimeout(updateEstimate, 250);
+  }
+
+  async function updateEstimate() {
+    const token = estToken;
+    if (side !== 'sell') return;
+    const name = normalizeName(instIn.value);
+    const date = dateIn.value;
+    const q = parseDigits(qtyIn.value);
+    if (!name || !isValidYmd(date) || !Number.isSafeInteger(q) || q <= 0) return;
+    const a = parseDigits(amountIn.value);
+    const p = parseDigits(priceIn.value);
+    // 받은 돈: 금액이 있으면 금액, 없으면 단가×수량.
+    let proceeds = null;
+    if (Number.isSafeInteger(a)) proceeds = BigInt(a);
+    else if (Number.isSafeInteger(p)) proceeds = BigInt(p) * BigInt(q);
+    if (proceeds === null) return;
+    let data;
+    try {
+      data = await getHoldings({ as_of: date });
+    } catch {
+      return;
+    }
+    if (token !== estToken) return;
+    const key = foldName(name);
+    const item = (Array.isArray(data.items) ? data.items : []).find((i) => i && typeof i.name === 'string' && foldName(i.name) === key);
+    if (!item || item.complete !== true || !isNum(item.avg_price) || !isNum(item.quantity) || item.quantity <= 0) return;
+    // 고치는 중인 매도가 이미 계산에 들어 있으면 그 수량만큼은 판 것으로 친다(이동평균에서 매도는 평균 단가를 바꾸지 않는다).
+    let held = item.quantity;
+    if (editing && base.side === 'sell' && isNum(base.quantity) && base.instrument && foldName(base.instrument) === key && base.date <= date) {
+      held += base.quantity;
+    }
+    if (q > held) return;
+    const estimate = proceeds - BigInt(item.avg_price) * BigInt(q);
+    if (estimate >= BigInt(MAX_ABS) || estimate <= -BigInt(MAX_ABS)) return;
+    // 이미 그 값이 들어 있으면 단추를 보이지 않는다.
+    const typed = parseDigits(pnlIn.value);
+    if (Number.isSafeInteger(typed) && (pnlSign.value === 'minus' ? -typed : typed) === Number(estimate)) return;
+    estValue = Number(estimate);
+    estBtn.textContent = `평균 단가 ${groupDigits(item.avg_price)}원 기준 예상 손익 ${formatPnl(estValue).text} 채우기`;
+    estBtn.hidden = false;
+    estHint.hidden = false;
+  }
+
+  estBtn.addEventListener('click', () => {
+    if (estValue === null) return;
+    pnlSign.value = estValue < 0 ? 'minus' : 'plus';
+    pnlIn.value = groupDigits(Math.abs(estValue));
+    clearError('pnl');
+    formMsg.textContent = '';
+    hideEstimate();
+  });
   buyBtn.addEventListener('click', () => setSide('buy'));
   sellBtn.addEventListener('click', () => setSide('sell'));
   pnlIn.addEventListener('blur', syncSide);
@@ -510,6 +632,7 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
     const f = fields[key];
     if (!f) return false;
     f.msg.textContent = message;
+    f.msg.classList.add('is-error');
     f.control.setAttribute('aria-invalid', 'true');
     // 오류 문장이 같은 내용을 말하므로 매수 안내는 잠시 숨긴다.
     if (key === 'pnl') pnlHint.hidden = true;
@@ -546,14 +669,17 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
     ['pnl', pnlIn, 'input'],
     ['pnl', pnlSign, 'change'],
     ['note', noteIn, 'input'],
+    ['tags', tagInput, 'input'],
   ];
   for (const [key, control, type] of watch) {
     control.addEventListener(type, () => {
       clearError(key);
       formMsg.textContent = '';
       if (key === 'quantity' || key === 'price' || key === 'amount') updateFill();
+      if (key === 'quantity' || key === 'price' || key === 'amount' || key === 'date' || key === 'pnl') scheduleEstimate();
     });
   }
+  instIn.addEventListener('change', scheduleEstimate);
 
   // ----- 값 -----
 
@@ -571,6 +697,8 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
       digitsKey(amountIn),
       pnlIn.value.trim() ? `${pnlSign.value}${digitsKey(pnlIn)}` : '',
       noteIn.value,
+      tags.values(),
+      tagInput.value.trim(),
     ]);
   }
 
@@ -606,6 +734,7 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
         amount,
         realized_pnl: pnlAbs === null ? null : pnlSign.value === 'minus' ? -pnlAbs : pnlAbs,
         note: noteIn.value,
+        tags: tags.values(),
       },
     };
   }
@@ -619,7 +748,12 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
   }
 
   function showServerError(err) {
-    const key = err.status === 422 ? fieldForMessage(err.message) : null;
+    if (err.status === 401) {
+      // 로그인 화면이 뜨는 동안 이 창은 내려 두었다가, 다시 로그인하면 그대로 다시 뜬다.
+      formMsg.textContent = '로그인이 끊겨 저장하지 못했습니다. 입력한 내용은 그대로 있으니 저장을 다시 누르세요.';
+      return;
+    }
+    const key = err.status === 422 ? fieldForError(err) : null;
     if (key && setError(key, err.message)) {
       focusField(key);
     } else {
@@ -674,6 +808,11 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
     event.preventDefault();
     if (saving) return; // 중복 누름으로 거래가 두 번 생기지 않게
     clearErrors();
+    // 태그 칸에 쓰고 '추가'를 누르지 않은 값은 넣고 저장한다(넣을 수 없으면 멈춘다).
+    if (tags.pending() && !tags.commitPending()) {
+      tagInput.focus();
+      return;
+    }
     const result = collect();
     if (result.errors) {
       for (const [key, message] of result.errors) setError(key, message);
@@ -684,6 +823,10 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
     if (editing) {
       const patch = {};
       for (const [key, value] of Object.entries(body)) {
+        if (key === 'tags') {
+          if (JSON.stringify(value) !== JSON.stringify(baseTags)) patch.tags = value;
+          continue;
+        }
         const before = key === 'note' ? base.note || '' : base[key] ?? null;
         if (value !== before) patch[key] = value;
       }
