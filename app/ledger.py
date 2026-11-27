@@ -103,6 +103,19 @@ _TAG_FORBIDDEN = (",", ";", "\n", "\r")
 _NUMBERS = {"quantity": (1, "수량"), "price": (0, "단가"), "amount": (0, "금액"), "realized_pnl": (None, "실현손익")}
 
 _NOT_FOUND = "거래를 찾을 수 없습니다."
+# 응답에 키로 보여 줄 수 있는 읽기 전용 필드(알 수 없는 필드라도 이 이름이면 field로 알려 준다).
+_READ_ONLY = ("id", "source", "created_at", "updated_at")
+
+
+class FieldError(ApiError):
+    """거래 검증 오류(422). 본문은 {"detail": 문장, "field": 필드 이름 또는 null}(계약 "거래와 대시보드 › 엔드포인트").
+
+    ApiError의 하위 클래스라 ApiError를 잡는 곳(CSV 가져오기, 자동 인식)은 그대로 동작한다.
+    """
+
+    def __init__(self, detail: str, field: str | None) -> None:
+        super().__init__(422, detail)
+        self.field = field
 
 # 응답에 쓰는 종목 표기: 사진 목록에 같은 종목이 있으면 그 표기, 없으면 거래에 저장한 표기.
 DISPLAY_JOIN = "LEFT JOIN instruments i ON i.name_key = t.instrument_key"
@@ -252,7 +265,16 @@ def _parse_tags(value: Any) -> list[str]:
 
 
 def parse_field(field: str, value: Any) -> Any:
-    """필드 하나를 검증해 저장할 값으로 바꾼다. CSV 가져오기도 이 함수를 쓴다."""
+    """필드 하나를 검증해 저장할 값으로 바꾼다. CSV 가져오기도 이 함수를 쓴다. 틀리면 FieldError(field)."""
+    try:
+        return _parse_field(field, value)
+    except FieldError:
+        raise
+    except ApiError as exc:
+        raise FieldError(exc.detail, field) from None
+
+
+def _parse_field(field: str, value: Any) -> Any:
     if field == "date":
         return parse_date(value, "거래 날짜")
     if field == "side":
@@ -283,25 +305,28 @@ def parse_field(field: str, value: Any) -> Any:
 def parse_trade(payload: Any, partial: bool) -> dict[str, Any]:
     """POST(partial=False)·PATCH(partial=True) 본문을 검증한다. id·source·시각은 받지 않는다."""
     if not isinstance(payload, dict):
-        raise invalid("거래 내용은 JSON 객체로 보내 주세요.")
-    if any(key not in FIELDS for key in payload):
-        raise invalid("입력할 수 없거나 알 수 없는 항목이 들어 있습니다.")
+        raise FieldError("거래 내용은 JSON 객체로 보내 주세요.", None)
+    unknown = [key for key in payload if key not in FIELDS]
+    if unknown:
+        # 읽기 전용 필드(source 등)는 이름을 알려 주고, 정말 모르는 이름은 되돌려 보내지 않는다.
+        named = next((key for key in unknown if key in _READ_ONLY), None)
+        raise FieldError("입력할 수 없거나 알 수 없는 항목이 들어 있습니다.", named)
     if not partial:
         if "date" not in payload:
-            raise invalid("거래 날짜를 입력해 주세요.")
+            raise FieldError("거래 날짜를 입력해 주세요.", "date")
         if "side" not in payload:
-            raise invalid("매수·매도 구분을 입력해 주세요.")
+            raise FieldError("매수·매도 구분을 입력해 주세요.", "side")
     return {field: parse_field(field, payload[field]) for field in FIELDS if field in payload}
 
 
 def check_side_pnl(side: str, realized_pnl: int | None) -> None:
     if side == "buy" and realized_pnl is not None:
-        raise invalid("매수 거래에는 실현손익을 넣을 수 없습니다.")
+        raise FieldError("매수 거래에는 실현손익을 넣을 수 없습니다.", "realized_pnl")
 
 
 def _check_asset(connection: sqlite3.Connection, asset_id: str | None) -> None:
     if asset_id is not None and connection.execute("SELECT 1 FROM assets WHERE id = ?", (asset_id,)).fetchone() is None:
-        raise invalid("근거 사진을 찾을 수 없습니다.")
+        raise FieldError("근거 사진을 찾을 수 없습니다.", "asset_id")
 
 
 @dataclass(frozen=True)
@@ -429,7 +454,10 @@ def insert_trade(
     return get_trade(connection, record["id"]) if fetch else None
 
 
-def update_trade(connection: sqlite3.Connection, trade_id: str, changes: dict[str, Any]) -> dict[str, Any] | None:
+def update_trade(
+    connection: sqlite3.Connection, trade_id: str, changes: dict[str, Any], mark_edited: bool = True
+) -> dict[str, Any] | None:
+    """검증을 마친 변경을 적용한다. 사용자 수정(PATCH)은 edited를 1로 남긴다."""
     row = connection.execute("SELECT * FROM trades WHERE id = ?", (trade_id,)).fetchone()
     if row is None:
         return None
@@ -446,12 +474,39 @@ def update_trade(connection: sqlite3.Connection, trade_id: str, changes: dict[st
         )
     if "tags" in changes:
         _store_tags(connection, row["seq"], changes["tags"])
-    columns["edited"] = 1
+    if mark_edited:
+        columns["edited"] = 1
     columns["updated_at"] = _now()
     # 열 이름은 FIELDS와 위 고정 이름에서만 온다.
     assignments = ", ".join(f"{column} = ?" for column in columns)
     connection.execute(f"UPDATE trades SET {assignments} WHERE id = ?", [*columns.values(), trade_id])
     return get_trade(connection, trade_id)
+
+
+# ── 자동 인식(Backend)용 공개 함수: trades 표를 직접 읽거나 쓰지 않게 한다 ──
+
+
+def trade_flags(connection: sqlite3.Connection, trade_id: str) -> dict[str, Any] | None:
+    """거래의 {status, source, edited(bool)}. 거래가 없으면 None."""
+    row = connection.execute("SELECT status, source, edited FROM trades WHERE id = ?", (trade_id,)).fetchone()
+    if row is None:
+        return None
+    return {"status": row["status"], "source": row["source"], "edited": bool(row["edited"])}
+
+
+def refresh_auto_trade(connection: sqlite3.Connection, trade_id: str, changes: dict[str, Any]) -> dict[str, Any] | None:
+    """다시 인식한 값으로 자동 거래를 바꾼다. edited 표시는 남기지 않는다.
+
+    changes는 parse_trade(payload, partial=True)를 거친 값이다(검증 규칙은 POST·PATCH와 같다).
+    사용자가 손대지 않은 자동 거래(source auto, status needs_review, edited 아님)만 바꾸고 Trade를 돌려준다.
+    거래가 없거나 사용자가 정한 거래면 아무것도 하지 않고 None.
+    """
+    flags = trade_flags(connection, trade_id)
+    if flags is None or flags["source"] != "auto" or flags["status"] != "needs_review" or flags["edited"]:
+        return None
+    if "status" in changes:
+        raise FieldError("다시 인식한 값으로는 확인 상태를 바꿀 수 없습니다.", "status")
+    return update_trade(connection, trade_id, changes, mark_edited=False)
 
 
 def delete_trade(connection: sqlite3.Connection, trade_id: str) -> bool:
@@ -667,9 +722,25 @@ async def _read_json(request: Request) -> Any:
         raise invalid("요청 본문이 올바른 JSON이 아닙니다.") from None
 
 
+async def _trade_body(request: Request) -> Any:
+    """거래 POST·PATCH 본문. JSON이 아니면 이것도 거래 검증 오류(field: null)로 답한다."""
+    try:
+        return await _read_json(request)
+    except ApiError as exc:
+        raise FieldError(exc.detail, None) from None
+
+
+async def _field_error(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, FieldError)
+    return JSONResponse({"detail": exc.detail, "field": exc.field}, status_code=exc.status_code)
+
+
 def register(app: FastAPI, runtime: Runtime) -> None:
     """거래·대시보드·통계·보유·CSV 경로를 붙인다. 인증·Origin·본문 크기는 GuardMiddleware가 이미 검사한다."""
     from . import ledger_io, ledger_stats  # 두 모듈이 이 모듈을 불러 쓰므로 여기서 불러온다.
+
+    # FieldError는 ApiError보다 구체적인 형이라 이 처리기가 먼저 잡는다. 다른 경로의 오류 형태는 그대로다.
+    app.add_exception_handler(FieldError, _field_error)
 
     @app.get("/api/trades")
     def list_trades(request: Request) -> JSONResponse:
@@ -680,7 +751,7 @@ def register(app: FastAPI, runtime: Runtime) -> None:
 
     @app.post("/api/trades")
     async def create_trade(request: Request) -> JSONResponse:
-        values = parse_trade(await _read_json(request), partial=False)
+        values = parse_trade(await _trade_body(request), partial=False)
 
         def apply() -> dict[str, Any] | None:
             with runtime.database.write() as connection:
@@ -710,7 +781,7 @@ def register(app: FastAPI, runtime: Runtime) -> None:
 
     @app.patch("/api/trades/{trade_id}")
     async def patch_trade(trade_id: str, request: Request) -> JSONResponse:
-        changes = parse_trade(await _read_json(request), partial=True)
+        changes = parse_trade(await _trade_body(request), partial=True)
 
         def apply() -> dict[str, Any] | None:
             with runtime.database.write() as connection:
