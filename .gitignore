@@ -34,3 +34,6 @@ Thumbs.db
 *.apk
 *.aab
 *.hprof
+
+# Built app packages
+/dist/
