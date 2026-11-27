@@ -105,16 +105,27 @@ def check_apk(apk):
     for name in sorted(permissions & LIBRARY_OK):
         print("  라이브러리가 병합한 권한(이유 확인):", name)
     if "READ_EXTERNAL_STORAGE" in tree:
-        block = tree[tree.find("READ_EXTERNAL_STORAGE") - 300: tree.find("READ_EXTERNAL_STORAGE") + 300]
-        print("  READ_EXTERNAL_STORAGE maxSdkVersion:", re.findall(r"maxSdkVersion\(0x[0-9a-f]+\)=\(type 0x10\)(0x[0-9a-f]+)", block) or "없음(확인 필요)")
+        block = tree[tree.find("READ_EXTERNAL_STORAGE"): tree.find("READ_EXTERNAL_STORAGE") + 400]
+        found = re.findall(r"maxSdkVersion\(0x[0-9a-f]+\)=(?:\(type 0x10\))?(0x[0-9a-f]+|\d+)", block)
+        print("  READ_EXTERNAL_STORAGE maxSdkVersion:", found[0] if found else "없음(확인 필요)")
     for attr in ("usesCleartextTraffic", "allowBackup", "debuggable", "networkSecurityConfig", "dataExtractionRules",
                  "fullBackupContent"):
         values = re.findall(rf"android:{attr}\([^)]*\)=([^\n]+)", tree)
         print(f"  application {attr}:", values[0].strip() if values else "(없음)")
-    exported = re.findall(r"E: (activity|service|receiver|provider)[^\n]*\n(?:[^\n]*\n){0,12}?[^\n]*android:exported\([^)]*\)=\(type 0x12\)0xffffffff", tree)
-    print("  exported=true 구성 요소 종류:", exported or "없음")
-    names = re.findall(r'E: (activity|service|receiver|provider)[\s\S]*?android:name\(0x01010003\)="([^"]+)"', tree)
-    print("  구성 요소:", ", ".join(f"{kind}:{name.rsplit('.', 1)[-1]}" for kind, name in names))
+    # 구성 요소마다(E: 줄부터 다음 E: activity|service|receiver|provider 앞까지) 이름과 exported를 본다
+    blocks = re.split(r"\n\s*(?=E: (?:activity|service|receiver|provider|activity-alias) )", tree)
+    exported, names = [], []
+    for block in blocks:
+        head = re.match(r"\s*E: (activity|service|receiver|provider|activity-alias) ", block)
+        if not head:
+            continue
+        name = re.search(r'android:name\(0x01010003\)="([^"]+)"', block)
+        short = f"{head.group(1)}:{name.group(1).rsplit('.', 1)[-1] if name else '?'}"
+        names.append(short)
+        if re.search(r"android:exported\([^)]*\)=(?:\(type 0x12\))?(?:true|0xffffffff)", block.split("\n    E: ")[0]):
+            exported.append(short + (" (intent-filter 있음)" if "E: intent-filter" in block else ""))
+    print("  exported=true 구성 요소:", exported or "없음")
+    print("  구성 요소:", ", ".join(names))
     apksigner = tool("apksigner.bat") or tool("apksigner")
     if apksigner:
         _, certs = run([str(apksigner), "verify", "--print-certs", str(apk)])
@@ -135,6 +146,9 @@ def check_sources(src):
         hits = []
         for path in files:
             for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+                stripped = line.strip()
+                if stripped.startswith(("//", "*", "/*", "<!--")) and should is not True:
+                    continue   # 주석은 코드가 아니다(설명에 금지 낱말이 나와도 결함이 아니다)
                 if re.search(pattern, line, re.IGNORECASE if group == "의존성" else 0):
                     hits.append(f"{path.relative_to(src).as_posix()}:{number}: {line.strip()[:120]}")
         if should is True and not hits:
