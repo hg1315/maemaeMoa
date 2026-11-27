@@ -44,9 +44,14 @@ export function closeModals() {
   for (const close of [...openModals]) close();
 }
 
-/** dialog를 모달로 연다. 닫는 함수를 돌려준다. */
-export function openModal(dialog, { onClose } = {}) {
+/**
+ * dialog를 모달로 연다. 닫는 함수를 돌려준다.
+ * keepOpen(): 브라우저가 막을 수 없게 닫았을 때(사용자 동작 없이 누른 Esc·뒤로 가기) 부른다.
+ * true를 돌려주면 창을 다시 연다(입력 중인 내용을 지키고 먼저 물어보기 위해).
+ */
+export function openModal(dialog, { onClose, keepOpen } = {}) {
   let finished = false;
+  let closing = false;
   const finish = () => {
     if (finished) return;
     finished = true;
@@ -57,10 +62,22 @@ export function openModal(dialog, { onClose } = {}) {
   };
   function close() {
     if (finished) return;
+    closing = true;
     if (typeof dialog.close === 'function' && dialog.open) dialog.close();
     finish();
   }
-  dialog.addEventListener('close', finish);
+  dialog.addEventListener('close', () => {
+    if (finished) return;
+    if (!closing && keepOpen && typeof dialog.showModal === 'function' && keepOpen()) {
+      try {
+        dialog.showModal();
+        return;
+      } catch {
+        // 다시 열 수 없으면 그대로 닫는다.
+      }
+    }
+    finish();
+  });
   document.body.append(dialog);
   document.body.classList.add('no-scroll');
   if (typeof dialog.showModal === 'function') dialog.showModal();

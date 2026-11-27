@@ -7,6 +7,96 @@ import { confirmDialog, metaForm, openModal, toast } from './components.js';
 import { assetName, downloadUrl, formatBytes, originalUrl } from './format.js';
 import { formatDateTime } from './dates.js';
 import { FAILED_MESSAGE, analysisOf, autoFields, dateCandidates, isAnalyzing, pollAsset } from './analysis.js';
+import { openTradeDialog, tradePager } from './trades.js';
+import { groupDigits } from './format.js';
+
+/** 이 캡처로 거래를 새로 적을 때 미리 채울 값: 기록 날짜 중 가장 최근, 종목이 하나뿐이면 그 종목, 매수/매도. */
+function tradeDefaults(asset) {
+  const dates = Array.isArray(asset.dates) ? asset.dates : [];
+  const instruments = Array.isArray(asset.instruments) ? asset.instruments : [];
+  const defaults = {};
+  if (dates.length) defaults.date = dates[dates.length - 1];
+  if (instruments.length === 1) defaults.instrument = instruments[0];
+  if (asset.side === 'buy' || asset.side === 'sell') defaults.side = asset.side;
+  return defaults;
+}
+
+/** 사진 상세의 '이 캡처의 거래' 카드. */
+function tradesCard(getAsset) {
+  const count = h('p', { class: 'hint', role: 'status' });
+  const waitNote = h('p', { class: 'hint', hidden: true }, '인식이 끝나면 읽은 거래가 여기에 나타납니다.');
+  const msg = h('p', { class: 'form-msg', role: 'status' });
+  const addBtn = h('button', { type: 'button', class: 'btn btn-small' }, '거래 추가');
+  const confirmAllBtn = h('button', { type: 'button', class: 'btn btn-small btn-primary', hidden: true }, '모두 확인');
+
+  const say = (text, isError = false) => {
+    msg.textContent = text;
+    msg.classList.toggle('is-error', Boolean(text) && isError);
+  };
+
+  const pager = tradePager({
+    query: { asset_id: getAsset().id },
+    pageSize: 100,
+    rowOpts: { confirmable: true },
+    onFirst: (total, items) => {
+      const pending = items.filter((t) => t.status === 'needs_review').length;
+      count.textContent =
+        typeof total === 'number' && total > 0
+          ? `거래 ${groupDigits(total)}건${pending ? ` · 확인 전 ${groupDigits(pending)}건` : ''}`
+          : '';
+      confirmAllBtn.hidden = pending === 0;
+    },
+    onChange: () => say(''),
+    renderEmpty: () =>
+      h('p', { class: 'hint' }, '이 캡처에 연결된 거래가 없습니다. 체결 내역 캡처라면 ‘거래 추가’로 적을 수 있습니다.'),
+  });
+
+  addBtn.addEventListener('click', () => {
+    const asset = getAsset();
+    say('');
+    openTradeDialog({ assetId: asset.id, defaults: tradeDefaults(asset), onSaved: () => pager.refresh() });
+  });
+
+  confirmAllBtn.addEventListener('click', async () => {
+    confirmAllBtn.disabled = true;
+    say('');
+    try {
+      const res = await api.confirmTrades({ asset_id: getAsset().id });
+      bumpData();
+      const n = typeof res.updated === 'number' ? res.updated : null;
+      say(n === null ? '모두 확인했습니다.' : `거래 ${groupDigits(n)}건을 확인했습니다.`);
+    } catch (err) {
+      say(err.message, true);
+    } finally {
+      confirmAllBtn.disabled = false;
+    }
+    pager.refresh();
+  });
+
+  const el = h(
+    'section',
+    { class: 'card trades-card', 'aria-label': '이 캡처의 거래' },
+    h(
+      'div',
+      { class: 'block-head' },
+      h('h2', { class: 'section-title' }, '이 캡처의 거래'),
+      h('div', { class: 'block-actions' }, confirmAllBtn, addBtn),
+    ),
+    count,
+    waitNote,
+    pager.el,
+    msg,
+  );
+  return {
+    el,
+    load: () => pager.load(),
+    refresh: () => pager.refresh(),
+    total: () => pager.items().length,
+    setAnalyzing: (busy) => {
+      waitNote.hidden = !busy;
+    },
+  };
+}
 
 const ZOOM_CLASSES = ['z1', 'z2', 'z3', 'z4', 'z5'];
 const ZOOM_LABELS = ['화면 맞춤', '1.5배', '2배', '3배', '4배'];
@@ -109,13 +199,19 @@ function build(root, initial, ctx) {
     },
   });
 
+  // ----- 거래 -----
+  const trades = tradesCard(() => asset);
+
   /** 서버의 새 값을 화면 전체에 반영한다(폼은 저장하지 않은 편집을 지킨다). */
   function setAsset(updated) {
+    const wasAnalyzing = isAnalyzing(asset);
     asset = updated;
     form.refresh(updated);
     title.textContent = assetName(asset);
     renderStatus();
     renderAnalysis();
+    // 인식이 끝나면 자동 인식이 만든 거래가 생겼을 수 있다.
+    if (wasAnalyzing && !isAnalyzing(asset)) trades.refresh();
   }
 
   confirmBtn.addEventListener('click', async () => {
@@ -206,6 +302,7 @@ function build(root, initial, ctx) {
       anaDetail.textContent = [formatDateTime(a.analyzedAt), a.engine].filter(Boolean).join(' · ');
     }
     reBtn.disabled = anaBusy || analyzing;
+    trades.setAnalyzing(analyzing);
     renderCandidates();
   }
 
@@ -285,9 +382,12 @@ function build(root, initial, ctx) {
   const deleteMsg = h('p', { class: 'form-msg is-error', role: 'alert' });
   const deleteBtn = h('button', { type: 'button', class: 'btn btn-danger' }, '사진 삭제');
   deleteBtn.addEventListener('click', async () => {
+    const linked = trades.total();
     const ok = await confirmDialog({
       title: '이 사진을 삭제할까요?',
-      message: '원본과 썸네일, 입력한 정보가 모두 지워지고 되돌릴 수 없습니다.',
+      message:
+        '원본과 썸네일, 입력한 정보가 모두 지워지고 되돌릴 수 없습니다.' +
+        (linked > 0 ? ` 이 캡처에 연결된 거래 ${groupDigits(linked)}건은 지워지지 않고 근거 사진 연결만 끊깁니다.` : ''),
       confirmLabel: '삭제',
       danger: true,
     });
@@ -331,6 +431,7 @@ function build(root, initial, ctx) {
       h(
         'div',
         { class: 'detail-side' },
+        trades.el,
         anaCard,
         h('section', { class: 'card' }, h('h2', { class: 'section-title' }, '사진 정보'), form.el),
         h('section', { class: 'card' }, h('h2', { class: 'section-title' }, '파일'), info),
@@ -338,6 +439,7 @@ function build(root, initial, ctx) {
       ),
     ),
   );
+  trades.load();
   startPoll();
 }
 
