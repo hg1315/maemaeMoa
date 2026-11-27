@@ -283,7 +283,7 @@ class Analyzer:
                 raw, job.upload_date, dictionary=dictionary, db_names=db_names, known_dates=user_dates
             )
             # 체결 내역 화면(제안 유형이나 사용자가 정한 유형이 trade)에서만 거래 행을 읽는다.
-            rows = (
+            read = (
                 trade_rows.read_trades(
                     suggested["text"],
                     job.upload_date,
@@ -292,9 +292,12 @@ class Analyzer:
                     db_names=db_names,
                 )
                 if "trade" in (suggested["kind"], current["kind"])
-                else []
+                else trade_rows.ReadRows([], 0)
             )
+            rows = read.trades
             suggested["trades"] = [{key: value for key, value in row.items() if key != "row_key"} for row in rows]
+            # 거래 행으로 보이는데 숫자가 서로 맞지 않아 만들지 못한 행 수. 화면이 직접 입력을 권한다.
+            suggested["skipped_rows"] = read.skipped
             changes, applied = decide(current, previous, suggested)
             if changes:
                 library.apply_changes(connection, job.seq, changes)
