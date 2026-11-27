@@ -1,4 +1,4 @@
-// 사진 상세: 원본 보기·확대·다운로드, 정보 수정, 확인 처리, 삭제.
+// 사진 상세: 원본 보기·확대·다운로드, 정보 수정, 확인 처리, 삭제, 자동 인식(상태·다시 인식·날짜 후보).
 
 import { h } from './dom.js';
 import { api } from './api.js';
@@ -6,9 +6,18 @@ import { bumpData } from './state.js';
 import { confirmDialog, metaForm, openModal, toast } from './components.js';
 import { assetName, downloadUrl, formatBytes, originalUrl } from './format.js';
 import { formatDateTime } from './dates.js';
+import { FAILED_MESSAGE, analysisOf, autoFields, dateCandidates, isAnalyzing, pollAsset } from './analysis.js';
 
 const ZOOM_CLASSES = ['z1', 'z2', 'z3', 'z4', 'z5'];
 const ZOOM_LABELS = ['화면 맞춤', '1.5배', '2배', '3배', '4배'];
+
+const FIELD_LABEL = {
+  dates: '기록 날짜',
+  instruments: '종목',
+  kind: '자료 유형',
+  side: '매수/매도',
+  text: '검색용 본문',
+};
 
 /** 원본을 전체 화면으로 크게 본다. 확대하면 창 안에서 밀어서 본다. */
 function openViewer(asset) {
@@ -86,6 +95,27 @@ function build(root, initial, ctx) {
     statusBadge.className = confirmed ? 'badge badge-ok' : 'badge badge-warn';
     confirmBtn.textContent = confirmed ? '확인 필요로 되돌리기' : '확인 완료로 표시';
     confirmBtn.className = confirmed ? 'btn' : 'btn btn-primary';
+    // 인식 중에 확인하면 아직 채워지지 않은 값을 확인하는 셈이므로 끝날 때까지 막는다.
+    confirmBtn.disabled = !confirmed && isAnalyzing(asset);
+  }
+
+  // ----- 정보 수정 -----
+  const form = metaForm(asset, {
+    onSaved: (updated) => {
+      asset = updated;
+      title.textContent = assetName(asset);
+      renderStatus();
+      renderAnalysis();
+    },
+  });
+
+  /** 서버의 새 값을 화면 전체에 반영한다(폼은 저장하지 않은 편집을 지킨다). */
+  function setAsset(updated) {
+    asset = updated;
+    form.refresh(updated);
+    title.textContent = assetName(asset);
+    renderStatus();
+    renderAnalysis();
   }
 
   confirmBtn.addEventListener('click', async () => {
@@ -94,26 +124,149 @@ function build(root, initial, ctx) {
     actionMsg.textContent = '';
     actionMsg.classList.remove('is-error');
     try {
-      asset = await api.patchAsset(asset.id, { status: next });
-      form.setStatus(asset.status);
-      renderStatus();
+      setAsset(await api.patchAsset(asset.id, { status: next }));
       bumpData();
       actionMsg.textContent = asset.status === 'confirmed' ? '확인 완료로 표시했습니다.' : '확인 필요로 되돌렸습니다.';
     } catch (err) {
       actionMsg.textContent = err.message;
       actionMsg.classList.add('is-error');
     } finally {
-      confirmBtn.disabled = false;
+      renderStatus();
     }
   });
 
-  // ----- 정보 수정 -----
-  const form = metaForm(asset, {
-    onSaved: (updated) => {
-      asset = updated;
-      title.textContent = assetName(asset);
-      renderStatus();
-    },
+  // ----- 자동 인식 -----
+  const anaState = h('p', { class: 'ana-state', role: 'status' });
+  const anaDetail = h('p', { class: 'hint' });
+  const candBox = h('div', { class: 'candidates' });
+  const reBtn = h('button', { type: 'button', class: 'btn' }, '다시 인식');
+  const anaMsg = h('p', { class: 'form-msg', role: 'status' });
+  const anaCard = h(
+    'section',
+    { class: 'card analysis', 'aria-label': '자동 인식' },
+    h('h2', { class: 'section-title' }, '자동 인식'),
+    anaState,
+    anaDetail,
+    candBox,
+    h('div', { class: 'detail-actions' }, reBtn),
+    anaMsg,
+  );
+  let anaBusy = false;
+  let pollToken = 0;
+
+  function say(message, isError = false) {
+    anaMsg.textContent = message;
+    anaMsg.classList.toggle('is-error', Boolean(message) && isError);
+  }
+
+  function renderCandidates() {
+    const list = dateCandidates(asset);
+    if (!list.length) {
+      candBox.replaceChildren();
+      return;
+    }
+    candBox.replaceChildren(
+      h('p', { class: 'hint' }, '연도가 없는 날짜를 찾았습니다. 맞으면 눌러서 기록 날짜에 추가하세요.'),
+      h(
+        'div',
+        { class: 'candidate-list' },
+        list.map((c) => {
+          const shown = c.text.length > 20 ? `${c.text.slice(0, 20)}…` : c.text;
+          return h(
+            'button',
+            { type: 'button', class: 'btn candidate', disabled: anaBusy, onclick: () => addCandidate(c.date) },
+            shown ? `${shown} → ${c.date} 추가` : `${c.date} 추가`,
+          );
+        }),
+      ),
+    );
+  }
+
+  function renderAnalysis() {
+    const a = analysisOf(asset);
+    anaCard.hidden = !a;
+    if (!a) return;
+    const analyzing = a.state === 'pending' || a.state === 'running';
+    anaState.classList.toggle('is-error', a.state === 'failed');
+    anaState.classList.toggle('is-busy', analyzing);
+    if (analyzing) {
+      anaState.textContent = '인식 중…';
+      anaDetail.textContent = '끝나면 이 화면에 자동으로 채워집니다.';
+    } else if (a.state === 'failed') {
+      anaState.textContent = FAILED_MESSAGE;
+      anaDetail.textContent = a.error;
+    } else if (a.state === 'skipped') {
+      anaState.textContent = '자동 인식을 쓰지 않았습니다.';
+      anaDetail.textContent = '인식 기능이 꺼져 있거나 설치되어 있지 않습니다.';
+    } else {
+      const auto = [...autoFields(asset)].map((key) => FIELD_LABEL[key]).filter(Boolean);
+      if (asset.status === 'confirmed') anaState.textContent = '인식을 마쳤습니다. 확인한 사진입니다.';
+      else if (auto.length) anaState.textContent = `자동으로 채운 항목: ${auto.join(', ')}. 맞으면 ‘확인 완료로 표시’를 누르세요.`;
+      else anaState.textContent = '인식을 마쳤지만 자동으로 채운 항목이 없습니다.';
+      anaDetail.textContent = [formatDateTime(a.analyzedAt), a.engine].filter(Boolean).join(' · ');
+    }
+    reBtn.disabled = anaBusy || analyzing;
+    renderCandidates();
+  }
+
+  async function addCandidate(date) {
+    if (anaBusy) return;
+    const dates = Array.isArray(asset.dates) ? asset.dates : [];
+    const next = [...new Set([...dates, date])].sort();
+    if (next.length > 50) {
+      say('날짜는 50개까지 넣을 수 있습니다.', true);
+      return;
+    }
+    anaBusy = true;
+    say('');
+    renderAnalysis();
+    try {
+      const updated = await api.patchAsset(asset.id, { dates: next });
+      setAsset(updated);
+      form.includeDate(date);
+      bumpData();
+      say(`${date}을(를) 기록 날짜에 추가했습니다.`);
+    } catch (err) {
+      say(err.message, true);
+    } finally {
+      anaBusy = false;
+      renderAnalysis();
+    }
+  }
+
+  function startPoll() {
+    if (!isAnalyzing(asset)) return;
+    pollToken += 1;
+    const token = pollToken;
+    const detailEl = document.getElementById('detail');
+    const appEl = document.getElementById('app');
+    pollAsset(asset.id, {
+      // 다른 사진을 열거나 다른 화면으로 가면 멈춘다. 로그인 화면에 있는 동안은 기다린다.
+      alive: () => token === pollToken && root.isConnected && !(detailEl && detailEl.hidden),
+      ready: () => !(appEl && appEl.hidden),
+    }).then((final) => {
+      if (!final || token !== pollToken || !root.isConnected) return;
+      setAsset(final);
+      bumpData();
+    });
+  }
+
+  reBtn.addEventListener('click', async () => {
+    if (anaBusy) return;
+    anaBusy = true;
+    say('');
+    renderAnalysis();
+    try {
+      setAsset(await api.analyze(asset.id));
+      say(isAnalyzing(asset) ? '다시 인식을 요청했습니다.' : '');
+      bumpData();
+    } catch (err) {
+      say(err.message, true);
+    } finally {
+      anaBusy = false;
+      renderAnalysis();
+    }
+    startPoll();
   });
 
   // ----- 파일 정보 -----
@@ -143,9 +296,10 @@ function build(root, initial, ctx) {
     deleteMsg.textContent = '';
     try {
       await api.deleteAsset(asset.id);
+      pollToken += 1;
       bumpData();
       toast('사진을 삭제했습니다.');
-      ctx.back('#/dates');
+      ctx.back('#/dashboard');
     } catch (err) {
       deleteMsg.textContent = err.message;
       deleteBtn.disabled = false;
@@ -153,6 +307,7 @@ function build(root, initial, ctx) {
   });
 
   renderStatus();
+  renderAnalysis();
   root.append(
     title,
     h(
@@ -176,12 +331,14 @@ function build(root, initial, ctx) {
       h(
         'div',
         { class: 'detail-side' },
+        anaCard,
         h('section', { class: 'card' }, h('h2', { class: 'section-title' }, '사진 정보'), form.el),
         h('section', { class: 'card' }, h('h2', { class: 'section-title' }, '파일'), info),
         h('section', { class: 'card danger-zone' }, deleteBtn, deleteMsg),
       ),
     ),
   );
+  startPoll();
 }
 
 /** 상세 화면을 그린다. 사진을 불러왔으면 true. */
@@ -190,7 +347,7 @@ export async function renderAsset(container, id, ctx) {
   const root = h(
     'article',
     { class: 'view detail' },
-    h('button', { type: 'button', class: 'btn btn-quiet back-link', onclick: () => ctx.back('#/dates') }, '‹ 뒤로'),
+    h('button', { type: 'button', class: 'btn btn-quiet back-link', onclick: () => ctx.back('#/dashboard') }, '‹ 뒤로'),
     status,
   );
   container.replaceChildren(root);

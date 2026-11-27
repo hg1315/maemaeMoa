@@ -1,4 +1,4 @@
-# NAS 서버 구축 방안 (N1)
+# NAS 서버 구축 방안 (N1, N3)
 
 대상: Synology DS220+, RAM 2GB, DSM 7.1.1. 설계 문서다. NAS에는 접속하지 않았고 아무 설정도 바꾸지 않았다.
 
@@ -10,17 +10,19 @@
 
 | 파일 | 역할 | 검증 상태 |
 |---|---|---|
-| `deploy/Dockerfile` | 앱 이미지. 기반 `python:3.12-alpine`, root가 아닌 UID로 실행. | **미검증 초안.** 빌드해 보지 못했다. 잠금 파일의 모든 패키지에 Python 3.12·musl·x86_64용 휠이 있다는 것만 PyPI에서 확인했다. |
-| `deploy/docker-compose.yml` | 실행 정의: UID, 읽기 전용 루트, 메모리 상한, 연결 폴더 2개, 상태 점검. | **미검증 초안.** YAML 문법과 `.env` 변수 이름 대조만 했다. DSM의 docker-compose로 실행해 보지 못했다. |
-| `deploy/nas.env.example` | compose가 읽는 설정 예시. 비밀값 없음. | compose의 변수 14개와 이름이 일치함을 확인. |
-| `deploy/entrypoint.py` | 컨테이너 시작 스크립트. 데이터 폴더 확인, 업로드 임시 폴더 지정, uvicorn 실행. | **로컬 검증**(Windows, 실제 앱, 포트 8774). 컨테이너 안에서는 미검증. |
+| `deploy/Dockerfile` | 앱 이미지. 기반 `python:3.12-alpine3.24`, Tesseract 5.5.2와 인식 데이터(fast·best), root가 아닌 UID로 실행. | **미검증 초안.** 빌드해 보지 못했다. 잠금 파일의 모든 패키지에 Python 3.12·musl·x86_64용 휠이 있음(pytesseract·packaging 포함)을 PyPI에서, Alpine 3.24에 `tesseract-ocr` 5.5.2가 있고 실행 파일이 `/usr/bin/tesseract`이며 busybox에 `nice`가 있음을 Alpine 패키지에서 확인했다. |
+| `deploy/docker-compose.yml` | 실행 정의: UID, 읽기 전용 루트, 메모리 상한, 연결 폴더 2개, 상태 점검, 자동 인식 설정. | **미검증 초안.** YAML 문법과 `.env` 변수 이름 대조만 했다. DSM의 docker-compose로 실행해 보지 못했다. |
+| `deploy/nas.env.example` | compose가 읽는 설정 예시. 비밀값 없음. | compose의 변수 19개와 이름이 일치함을 확인. |
+| `deploy/entrypoint.py` | 컨테이너 시작 스크립트. 데이터 폴더 확인, 임시 폴더 지정, 자동 인식 설정 점검, uvicorn 실행. | **로컬 검증**(Windows, 실제 앱, 포트 8774). 컨테이너 안에서는 미검증. |
 | `deploy/backup_db.py` | DB 스냅샷(`snapshot`)과 기록·파일 대조(`verify`). | **로컬 검증**(Windows, 실제 앱). 컨테이너 안에서는 미검증. |
+| `deploy/fetch_tessdata.py` | 빌드 때 인식 데이터(best·fast, 한국어·영어)를 고정한 커밋에서 받아 SHA-256 확인. | **로컬 검증**: 실제로 받아 해시 일치, 다시 실행하면 건너뜀, 해시가 다르면 실패하고 파일을 남기지 않음. |
+| `deploy/tesseract-low` | Tesseract를 낮은 CPU 우선순위(nice 10)로 실행하는 감싸기. | **미검증 초안.** Windows에서는 돌려 볼 수 없다. |
 
-로컬 검증 내용(임시 폴더, 합성 이미지, 일회용 계정으로 31개 항목 통과): 데이터 폴더가 없거나 DB 없이 비어 있으면 시작을 거부한다. 1MB가 넘는 업로드의 임시 파일이 `data/.spool`에 생겼다가 사라진다. 업로드가 진행되는 중에 뜬 스냅샷이 무결성 검사를 통과한다. 원본·썸네일과 스냅샷만 새 폴더로 옮겨 앱을 띄우면 같은 계정으로 로그인되고 `/api/stats`가 같으며 원본이 열린다. 원본이 없거나 잘리거나(`--hash`를 주면) 내용이 바뀐 경우 `verify`가 실패한다.
+로컬 검증 내용(임시 폴더, 합성 이미지, 일회용 계정으로 31개 항목 통과): 데이터 폴더가 없거나 DB 없이 비어 있으면 시작을 거부한다. 1MB가 넘는 업로드의 임시 파일이 `data/.spool`에 생겼다가 사라진다. 업로드가 진행되는 중에 뜬 스냅샷이 무결성 검사를 통과한다. 원본·썸네일과 스냅샷만 새 폴더로 옮겨 앱을 띄우면 같은 계정으로 로그인되고 `/api/stats`가 같으며 원본이 열린다. 원본이 없거나 잘리거나(`--hash`를 주면) 내용이 바뀐 경우 `verify`가 실패한다. 자동 인식 설정 점검은 다섯 경우(정상, `MOA_OCR=off`, 실행 파일 없음, 언어 데이터 없음, 정해 둔 스레드 수 유지)를 확인했고, 시작할 때 남은 임시 파일 정리가 pytesseract의 `tess_*` 파일도 지운다.
 
 ## 1. 추천안
 
-**Docker 패키지 위에 앱 컨테이너 1개를 올린다. 관리자가 아닌 전용 계정의 UID로 실행하고, 내장 볼륨의 전용 공유 폴더 하나만 연결하고, 메모리 상한 768MB·uvicorn 워커 1개로 제한한다. 집 안에서 HTTP로 검증한 뒤 외부 접속은 포트를 열지 않는 VPN(Tailscale)으로 한다. 외장 하드는 백업 대상으로만 쓴다.**
+**Docker 패키지 위에 앱 컨테이너 1개를 올린다. 관리자가 아닌 전용 계정의 UID로 실행하고, 내장 볼륨의 전용 공유 폴더 하나만 연결하고, 메모리 상한 768MB·uvicorn 워커 1개로 제한한다. 집 안에서 HTTP로 검증한 뒤 외부 접속은 포트를 열지 않는 VPN(Tailscale)으로 한다. 외장 하드는 백업 대상으로만 쓴다. 자동 인식은 같은 컨테이너 안의 Tesseract(인식 데이터 fast, 스레드 1개, 낮은 우선순위)로 하고 캡처를 NAS 밖으로 보내지 않는다(2-1절).**
 
 먼저 결정할 것이 하나 있다. **DSM 7.1은 DS220+에서 보안 업데이트 기간이 끝났다.** Synology 수명 주기 문서(2026-10-13판)에 DSM 7.1의 유지보수 종료는 2024-06, 연장 지원(2025-06)은 목록에 있는 구형 모델만이고 DS220+는 그 목록에 없다 [공식 1]. DS220+는 DSM 7.4까지 릴리스 노트에 올라 있고 [공식 2], DSM 7.3(LTS)은 2027-10까지 유지보수된다 [공식 1]. 금융 캡처를 담는 서버이므로 **배포 전에 DSM을 올릴지 사용자가 먼저 정하는 것을 권한다.** DSM 업데이트는 되돌릴 수 없고 [공식 2], 이 설계 범위 밖의 NAS 변경이므로 여기서 결정하지 않는다. 아래 설계는 7.1.1 그대로일 때를 기준으로 쓰고, 7.2 이상일 때 달라지는 점을 따로 적었다.
 
@@ -38,7 +40,7 @@
 
 ### DSM 7.1.1의 Docker에서 조심할 것
 
-- **엔진이 20.10.3으로 오래됐다.** Docker는 20.10.10에서야 기본 seccomp 정책에 `clone3`을 넣었다 [공식 8]. 최신 Debian 기반 Python 이미지는 스레드 생성에 `clone3`을 쓰므로 20.10.3에서 "can't start new thread"로 실패할 수 있다 [추정]. 그래서 기반 이미지는 Alpine(`python:3.12-alpine`)을 기본으로 하고, 구축 순서 5단계에서 실제로 스레드가 도는지 먼저 시험한다. 실패하면 DSM을 7.2 이상으로 올리는 것이 정석이고, `seccomp=unconfined`는 격리를 낮추는 차선이다.
+- **엔진이 20.10.3으로 오래됐다.** Docker는 20.10.10에서야 기본 seccomp 정책에 `clone3`을 넣었다 [공식 8]. 최신 Debian 기반 Python 이미지는 스레드 생성에 `clone3`을 쓰므로 20.10.3에서 "can't start new thread"로 실패할 수 있다 [추정]. 그래서 기반 이미지는 Alpine(`python:3.12-alpine3.24`, 판 고정)을 기본으로 하고, 구축 순서 5단계에서 실제로 스레드가 도는지 먼저 시험한다. 실패하면 DSM을 7.2 이상으로 올리는 것이 정석이고, `seccomp=unconfined`는 격리를 낮추는 차선이다.
 - **화면에서 이미지 빌드·compose를 할 수 없다.** 7.1의 Docker 화면은 레지스트리에서 받은 이미지로 컨테이너를 만드는 마법사다 [공식 9]. 이 앱은 공개 레지스트리에 올리지 않으므로 SSH로 빌드·실행한다. SSH는 관리자 그룹 계정만 쓸 수 있다 [공식 10].
 - `docker-compose` 명령이 7.1.1 패키지에 들어 있는지는 [미확인]. 없을 때를 위해 9절에 같은 내용의 `docker run` 명령을 함께 적었다.
 
@@ -58,10 +60,121 @@ DS220+는 2GB 내장, 최대 6GB(2GB+4GB) [공식 11]. DSM과 기본 서비스�
 
 제한값 제안:
 
-- 컨테이너 메모리 상한 **768MB**(`--memory 768m`, 스왑 포함 같은 값). 4000만 화소 WebP 한 장(약 630MB + 기본 45MB)을 버티는 최소치다. 1단계에서 잰 여유가 1GB 미만이면 512MB로 낮추고, 그 경우 4000만 화소 PNG·WebP는 컨테이너가 OOM으로 재시작될 수 있음을 감수한다.
+- 컨테이너 메모리 상한 **768MB**(`--memory 768m`, 스왑 포함 같은 값). 4000만 화소 WebP 한 장(약 630MB + 기본 45MB)을 버티는 최소치다. 1단계에서 잰 여유가 1GB 미만이면 512MB로 낮추고, 그 경우 4000만 화소 PNG·WebP는 컨테이너가 OOM으로 재시작될 수 있음을 감수한다. 자동 인식(Tesseract 프로세스)을 더한 계산은 2-1절에 있다.
 - uvicorn 워커 **1개**. SQLite 쓰기가 하나이고, 로그인 시도 제한이 프로세스 메모리에 있어 워커마다 따로 세게 된다.
 - 이미지 디코딩 **동시 1건**. 앱이 이미 한 번에 한 배치만 처리하고 [저장소: `app/uploads.py:69-70,88`], JPEG는 썸네일 크기로 줄여 디코딩한다 [저장소: `app/images.py:82-84`]. 그래서 위 표에서 실제로 걸리는 값은 JPEG 32MB, PNG 330MB, WebP 629MB다.
-- 업로드 임시 파일은 메모리가 아니라 디스크에. Starlette는 1MB를 넘는 파트를 임시 파일로 넘기고 [저장소: `.venv/.../starlette/formparsers.py:135,218`], 위치는 `TMPDIR`을 따른다. 시작 스크립트가 `TMPDIR`을 `data/.spool`로 지정한다. `/tmp`는 tmpfs 16MB로만 둔다(tmpfs는 메모리 상한에 포함된다).
+- 업로드 임시 파일은 메모리가 아니라 디스크에. Starlette는 1MB를 넘는 파트를 임시 파일로 넘기고 [저장소: `.venv/.../starlette/formparsers.py:135,218`], 위치는 `TMPDIR`을 따른다. 시작 스크립트가 `TMPDIR`을 `data/.spool`로 지정한다. pytesseract가 인식할 이미지를 잠깐 저장하는 곳도 같은 `TMPDIR`이다 [저장소: `.venv/.../pytesseract/pytesseract.py:208-215`]. `/tmp`는 tmpfs 16MB로만 둔다(tmpfs는 메모리 상한에 포함된다).
+
+## 2-1. 자동 인식(로컬 OCR)
+
+계약의 "자동 인식 (로컬 OCR)" 절을 NAS에서 돌리는 설계다(`docs/api-contract.md`). 작업자 1개, 인식 전에 긴 변을 2600px 이하로 줄이고, 한 장 제한 시간은 60초다. 앱 쪽 구현(B2)은 아직 병합되지 않아 전처리·잠금 방식은 계약만 보고 썼다 [미확인].
+
+### 엔진과 인식 데이터 후보
+
+- 엔진: Alpine 3.24의 `tesseract-ocr` 5.5.2 [공식 27]. 이 PC는 5.4.0이다. Alpine 패키지는 OpenMP(`libgomp`)에 연결되어 있어 [공식 27] 그대로 두면 코어를 모두 쓴다. `OMP_THREAD_LIMIT=1`로 묶는다.
+- 인식 데이터 후보 세 가지 [공식 28]:
+
+| 세트 | 공식 설명 | 한국어+영어 크기 |
+|---|---|---|
+| `tessdata_best` | 가장 정확, 가장 느림, float 모델 | 27.9MB |
+| `tessdata` | legacy와 LSTM을 함께 담음. LSTM은 best를 정수화한 것으로 best보다 빠르고 약간 덜 정확 | 38.8MB |
+| `tessdata_fast` | 가장 빠름, 가장 덜 정확, best보다 작은 망 | 5.8MB |
+
+  이 PC의 `.tools/tessdata`는 `tessdata_best`와 같은 파일이다. Alpine의 `tesseract-ocr-data-kor` 패키지 안의 파일은 `tessdata`와 같은 파일이다(둘 다 SHA-256 일치) [측정].
+
+### 로컬 측정 [측정]
+
+조건: 합성 이미지(맑은 고딕으로 그린 한국어·영어 화면 낱말, 상장사 이름, 날짜·시각. 금액·수량은 넣지 않았고 실제 캡처는 쓰지 않았다), Tesseract 5.4.0, `-l kor+eng`, 기본 페이지 분할, 스레드 1개, CPU 1개 고정. 같은 PC에서 다른 팀 세션이 함께 돌고 있어 시간이 흔들렸다(같은 조건 3회: best 17.8~20.1초, fast 6.6~9.5초). 메모리는 Tesseract 프로세스의 최대 작업 집합이다.
+
+| 이미지 | best | tessdata (Alpine 데이터) | fast |
+|---|---|---|---|
+| 휴대폰 화면 1080×2400, 37줄 | 17.8~20.1초 / 92MB | 11.5초 / 126MB | 6.6~9.5초 / 76MB |
+| 같은 화면을 1170×2600으로 확대 | 26.1초 / 98MB | 12.9초 / 126MB | 10.8초 / 82MB |
+| 빽빽한 화면 1170×2600, 55줄 | 30.0초 / 106MB | 19.1초 / 126MB | 13.8초 / 86MB |
+| 계약 상한 2600×2600, 두 단 110줄 | 33.3초 / **149MB** | (재지 않음) | 6.5초 / 130MB |
+
+2600×2600에서 fast의 6.5초는 다른 측정과 맞지 않아 이상치로 본다. 메모리만 쓴다.
+
+정확도(합성 화면이라 참고용):
+
+- 날짜·종목 찾기는 세 세트가 비슷했다. 휴대폰 화면에서 종목 8/12, 날짜 7~8/8. 빽빽한 화면에서 날짜 10~11/11.
+- 줄 전체가 정확히 맞은 줄 수(빽빽한 화면): best 32/55, fast 25/55, tessdata 4/55.
+- `tessdata`(Alpine 데이터)는 한국어를 음절마다 띄어 썼고("주 문 일 자"), 빽빽한 화면 55줄을 183줄로 쪼갰으며, `--oem 1`을 주면 결과가 달라졌다. 그래서 탈락시켰다.
+
+CPU 특성:
+
+- DS220+의 Celeron J4025는 2코어 2.0~2.9GHz이고 SSE4.2까지만 있으며 AVX가 없다 [공식 29]. `-c dotproduct=sse`로 AVX 없는 CPU를 흉내 내면 best는 0.94~1.33배 느려졌다. 정수 모델(fast, tessdata)은 이 방법으로 흉내 내면 엉뚱한 글자가 나와 재지 못했다(가중치를 AVX2용으로 배치한 뒤 계산 경로만 바꿔서 생긴 일로 추정).
+- 스레드 제한을 풀면 이 PC(16스레드)에서 2배, CPU 2개로 묶으면 1.25배 빨라졌다(best).
+
+### NAS에서의 장당 시간 [추정]
+
+추정식: PC 단일 스레드 측정 × SIMD 보정 1.0~1.35 × CPU 차이 2.5~3.7. CPU 차이의 상한 3.7은 Geekbench 5 단일 코어 점수(i7-1370P 1872, J4025 500, 제3자 자료 [30])다. 이 PC는 i7-1360P이고 부하 중 최고 클럭을 유지하지 못한 것으로 보인다(P코어와 E코어로 추정한 논리 CPU 0번과 15번에서 시간이 같았다). 그래서 하한을 2.5로 잡았다.
+
+| 화면 | fast | best |
+|---|---|---|
+| 휴대폰 화면(37줄) | 약 17~47초 | 약 45~100초 |
+| 빽빽한 화면(55줄) | 약 35~70초 | 약 75~150초 |
+
+계약의 한 장 제한 시간 60초를 best는 대부분 넘기고, fast도 빽빽한 화면에서는 넘길 수 있다. 넘기면 그 사진은 `failed`가 되고 아무것도 채워지지 않는다. Backend가 확대·반전·여러 페이지 분할 모드를 쓰면(B2 지시) 그 횟수만큼 시간이 늘어난다. 확대만으로도 best는 1.35배, fast는 1.1~1.6배 늘었다.
+
+### 인식 데이터 결정: NAS 기본은 fast
+
+1. **시간.** best는 NAS에서 60초 제한을 넘길 가능성이 높다. 넘기면 아무것도 채워지지 않으므로 "사진을 보면 자동으로 채워져야 한다"는 요구를 지킬 수 없다.
+2. **정확도.** 합성 화면에서 날짜·종목 찾기는 best와 같았고, 줄 단위 정확도는 best보다 낮았다(25 대 32/55). 실제 캡처에서의 차이는 [미확인]이다. 이 작업에서는 실제 캡처를 열지 않았다. Backend가 best로 맞춘 규칙을 fast로도 확인해야 한다(12절 R6).
+3. **메모리.** 가장 적다(상한 130MB).
+
+best도 이미지에 넣어 둔다(27.9MB). NAS 실측이 충분히 빠르면 `.env`의 `MOA_TESSDATA_DIR=/opt/tessdata/best`로 바꾸고 `up -d`만 하면 된다. 다시 빌드할 필요가 없다. Alpine 데이터 패키지는 위 측정 결과로 쓰지 않는다.
+
+### 이미지 크기 증가 [추정]
+
+Alpine 3.24 패키지 색인의 설치 크기 합 [공식 27]과 데이터 파일 크기다. 레이어 오버헤드는 넣지 않았다.
+
+| 항목 | 설치 크기 | 내려받기 |
+|---|---|---|
+| Tesseract 5.5.2와 새로 들어오는 의존 패키지 39개(glib, icu, leptonica, cairo, pango 등) | 36.6MB | 14.6MB |
+| 인식 데이터 fast(kor 1.7 + eng 4.1) | 5.8MB | 5.8MB |
+| 인식 데이터 best(kor 12.5 + eng 15.4) | 27.9MB | 27.9MB |
+| pytesseract, packaging | 약 0.5MB | 0.15MB |
+| **합계** | **약 71MB** | **약 48MB** |
+
+best를 빼고 빌드하면(`--build-arg TESSDATA_SETS=fast`) 약 43MB가 는다. 기반 이미지에 이미 있는 라이브러리와 겹치면 조금 줄어든다. 실제 크기는 빌드 뒤 `docker images`로 확인한다 [미확인]. 빌드할 때 NAS가 `raw.githubusercontent.com`에 접속할 수 있어야 한다.
+
+### 메모리 상한(앱 + Tesseract 1개)
+
+컨테이너 메모리 상한에는 앱 프로세스와 Tesseract 자식 프로세스가 함께 들어간다. 인식 전처리 값은 "원본 열기 → 긴 변 2600px로 줄이기(JPEG는 축소 디코딩) → 회색조 PNG 저장"을 흉내 내어 잰 것이다 [측정].
+
+| 구성 요소 | 일상(휴대폰 캡처, 460만 화소 이하) | 최악(계약 상한 4000만 화소) |
+|---|---|---|
+| 앱 기본 | 45MB | 45MB |
+| 업로드 디코딩(한 번에 한 배치) | 약 40MB | 약 610MB(WebP), 310MB(PNG) |
+| 인식 전처리 | 약 62MB | 약 610MB(WebP), 380MB(PNG), 86MB(JPEG) |
+| Tesseract 프로세스 | 76~92MB | 130MB(fast), 149MB(best) |
+
+- 일상: 모두 겹쳐도 45 + 40 + 62 + 92 ≈ 240MB.
+- 최악, 업로드 디코딩과 인식 전처리가 동시에 일어나면 약 1.4GB. 어떤 상한에서도 OOM이다.
+- 최악, 둘이 같은 잠금을 쓰면(큰 디코딩은 한 번에 1건, Tesseract만 겹침) 45 + 610 + 150 + 15 ≈ 820MB. 768MB를 조금 넘는다.
+- 12절 R1(PNG·WebP 화소 상한 1600만)까지 적용하면 45 + 260 + 150 + 15 ≈ 470MB.
+
+제안: 상한 768MB를 유지하고, 앱이 R4(인식 전처리를 업로드 디코딩과 같은 잠금 안에서)를 지키게 한다. R1이 없으면 4000만 화소 WebP·PNG 업로드가 인식과 겹칠 때 OOM 재시작이 날 수 있다. 막으려면 `MOA_MEM_LIMIT=1g`로 올린다(1단계에서 잰 여유가 1.3GB 이상일 때만). OOM으로 재시작되면 업로드 중이던 요청은 실패하지만 배치가 원자적이라 반쯤 남지 않는다 [저장소: `app/uploads.py:126-217`]. `pending`·`running` 사진은 재시작 뒤 다시 인식된다(계약).
+
+CPU: Tesseract 하나가 2코어 중 하나를 인식 시간 내내 쓴다. 스레드 1개와 낮은 우선순위(`deploy/tesseract-low`, nice 10)로 다른 코어를 DSM과 앱 응답에 남긴다. 인식 중 앱 응답이 실제로 느려지는지는 9단계에서 잰다 [미확인].
+
+### 인식이 느릴 때의 사용자 경험
+
+작업자가 1개라 k번째 사진은 k × (장당 시간) 뒤에 채워진다. fast, 휴대폰 캡처 장당 17~47초로 추정하면:
+
+| 한 번에 올린 장수 | 마지막 사진이 채워지기까지 |
+|---|---|
+| 1장 | 약 20초~1분 |
+| 5장 | 약 1.5~4분 |
+| 20장 | 약 6~16분 |
+| 기존 캡처 200장 | 약 1~3시간 |
+
+- 업로드는 지금처럼 바로 끝나고 사진도 바로 보인다. 하지만 날짜가 채워지기 전에는 기록일 기준 날짜별 화면과 종목별 화면에 나오지 않고 미분류(날짜 없음)에 있다가, 인식이 끝나면 옮겨 간다. 사용자는 "올렸는데 안 보인다"고 느낄 수 있다. 업로드 화면의 `인식 중…`과 `/api/analysis/status`의 `pending` 수로 알린다(계약). 남은 장수 × 장당 시간으로 "약 N분 남음"을 보여 주면 더 낫다(Frontend 제안, 선택).
+- 기다리지 않고 직접 입력한 필드는 인식이 끝나도 덮어쓰지 않는다(계약 3번).
+- 제한 시간을 넘긴 사진에는 "자동 인식에 실패했습니다. 직접 입력해 주세요."가 뜬다. NAS에서 이 문구가 자주 보이면 R5(제한 시간)부터 확인한다.
+- **처음 대량 등록은 PC에서 한다.** NAS에서 수백 장을 인식하면 몇 시간 동안 한 코어를 쓴다. PC에서 등록·인식(best, 휴대폰 화면 장당 약 10~20초 [측정, 합성 화면])을 끝낸 뒤 데이터 폴더를 NAS로 옮긴다(6절 1번과 같은 절차). 인식 결과는 DB에 있으므로 함께 옮겨진다.
+- NAS가 재시작되면 하던 인식을 처음부터 다시 한다(계약). 재부팅 직후 잠시 CPU 사용이 오른다.
 
 ## 3. 계정과 권한
 
@@ -172,17 +285,30 @@ DS220+는 2GB 내장, 최대 6GB(2GB+4GB) [공식 11]. DSM과 기본 서비스�
 | 2 | 내장 볼륨에 공유 폴더 `maemae-moa`를 만들고 그 안에 `data`, `backup` 폴더를 만든다. (공유 폴더 삭제) | File Station에 보인다 |
 | 3 | 사용자 `moa`를 만든다: 관리자 그룹 제외, `maemae-moa`만 읽기/쓰기, 나머지 접근 금지, 응용 프로그램 모두 거부. (사용자 삭제) | 사용자 편집 화면의 권한 미리보기 |
 | 4 | 패키지 센터에서 Docker를 설치하고, 제어판 > 터미널에서 SSH를 켠다. 공유기에 22번 포트포워딩이 없는지 본다. (SSH 끄기, 패키지 제거) | `ssh <관리자>@<NAS IP>` 후 `sudo docker version`에 엔진 버전이 나온다 |
-| 5 | 기반 이미지 시험: `sudo docker run --rm python:3.12-alpine python -c "import threading as t; x=t.Thread(target=print,args=('ok',)); x.start(); x.join()"` | `ok`가 나온다. 오류면 1절 "조심할 것"대로 |
-| 6 | 8절 2~3번대로 소스 사본을 올리고 이미지를 빌드한다. (`sudo docker rmi maemae-moa:<해시>`) | `sudo docker images`에 태그가 보인다 |
-| 7 | `/volume1/docker/maemae-moa/`에 `deploy/docker-compose.yml`을 복사하고, `deploy/nas.env.example`을 `.env`로 복사해 채운다(`id moa`로 UID·GID 확인, 태그, 처음이면 `MOA_ALLOW_EMPTY_DATA=1`). 그 폴더에서 `sudo docker-compose up -d`. (`sudo docker-compose down`) | `sudo docker ps`에 Up, `sudo docker exec maemae-moa id`가 moa의 UID(0이 아님). 시작을 거부하면 `sudo docker logs maemae-moa`에 사유가 나온다 |
+| 5 | 기반 이미지 시험: `sudo docker run --rm python:3.12-alpine3.24 python -c "import threading as t; x=t.Thread(target=print,args=('ok',)); x.start(); x.join()"` | `ok`가 나온다. 오류면 1절 "조심할 것"대로 |
+| 6 | 8절 2~3번대로 소스 사본을 올리고 이미지를 빌드한다. 빌드 중에 인식 데이터를 GitHub에서 받는다. (`sudo docker rmi maemae-moa:<해시>`) | `sudo docker images`에 태그가 보이고 크기가 2-1절 추정(기존 + 약 71MB)과 비슷하다 |
+| 7 | `/volume1/docker/maemae-moa/`에 `deploy/docker-compose.yml`을 복사하고, `deploy/nas.env.example`을 `.env`로 복사해 채운다(`id moa`로 UID·GID 확인, 태그, 처음이면 `MOA_ALLOW_EMPTY_DATA=1`). 그 폴더에서 `sudo docker-compose up -d`. (`sudo docker-compose down`) | `sudo docker ps`에 Up, `sudo docker exec maemae-moa id`가 moa의 UID(0이 아님). `sudo docker logs maemae-moa`에 `[매매모아] 자동 인식: …` 줄이 있다. 시작을 거부하거나 인식 경고가 있으면 같은 로그에 사유가 나온다 |
 | 8 | 6절대로 소유자 계정을 확정한다. | `http://<NAS IP>:8765/api/auth/status`가 `setup_required:false` |
 | 9 | 집 안 검증: 휴대폰(Wi-Fi)으로 로그인, 여러 장 업로드, 검색, 원본 확대. 그동안 리소스 모니터와 `sudo docker stats`를 본다. | 11절 조건 1·5(내부망) |
+| 9-1 | 자동 인식 시간 재기: 평소 캡처 5장을 한 번에 올리고 마지막 사진이 채워질 때까지 시간을 잰다. 그동안 다른 화면(검색)을 열어 응답을 본다. 인식 데이터별 한 장 시간은 아래 명령으로 잰다. | 장당 시간이 제한 시간(60초, R5 적용 후 그 값)의 절반 이하면 그대로. best가 절반 이하면 best로 바꾸는 것을 검토한다. `OOMKilled`는 `false` |
 | 10 | 격리 확인. | 11절 조건 2 |
 | 11 | 백업 일정과 Hyper Backup 작업을 만들고 복구 연습을 한 번 한다. | 11절 조건 4 |
 | 12 | 컨테이너를 지우고 같은 명령으로 다시 만든다. NAS도 한 번 재시작한다. | 11절 조건 3 |
 | 13 | 외부 접속: NAS와 휴대폰에 Tailscale을 설치하고 같은 계정으로 로그인, 관리 콘솔에서 NAS의 키 만료를 끈다. (패키지 제거) | 11절 조건 5(외부망) |
 
 `.env`는 NAS에서 편집한다. Windows 메모장으로 고쳐 올리면 줄바꿈(CRLF) 때문에 값 끝에 보이지 않는 문자가 붙을 수 있다.
+
+9-1단계에서 인식 데이터별 한 장 시간을 재는 명령(미검증 초안). `<사진 ID>.<확장자>`는 `data/originals/`에 있는 실제 파일 이름이다. 결과 글자는 버리고 걸린 시간만 본다.
+
+```sh
+for set in fast best; do
+  echo "== $set"
+  sudo docker exec -e TESSDATA_PREFIX=/opt/tessdata/$set maemae-moa \
+    sh -c 'time /opt/moa/deploy/tesseract-low /data/originals/<사진 ID>.<확장자> stdout -l kor+eng > /dev/null'
+done
+```
+
+앱은 인식 전에 긴 변을 2600px 이하로 줄이므로, 이 명령으로 잰 시간은 휴대폰 캡처에서는 앱과 비슷하고 큰 사진에서는 앱보다 길게 나온다.
 
 7단계에서 `docker-compose` 명령이 없으면 같은 내용을 `docker run`으로 실행한다(미검증 초안, `<>`는 채울 값):
 
@@ -195,6 +321,8 @@ sudo docker run -d --name maemae-moa --restart unless-stopped \
   -v /volume1/maemae-moa/data:/data -v /volume1/maemae-moa/backup:/backup \
   -p 8765:8765 maemae-moa:<해시>
 ```
+
+자동 인식 설정(`MOA_OCR`, `MOA_TESSERACT_CMD`, `MOA_TESSDATA_DIR`, `MOA_OCR_LANG`, `OMP_THREAD_LIMIT`)은 이미지에 기본값이 들어 있어 이 명령에서는 생략했다. 바꿀 때만 `-e`로 넘긴다.
 
 DSM 7.2 이상이면: 4단계가 Container Manager 설치로 바뀌고, 5단계 문제가 사라지며(엔진 20.10.23 이상 [공식 4]), 7단계를 Project 화면에서 같은 compose 파일로 할 수 있다.
 
@@ -209,6 +337,8 @@ DSM 7.2 이상이면: 4단계가 Container Manager 설치로 바뀌고, 5단계 
 7. **NAS에서 지금 돌리는 다른 패키지**(Photos, Drive 등)가 있는가? 메모리 여유가 달라진다.
 8. **RAM 증설(4GB 추가)** 의향이 있는가? 필수는 아니다.
 9. SSH와 명령줄을 직접 쓸 수 있는가? 어렵다면 작업 스케줄러에서 스크립트를 실행하는 절차로 바꿔 쓴다.
+10. **NAS에서 자동 인식이 장당 20초~1분 걸려도 괜찮은가?** 20장을 올리면 다 채워지기까지 15분 안팎이다(2-1절 추정). 괜찮지 않으면 NAS에서는 인식을 끄고(`MOA_OCR=off`) PC에서 인식한 데이터를 옮기는 방식도 있다.
+11. **기존 캡처의 대량 등록을 PC에서 끝내고 NAS로 옮겨도 되는가?** NAS에서 하면 수백 장에 몇 시간이 걸린다.
 
 ## 11. 4단계 완료 조건 확인 방법
 
@@ -216,7 +346,7 @@ DSM 7.2 이상이면: 4단계가 Container Manager 설치로 바뀌고, 5단계 
 
 | 조건 | 확인 방법 |
 |---|---|
-| 1. 업로드·검색 중 메모리와 응답성 측정 | 휴대폰으로 20장 묶음 업로드, 검색, 원본 열기를 하면서 `sudo docker stats maemae-moa`의 MEM USAGE 최대값과 DSM 리소스 모니터의 메모리·스왑을 적는다. 큰 사진(1200만 화소 이상) 한 장도 올려 본다. `sudo docker inspect maemae-moa --format '{{.State.OOMKilled}} {{.RestartCount}}'`가 `false 0`. 분석(3단계)은 이번 범위 밖이라 측정 대상이 없다. |
+| 1. 업로드·검색 중 메모리와 응답성 측정 | 휴대폰으로 20장 묶음 업로드, 검색, 원본 열기를 하면서 `sudo docker stats maemae-moa`의 MEM USAGE 최대값과 DSM 리소스 모니터의 메모리·스왑을 적는다. 큰 사진(1200만 화소 이상) 한 장도 올려 본다. `sudo docker inspect maemae-moa --format '{{.State.OOMKilled}} {{.RestartCount}}'`가 `false 0`. 분석은 9-1단계: 5장을 올려 마지막 사진이 채워질 때까지의 시간, 그동안의 MEM USAGE 최대값(2-1절 일상 추정 약 240MB와 비교), 인식 중 검색 화면 응답 시간을 적는다. |
 | 2. 앱 계정이 다른 공유 폴더에 접근하지 않음 | `sudo docker inspect maemae-moa --format '{{json .Mounts}}'`에 `data`, `backup` 둘뿐. `sudo docker exec maemae-moa id`가 moa의 UID. `sudo docker exec maemae-moa ls /volume1`이 실패. `sudo -u moa ls /volume1/<다른 공유 폴더>`가 권한 거부 [미확인: DSM에서 `sudo -u` 동작]. |
 | 3. 재배포 후 원본·DB 유지 | 재배포 전후 `/api/stats` 숫자가 같고, 같은 사진의 원본이 열리고, 로그인 계정이 그대로다. NAS 재시작 뒤에도 컨테이너가 스스로 올라온다. |
 | 4. 새 저장 위치에 복구 | 7절 복구 연습. `backup_db.py verify --hash`가 "모든 기록의 원본과 썸네일이 있습니다"로 끝나고, 복원한 폴더로 띄운 앱의 `/api/stats`가 운영본과 같고 원본·썸네일이 보인다. |
@@ -239,16 +369,30 @@ DSM 7.2 이상이면: 4단계가 Container Manager 설치로 바뀌고, 5단계 
 - **R1 (계약 검토)** WebP는 4000만 화소 한 장에 약 630MB를 쓴다 [측정]. WebP 화소 상한을 1600만(약 260MB)으로 낮추면 컨테이너 상한을 512MB로 줄일 수 있다. 그대로 두면 상한 768MB가 필요하다.
 - **R2 (되돌리기 안전)** `Database.initialize()`가 시작할 때마다 `PRAGMA user_version = 1`을 다시 쓴다 [저장소: `app/database.py:79,94-96`]. 나중에 DB 구조 버전 2가 생기면, 되돌린 구버전 앱이 버전 표시를 1로 덮어써 신·구 구조를 구분할 수 없게 된다. 구조를 바꾸는 버전을 낼 때 "기존 버전이 더 높으면 덮어쓰지 않고 명확한 오류로 멈춘다"로 고쳐야 한다. 지금은 버전이 1뿐이라 문제가 없다.
 - **R3 (권장)** 루트에 `.dockerignore`(`data/`, `.venv/`, `.git/`, `tests/`)를 둔다. 루트 파일이라 Lead 소유다. 없어도 `git archive` 사본으로 빌드하면 같은 효과다.
+자동 인식(N3)으로 생긴 요구사항. 앱의 인식 구현(B2)이 병합되지 않아 계약 기준으로 썼다. 이미 그렇게 되어 있으면 변경은 필요 없다.
+
+- **R4 (필수, 메모리)** 인식 전처리에서 원본을 디코딩하는 부분을 업로드 디코딩과 같은 잠금 안에서 한다. Tesseract 실행은 잠금 밖이어도 된다. JPEG는 축소 디코딩(`Image.draft`)으로 연다. 이것이 없으면 4000만 화소 WebP 두 장이 겹쳐 약 1.4GB가 된다(2-1절).
+- **R5 (필수, 계약 변경)** 한 장 제한 시간을 환경변수로 바꿀 수 있게 한다(예: `MOA_OCR_TIMEOUT`, 기본 60). NAS에서는 180으로 둔다. DS220+에서는 fast도 빽빽한 화면에서 60초를 넘길 수 있다(2-1절 추정). 정해지면 `deploy/`에 반영한다.
+- **R6 (확인 요청)** B2에서 실제 캡처로 규칙을 맞출 때 best를 썼다면, 같은 캡처를 fast(`deploy/fetch_tessdata.py`로 받을 수 있다)로도 돌려 채워지는 비율을 비교해 달라. 크게 떨어지면 NAS 기본을 best로 바꾸고 R5의 제한 시간을 더 늘려야 한다.
+- **R7 (권장)** 확대·반전·여러 페이지 분할 모드처럼 한 장을 여러 번 인식하는 처리는 NAS에서 시간을 그 횟수만큼 늘린다. 횟수를 환경변수로 줄일 수 있게 하거나, 첫 번째 결과에서 날짜·종목을 찾으면 멈춘다. 확대는 이 PC 측정에서 정확도 이득 없이 시간만 1.1~1.6배 늘렸다(합성 화면).
+- **R8 (권장)** `analysis.engine`에 인식 데이터 이름을 넣는다(예: `tesseract 5.5.2 (kor+eng, fast)`). PC와 NAS의 결과를 구분하고, 나중에 best로 다시 인식할 사진을 고를 수 있다.
+- **R9 (계약 검토)** 긴 변 2600px 기준 축소는 세로로 긴 스크롤 캡처의 글자를 읽을 수 없게 만든다. 예를 들어 1080×8000은 351×2600이 되어 글자 높이가 1/3로 준다. 총 화소 기준 축소나 세로 분할을 검토해 달라. Tesseract 메모리는 입력 화소가 많을수록 늘었으므로(260만 화소 92MB → 676만 화소 149MB, best) 상한도 화소 수로 두는 것이 메모리 계획과 맞다.
+- **참고** pytesseract의 `nice` 인자를 쓰면 `deploy/tesseract-low` 없이도 우선순위를 낮출 수 있다 [저장소: `.venv/.../pytesseract/pytesseract.py:252-259`]. 앱이 그렇게 하면 감싸기 스크립트는 빼도 된다(둘 다 있어도 문제는 없다).
 - **알림** `deploy/backup_db.py verify`와 `deploy/entrypoint.py`는 DB 파일 이름(`moa.sqlite3`), `assets` 표의 `id·format·size·sha256` 열, 원본·썸네일 파일 이름 규칙에 의존한다. Backend가 이를 바꾸면 함께 고쳐야 한다. 구조가 다르면 `verify`는 추측하지 않고 실패한다.
 
 ## 확인하지 못한 것
 
 - NAS의 실제 메모리 여유, 내장 볼륨 구성, 외장 하드 파일 시스템.
-- 이미지 빌드와 컨테이너 실행 전체(로컬에 Docker 없음). 엔진 20.10.3에서 `python:3.12-alpine`이 문제없이 도는지, compose 파일의 옵션(`mem_limit`, `memswap_limit`, 고정 서브넷, `tmpfs`)을 DSM의 Docker가 모두 받아들이는지.
+- 이미지 빌드와 컨테이너 실행 전체(로컬에 Docker 없음). 엔진 20.10.3에서 `python:3.12-alpine3.24`가 문제없이 도는지, compose 파일의 옵션(`mem_limit`, `memswap_limit`, 고정 서브넷, `tmpfs`)을 DSM의 Docker가 모두 받아들이는지.
 - DSM 7.1.1 Docker 패키지에 `docker-compose`가 들어 있는지, 컨테이너 UID에 공유 폴더 ACL이 기대대로 적용되는지.
 - 시작 스크립트와 백업 스크립트는 Windows에서만 돌려 봤다. 리눅스 컨테이너 안에서의 동작(파일 권한, `docker exec`으로 실행)은 NAS에서 확인해야 한다.
 - Synology용 Tailscale 패키지에서 `tailscale serve` 동작과 전달 헤더, DSM 리버스 프록시의 업로드 크기 제한.
 - 메모리 측정은 Windows에서 한 것이다. 리눅스 컨테이너에서도 화소 버퍼 크기는 같지만 수치는 NAS에서 다시 잰다.
+- 자동 인식: 컨테이너 안 Tesseract 5.5.2(Alpine, musl)의 시간과 메모리, `deploy/tesseract-low`(busybox `nice`)의 동작, DS220+에서의 실제 장당 시간. 2-1절의 NAS 시간은 모두 추정이다.
+- 정수 모델(fast)이 AVX 없는 CPU에서 얼마나 느려지는지(이 PC에서 흉내 낼 수 없었다).
+- 실제 캡처에서 fast와 best의 정확도 차이. 이 작업에서는 실제 캡처를 열지 않았고 합성 화면으로만 비교했다.
+- 앱의 인식 구현(B2)의 전처리, 잠금, 제한 시간 처리. 병합되지 않아 계약만 보고 계산했다.
+- 이미지 빌드 때 NAS에서 `raw.githubusercontent.com`에 접속할 수 있는지.
 
 ## 출처
 
@@ -278,3 +422,7 @@ DSM 7.2 이상이면: 4단계가 Container Manager 설치로 바뀌고, 5단계 
 24. Hyper Backup 복원: https://kb.synology.com/en-global/DSM/help/HyperBackup/restore?version=7
 25. Btrfs 지원 모델: https://kb.synology.com/en-global/DSM/tutorial/Which_Synology_NAS_models_support_the_Btrfs_file_system
 26. 리버스 프록시(로그인 포털 고급): https://kb.synology.com/en-global/DSM/help/DSM/AdminCenter/system_login_portal_advanced?version=7
+27. Alpine 3.24 패키지 색인(x86_64 main·community `APKINDEX`, `tesseract-ocr` 5.5.2-r0와 의존성·설치 크기): https://dl-cdn.alpinelinux.org/alpine/v3.24/ , Python 이미지 태그: https://hub.docker.com/_/python
+28. Tesseract 인식 데이터 설명: https://tesseract-ocr.github.io/tessdoc/Data-Files.html , 저장소: https://github.com/tesseract-ocr/tessdata_best , https://github.com/tesseract-ocr/tessdata_fast , https://github.com/tesseract-ocr/tessdata
+29. Intel Celeron J4025 사양: https://www.intel.com/content/www/us/en/products/sku/197307/intel-celeron-processor-j4025-4m-cache-up-to-2-90-ghz/specifications.html , Synology 모델별 CPU 표: https://kb.synology.com/en-global/DSM/tutorial/What_kind_of_CPU_does_my_NAS_have
+30. Geekbench 5 단일 코어 비교(제3자 자료): https://technical.city/en/cpu/Celeron-J4025-vs-Core-i7-1370P

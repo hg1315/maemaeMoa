@@ -1,7 +1,7 @@
 // 열거값 한국어 이름과 표시용 변환.
 
 export const KINDS = ['trade', 'holdings', 'profit', 'memo', 'other'];
-export const SIDES = ['buy', 'sell', 'none'];
+export const SIDES = ['buy', 'sell', 'both', 'none'];
 export const STATUSES = ['needs_review', 'confirmed'];
 
 export const KIND_LABEL = {
@@ -15,6 +15,7 @@ export const KIND_LABEL = {
 export const SIDE_LABEL = {
   buy: '매수',
   sell: '매도',
+  both: '매수·매도',
   none: '해당 없음',
 };
 
@@ -28,9 +29,48 @@ export function normalizeName(value) {
   return String(value ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
 }
 
-/** 대소문자만 다른 이름을 같은 것으로 보기 위한 비교 키. */
+/** 대소문자나 공백만 다른 이름을 같은 것으로 보기 위한 비교 키('KODEX 200' = 'kodex200'). */
 export function foldName(value) {
-  return normalizeName(value).toLowerCase();
+  return normalizeName(value).replace(/\s+/g, '').toLowerCase();
+}
+
+// ---------- 거래 숫자 ----------
+// 값은 캡처에 보인 그대로다. null은 '—'로 보이고 0으로 바꾸지 않는다.
+
+export const TRADE_SIDE_LABEL = { buy: '매수', sell: '매도' };
+export const NONE = '—';
+
+export function isNum(n) {
+  return typeof n === 'number' && Number.isFinite(n);
+}
+
+/** 정수의 천 단위 쉼표(부호 없이). */
+export function groupDigits(n) {
+  const abs = Math.abs(n);
+  if (!Number.isInteger(abs)) return abs.toLocaleString('ko-KR');
+  return String(abs).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+/** 1,523,000원 / null → — */
+export function formatWon(n) {
+  return isNum(n) ? `${n < 0 ? '-' : ''}${groupDigits(n)}원` : NONE;
+}
+
+/** 10주 / null → — */
+export function formatShares(n) {
+  return isNum(n) ? `${groupDigits(n)}주` : NONE;
+}
+
+export function formatCount(n, unit = '건') {
+  return isNum(n) ? `${groupDigits(n)}${unit}` : NONE;
+}
+
+/** 실현손익: 이익 +·빨강, 손실 -·파랑, 0은 부호 없음, null은 —. {text, cls} */
+export function formatPnl(n) {
+  if (!isNum(n)) return { text: NONE, cls: 'pnl-none' };
+  if (n > 0) return { text: `+${groupDigits(n)}원`, cls: 'pnl-plus' };
+  if (n < 0) return { text: `-${groupDigits(n)}원`, cls: 'pnl-minus' };
+  return { text: '0원', cls: 'pnl-zero' };
 }
 
 /** 바이트 수를 읽기 쉬운 단위로. 숫자가 아니면 빈 문자열(가짜 값을 만들지 않는다). */

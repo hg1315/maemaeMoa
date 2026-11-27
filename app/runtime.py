@@ -7,7 +7,7 @@ import shutil
 import threading
 from pathlib import Path
 
-from . import config, ocr
+from . import config, ledger, ocr
 from .analysis import Analyzer, Recognizer
 from .auth import AuthService
 from .database import Database
@@ -82,6 +82,7 @@ class Runtime:
 
             database = Database(root / DATABASE_NAME)
             database.initialize()
+            ledger.initialize(database)
             recognizer, status = self._engine()
             uploads = UploadService(database, originals, thumbnails, staging)
             analyzer = Analyzer(database, uploads.original_path, recognizer, status, sync=self._sync_analysis)

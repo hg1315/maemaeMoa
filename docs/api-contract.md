@@ -1,6 +1,6 @@
 # 1~3단계 구현 계약 (Claude 팀 재구현판)
 
-범위: 본인만 쓰는 단일 소유자 로컬 앱. Python FastAPI + SQLite + Pillow, 빌드 없는 HTML/CSS/JS를 같은 출처에서 제공한다. 사진 자동 인식은 로컬 OCR로 한다("자동 인식" 절). 외부 AI 연동, 거래 원장, 손익 계산, 로고, NAS·Vercel 배포는 범위 밖이다. 화면 문구는 모두 한국어. 날짜 값은 달력 날짜이며 UTC 자정으로 변환하지 않는다.
+범위: 본인만 쓰는 단일 소유자 로컬 앱. Python FastAPI + SQLite + Pillow, 빌드 없는 HTML/CSS/JS를 같은 출처에서 제공한다. 사진 자동 인식은 로컬 OCR로 한다("자동 인식" 절). 거래 원장과 대시보드를 둔다("거래와 대시보드" 절). 승률·보유 같은 계산값과 내보내기·설치는 "통계·보유·내보내기" 절에 있다. 외부 AI 연동, 시세 연동, 로고, NAS·Vercel 배포는 범위 밖이다. 화면 문구는 모두 한국어. 날짜 값은 달력 날짜이며 UTC 자정으로 변환하지 않는다.
 
 이 문서는 Codex 팀의 1차 구현과 리뷰(R2)에서 드러난 문제를 반영해 다시 쓴 것이다. 1차 계약과 달라진 부분은 "1차 대비 변경" 절에 모았다.
 
@@ -72,6 +72,7 @@
 | Backend | `app/` | `app/main.py`가 `app`과 `create_app(data_dir=None)`을 제공. 경로는 pathlib로 저장소 기준, 데이터는 `MOA_DATA_DIR` 또는 `data/`. import만으로 데이터 폴더를 만들지 않는다. |
 | Frontend | `web/index.html`, `web/app.js`, `web/styles.css` (필요하면 `web/` 안에 모듈 추가) | 프레임워크·CDN·원격 글꼴 없음. 인라인 script/style·`style=""` 속성 없음(CSP). 사용자 문자열은 textContent로만 넣는다. |
 | Reviewer | `tests/`, `docs/review.md` | 표준 unittest + FastAPI TestClient. pytest 의존 없음. Pillow로 만든 이미지와 임시 폴더만 사용. |
+| Ledger | `app/ledger.py`와 `app/ledger_*.py` | 거래 원장·대시보드 API. `app/`의 다른 파일은 연결에 필요한 몇 줄만 고친다. |
 | NAS | `docs/nas-deploy.md`, `deploy/` | 설계와 배포 파일 초안. NAS 접속·설정 변경은 하지 않는다. |
 | Lead | 그 밖의 루트 파일, `docs/`, `tools/`, 통합 수정, Git | |
 
@@ -103,7 +104,7 @@
 
 ## 자동 인식 (로컬 OCR)
 
-사용자 결정(2026-11-18): 사진을 올리면 날짜·종목·자료 유형·매수/매도·검색용 본문이 **자동으로 채워진다.** 인식은 이 PC·NAS 안의 Tesseract(한국어+영어)로만 하고, 캡처를 외부 서비스로 보내지 않는다. 거래 행(수량·금액·손익)은 이번 범위가 아니다.
+사용자 결정(2026-11-18): 사진을 올리면 날짜·종목·자료 유형·매수/매도·검색용 본문이 **자동으로 채워진다.** 인식은 이 PC·NAS 안의 Tesseract(한국어+영어)로만 하고, 캡처를 외부 서비스로 보내지 않는다. 거래 행(수량·금액·손익)을 읽어 거래를 만드는 것은 "거래와 대시보드" 절에 있다.
 
 ### 동작
 
@@ -145,7 +146,7 @@
 - **instruments**: 종목명 사전(`app/data/`의 KRX 상장 종목·ETF 이름 목록 + 이 DB에 이미 있는 종목명)과 대조해 찾는다. 공백을 무시하고 긴 이름부터 맞춘다. 두 글자 이하 이름은 앞뒤가 글자·숫자가 아닐 때만 인정한다. 결과 표기는 사전의 표기(이미 DB에 있으면 그 표기)다. 사전에 없는 이름은 지어내지 않는다. 최대 30개.
 - **kind**: 화면에 보이는 낱말로 판정한다. 실현손익·매매손익 화면은 `profit`, 잔고·보유·평가금액 화면은 `holdings`, 체결·거래내역·매수/매도 주문 화면은 `trade`, 판정할 수 없으면 `other`(자동 반영하지 않음).
 - **side**: `trade`일 때만. 매수만 보이면 `buy`, 매도만 보이면 `sell`, 둘 다 보이면 `both`, 어느 쪽도 안 보이면 `none`(자동 반영하지 않음).
-- 숫자(수량·금액·손익)는 이번 범위에서 해석하지 않는다. 화면 어디에도 계산값을 만들지 않는다.
+- 숫자(수량·금액·손익)는 체결 내역 화면에서 거래를 만들 때만 읽는다("거래와 대시보드" 절). 계산값을 만들지 않는다.
 
 ### 엔드포인트 추가
 
@@ -170,3 +171,177 @@
 - 미분류(확인 필요): 자동으로 채워진 사진을 카드에서 바로 `확인`할 수 있다.
 - 검색용 본문이 자동 인식 결과일 때는 "자동 인식한 글자입니다. 틀린 글자가 있을 수 있습니다."라고 알린다.
 - `GET /api/analysis/status`가 `enabled:false`면 기록 올리기 화면에 이유를 한 줄로 보여 준다(업로드는 그대로 된다).
+
+## 거래와 대시보드
+
+사용자 결정(2026-11-18): 이 앱의 첫 화면은 **대시보드**다. 사용자가 처음부터 요구한 것은 "캡처를 올리면 거래 내용과 매매차익 실현 현황을 날짜별·종목별로 간편하게 보여 주는 것"이다. 사진 보관·조회는 그 근거 자료다.
+
+숫자의 출처는 캡처뿐이다. 화면에 보이는 값만 저장하고, 계산해서 만들어 넣지 않는다.
+
+### Trade
+
+```json
+{
+  "id": "uuid", "asset_id": "uuid 또는 null",
+  "date": "2026-02-02", "instrument": "기아", "side": "buy",
+  "quantity": 10, "price": 152300, "amount": 1523000, "realized_pnl": null,
+  "status": "needs_review", "source": "auto", "note": "",
+  "created_at": "2026-11-18T12:00:00Z", "updated_at": "2026-11-18T12:00:00Z"
+}
+```
+
+- `date`: 실제 달력 날짜, 필수. `side`: `buy|sell`, 필수.
+- `instrument`: 종목 이름 또는 `null`(화면에서 종목명이 안 보이는 거래). 이름 정규화와 같은 종목 판정은 사진의 종목과 같은 규칙·같은 목록을 쓴다.
+- `quantity`: 주 수, 1 이상 정수 또는 `null`. `price`: 체결 단가(원), 0 이상 정수 또는 `null`. `amount`: 체결 금액(원), 0 이상 정수 또는 `null`. `realized_pnl`: 실현손익(원), 부호 있는 정수 또는 `null`. 매수 거래의 `realized_pnl`은 항상 `null`이다(값을 주면 422).
+- **`null`과 0은 다르다.** 화면에 값이 없으면 `null`이다. `amount`를 `price × quantity`로 채우지 않는다.
+- 숫자 상한: 각 값의 절댓값 10^13 미만. `note` 최대 1000자.
+- `status`: `needs_review|confirmed`. `source`: `manual|auto`(읽기 전용). 사용자가 직접 만든 거래는 기본 `confirmed`·`manual`, 자동 인식이 만든 거래는 `needs_review`·`auto`.
+- `asset_id`: 근거 캡처. 그 사진을 지우면 거래는 남고 `asset_id`만 `null`이 된다.
+
+### 엔드포인트
+
+- `GET /api/trades` → `{items: Trade[], total}`. 쿼리: `date`, `from`, `to`, `instrument`(사진과 같은 일치 규칙, `instrument=`에 빈 값은 무시), `no_instrument=1`(종목 없는 거래만), `side`, `status`, `asset_id`, `limit`(기본 100, 1~500), `offset`. 정렬: 날짜 내림차순, 같은 날은 만든 시각 내림차순.
+- `POST /api/trades` JSON → Trade. `PATCH /api/trades/{id}` → Trade(생략한 필드 유지, 알 수 없는 필드·`source`·`id`는 422). `DELETE /api/trades/{id}` → `{ok:true}`.
+- `POST /api/trades/confirm` JSON `{ids:[...]}` 또는 `{asset_id:"..."}` → `{updated: 수}`. 해당 거래를 `confirmed`로 바꾼다.
+- `GET /api/dashboard` 쿼리 `from`, `to`(둘 다 선택, 양 끝 포함), `scope=all|confirmed`(기본 all) →
+
+```json
+{
+  "range": {"from": null, "to": null, "first_date": "2026-01-16", "last_date": "2026-05-06"},
+  "totals": {
+    "trades": 27, "buy_count": 22, "sell_count": 5, "instruments": 6,
+    "buy_amount": 0, "sell_amount": 0, "realized_pnl": 0,
+    "unconfirmed": 12, "missing_amount": 1, "missing_pnl": 2
+  },
+  "by_month": [{"month": "2026-01", "trades": 9, "buy_amount": 0, "sell_amount": 0, "realized_pnl": null}],
+  "by_date": [{"date": "2026-02-02", "trades": 6, "buy_amount": 0, "sell_amount": 0, "realized_pnl": null}],
+  "by_instrument": [{"name": "기아", "trades": 2, "buy_quantity": 0, "buy_amount": 0, "sell_quantity": null, "sell_amount": null, "realized_pnl": null, "last_date": "2026-02-02"}],
+  "recent": [],
+  "assets": {"total": 15, "undated": 7, "needs_review": 8, "analysis_pending": 0}
+}
+```
+
+  - 위 예시의 0은 자리 표시다. 실제 값은 범위 안 거래에서 더한다.
+  - **합계는 더할 값이 하나도 없으면 `null`이다**(0이 아니다). 일부만 `null`이면 있는 값만 더하고, 빠진 건수를 `missing_amount`(금액 없는 거래 수)·`missing_pnl`(실현손익 없는 매도 수)에 알린다.
+  - `scope=confirmed`면 `confirmed` 거래만 집계한다. `unconfirmed`는 scope와 무관하게 범위 안의 `needs_review` 거래 수다.
+  - `range.first_date`·`last_date`: scope·기간 필터와 무관하게 전체 거래의 가장 이른·늦은 날짜(없으면 `null`).
+  - `by_month`·`by_date`: 오름차순, 거래 없는 달·날은 생략. `by_instrument`: `last_date` 내림차순, 그다음 이름. 종목 없는 거래는 `name: null` 한 줄로 모으고 맨 뒤.
+  - `recent`: 범위 안 거래 중 `GET /api/trades` 정렬로 앞 10건.
+  - `assets`: 사진 통계(전체, 날짜 없음, 확인 필요, 인식 대기).
+  - 기간 내 순매수 수량, 평균 단가, 수익률, 현재 보유량은 이 응답에서 **계산하지 않는다.** 계산값은 아래 "통계·보유·내보내기" 절의 응답에만 있고, 화면에서 계산값임을 밝힌다.
+  - 실현손익은 매도 거래에 적힌 값의 합이다. 손익 요약 캡처(`kind: profit`)의 숫자를 여기에 더하지 않는다(이중 집계 방지).
+
+### 자동 인식으로 거래 만들기
+
+- 체결 내역 화면(`kind: trade`)에서 행마다 거래 후보를 읽는다: 날짜, 매수/매도, 수량, 단가, 금액, 실현손익, 종목(화면에 있을 때).
+- 날짜와 매수/매도가 읽히고 수량·금액 중 하나 이상이 읽힌 행만 거래로 만든다. 읽은 글자에 숫자가 아닌 것이 섞여 확신할 수 없는 값은 `null`로 둔다. 추측으로 보정하지 않는다.
+- 인식이 끝나면 `source: auto`, `status: needs_review`, `asset_id`가 그 사진인 거래를 만들고, `analysis.suggested.trades`에 같은 내용을 남긴다. `analysis.applied`에 `trades`가 들어간다.
+- 다시 인식하면 그 사진의 `auto`·`needs_review` 거래 중 **사용자가 고치지 않은 것만** 새 결과로 바꾼다. 사용자가 고쳤거나 확인한 거래는 그대로 두고, 같은 행을 또 만들지 않는다.
+
+### 화면
+
+- 로그인 후 첫 화면과 첫 번째 탭은 `대시보드`다. 탭: 대시보드 / 날짜별 / 종목별 / 검색, 그리고 `+ 기록`.
+- 대시보드:
+  - 기간 선택: 전체(기본) / 이번 달 / 최근 3개월 / 올해.
+  - 요약: 매수 금액, 매도 금액, 실현손익, 거래 수. 실현손익은 이익이면 빨강·`+`, 손실이면 파랑·`-`(국내 증권 화면 관례). 색에만 의존하지 않게 부호를 함께 쓴다.
+  - 확인 전 거래가 있으면 "자동 인식 N건이 확인 전입니다"와 `확인된 것만 보기` 전환.
+  - 금액·손익이 빠진 거래가 있으면 "금액 없는 거래 N건은 합계에서 빠졌습니다"처럼 알린다.
+  - 월별 추이: 매수·매도 금액 막대(SVG, 라이브러리 없음, 인라인 style 없음). 값은 표로도 읽을 수 있게 한다.
+  - 종목별 표: 종목, 매수 금액, 매도 금액, 실현손익. 누르면 그 종목의 거래와 사진.
+  - 날짜별 목록: 날짜, 그날의 매수·매도·실현손익. 누르면 날짜별 화면의 그날.
+  - 최근 거래: 근거 캡처 썸네일과 함께. 누르면 사진 상세.
+  - 거래가 없으면 0을 늘어놓지 않고 "아직 거래 기록이 없습니다"와 캡처 올리기·직접 추가 버튼.
+- 사진 상세: 이 캡처에 연결된 거래 목록. 추가·수정·삭제, 한 건씩 확인, `모두 확인`.
+- 날짜별·종목별 화면: 그날·그 종목의 거래를 사진 목록 위에 보여 준다.
+- 숫자 표시: 천 단위 쉼표와 `원`·`주`. `null`은 `—`. 입력은 `inputmode="numeric"`.
+## 통계·보유·내보내기
+
+사용자 결정(2026-11-26): 비슷한 매매일지 앱과 같은 수준까지 만든다. 그래서 "계산하지 않는다"던 승률·수익률·보유를 제공한다. 원칙은 둘이다. **저장하는 값은 여전히 캡처나 사용자가 적은 값뿐**이고, 계산값은 응답에서만 만들어 화면에 "기록된 거래로 계산"이라고 밝힌다. 계산에 필요한 값이 없으면 추측하지 않고 `null`과 사유를 준다.
+
+### Trade 추가 필드
+
+- `tags`: 문자열 배열, 기본 `[]`. 최대 10개, 각 1~20자. 앞뒤 공백 제거, 대소문자·공백 무시로 같은 태그는 첫 번째만 남기고 순서를 유지한다. 쉼표·줄바꿈이 든 태그는 422.
+- `GET /api/trades`에 `tag`(정확히 일치, 대소문자·공백 무시) 필터 추가. `GET /api/tags` → `{items: [{name, trades}]}`(많이 쓴 순, 그다음 이름).
+
+### `GET /api/stats`
+
+쿼리는 대시보드와 같다(`from`, `to`, `scope`). 대상은 범위 안의 **실현손익이 적힌 매도**("청산 거래")다. 순서는 날짜 오름차순, 같은 날은 만든 시각 오름차순.
+
+```json
+{
+  "range": {"from": null, "to": null, "first_date": "2026-01-16", "last_date": "2026-05-06"},
+  "closed": 0, "wins": 0, "losses": 0, "even": 0,
+  "win_rate": null, "gross_profit": null, "gross_loss": null, "profit_factor": null,
+  "avg_win": null, "avg_loss": null, "payoff_ratio": null, "return_rate": null,
+  "best": null, "worst": null,
+  "streak": {"current_kind": null, "current_length": 0, "max_win": 0, "max_loss": 0},
+  "equity": [{"date": "2026-02-02", "realized_pnl": 0, "cumulative": 0}],
+  "max_drawdown": null,
+  "by_weekday": [{"weekday": 0, "trades": 0, "closed": 0, "wins": 0, "losses": 0, "realized_pnl": null}],
+  "by_instrument": [{"name": "기아", "closed": 0, "wins": 0, "losses": 0, "win_rate": null, "realized_pnl": null, "return_rate": null}]
+}
+```
+
+- `wins`: 실현손익 > 0, `losses`: < 0, `even`: = 0. `win_rate` = wins ÷ (wins + losses). 분모가 0이면 `null`.
+- `gross_profit`: 이익의 합(양수), `gross_loss`: 손실의 합(음수, 부호 유지). 해당 거래가 없으면 `null`. `profit_factor` = gross_profit ÷ |gross_loss|, 둘 중 하나라도 `null`이면 `null`.
+- `avg_win`·`avg_loss`: 평균(원). `payoff_ratio` = avg_win ÷ |avg_loss|.
+- `return_rate`(실현 수익률): 금액과 실현손익이 모두 있는 매도만으로 Σ실현손익 ÷ Σ(금액 − 실현손익). 분모가 0 이하면 `null`.
+- 비율은 소수 넷째 자리까지 반올림한 수(0.6667), 평균은 원 단위 정수(0.5는 0에서 먼 쪽으로).
+- `best`·`worst`: `{trade_id, date, instrument, realized_pnl}`. 실현손익이 가장 큰·작은 청산 거래, 같으면 앞선 것. 청산 거래가 없으면 `null`.
+- `streak`: `even`은 연속을 끊지 않고 건너뛴다. `current_kind`는 `win|loss|null`.
+- `equity`: 청산 거래가 있는 날만, 오름차순. `cumulative`는 범위 첫날부터의 누적. `max_drawdown`: 누적 손익이 앞선 최고점(시작값 0 포함)에서 가장 많이 내려간 폭(0 이하 정수), `equity`가 비면 `null`.
+- `by_weekday`: 항상 7줄, `weekday` 0=월 … 6=일. `trades`는 그 요일의 모든 거래 수.
+- `by_instrument`: 청산 거래가 있는 종목만, 실현손익 내림차순, 그다음 이름. 종목 없는 거래는 `name: null` 한 줄로 맨 뒤.
+
+### `GET /api/holdings`
+
+쿼리 `scope`(기본 all), `as_of`(선택, 그날까지의 거래만).
+
+```json
+{
+  "as_of": null,
+  "items": [{"name": "기아", "quantity": 10, "avg_price": 152300, "cost": 1523000,
+             "buy_quantity": 10, "sell_quantity": 0, "first_date": "2026-02-02", "last_date": "2026-02-02",
+             "complete": true, "issues": []}],
+  "excluded": {"no_instrument": 0}
+}
+```
+
+- 종목이 있는 거래만, 종목별로 날짜 오름차순·만든 시각 오름차순으로 **이동평균법** 계산.
+  - 매수: 수량을 더하고, 원가에 `amount`(없으면 `price × quantity`)를 더한다.
+  - 매도: 직전 평균 단가 × 수량만큼 원가를 빼고 수량을 뺀다.
+- `issues`(있으면 `complete: false`): `missing_quantity`(수량 없는 거래가 있어 건너뜀), `missing_price`(금액·단가가 모두 없는 매수가 있음 → `avg_price`·`cost`는 `null`), `sell_exceeds_buy`(기록된 보유보다 많이 팔았음 → 수량·원가를 0으로 두고 계속).
+- `avg_price`: 원 단위 반올림 정수. 수량이 0이거나 원가를 모르면 `null`.
+- 정렬: 수량 > 0인 종목 먼저, 그다음 `last_date` 내림차순, 이름. 수량이 0인 종목(정리됨)도 포함한다.
+- 현재가·평가손익은 없다(시세를 받지 않는다).
+
+### 내보내기·가져오기
+
+- `GET /api/export/trades.csv`: `GET /api/trades`와 같은 필터(`limit`·`offset` 없음, 전부). `text/csv; charset=utf-8`, BOM 포함, `Content-Disposition: attachment; filename="maemae-moa-trades-YYYYMMDD.csv"`. 날짜 오름차순.
+  - 열: `날짜,종목,구분,수량,단가,금액,실현손익,상태,태그,메모`. 구분은 `매수|매도`, 상태는 `확인|확인 전`, 태그는 `;`로 잇는다. 빈 값은 빈 칸.
+  - 글자 열(종목·태그·메모)이 `=`, `+`, `-`, `@`, 탭으로 시작하면 앞에 `'`를 붙인다(수식 주입 방지).
+- `POST /api/import/trades`: multipart `file`(CSV, 1MB·5000행 이하, UTF-8/UTF-8 BOM/CP949), 쿼리 `dry_run=1` 선택 → `{rows, valid, created, errors: [{row, field, message}]}`.
+  - 위 내보내기 형식을 그대로 받는다. `상태`·`태그`·`메모` 열은 없어도 된다. 내보낼 때 붙인 `'`는 떼고 읽는다.
+  - **전부 아니면 전무**: 오류가 한 줄이라도 있으면 아무것도 저장하지 않고 `created: 0`. `dry_run=1`이면 검사만 한다. `row`는 머리글 다음 줄이 1.
+  - 저장되는 거래는 `source: manual`, `asset_id: null`. 검증 규칙은 `POST /api/trades`와 같다.
+- `GET /api/export/backup` → 전체 백업 zip(`application/zip`): DB의 일관된 사본과 원본·썸네일 파일. 계정의 비밀번호 해시가 들어 있으므로 화면에서 "안전한 곳에만 보관"이라고 알린다. 복원은 서버를 멈추고 파일을 풀어 넣는 수동 절차(`docs/nas-deploy.md`)다.
+
+### 계정
+
+- `POST /api/auth/password` JSON `{current_password, new_password}` → `{ok: true}`. 현재 비밀번호가 틀리면 401, 새 비밀번호는 가입과 같은 규칙. 성공하면 다른 세션은 모두 끊고 지금 세션만 남긴다.
+
+### 설치(PWA)·테마
+
+- `GET /manifest.webmanifest`(이름 `매매모아`, `display: standalone`, 아이콘 192·512 PNG와 maskable), `GET /sw.js`(범위 `/`). 서비스 워커는 **앱 껍데기(HTML·CSS·JS·아이콘)만** 캐시한다. `/api/`와 `/media/`는 절대 캐시하지 않는다(금융 정보가 기기 캐시에 남지 않게). 오프라인이면 "서버에 연결할 수 없습니다" 화면.
+- 다크 모드: `prefers-color-scheme`를 따르고 설정에서 `시스템/밝게/어둡게`를 고를 수 있다(기기에만 저장). 이익 빨강·손실 파랑은 두 테마 모두 대비 4.5:1 이상.
+
+### 화면
+
+- `+ 기록`은 `캡처 올리기`와 `거래 직접 입력` 둘 중 고르게 한다.
+- 거래 입력·수정 시트: 날짜, 종목(기존 종목 자동완성), 매수/매도, 수량, 단가, 금액, 실현손익(매도만), 태그, 메모. 수량과 단가를 넣으면 금액 칸 옆에 `수량×단가 = N원 채우기` 버튼(자동으로 채우지 않는다). 매도이고 그 종목의 보유 계산이 `complete`면 `평균 단가 N원 기준 예상 손익 M원 채우기` 버튼.
+- 거래 내역 화면(`#/trades`): 기간·종목·매수/매도·확인 전·태그 필터, 날짜별 묶음, 무한 스크롤 또는 `더 보기`. 대시보드의 거래 수와 `최근 거래`의 `전체 보기`에서 들어온다.
+- 날짜별 화면은 **월 달력**이 기본이다: 날마다 실현손익(부호와 색)과 거래 수. 달 이동, 그 달의 합계(매수·매도·실현손익·승/패). 날을 누르면 그날의 거래와 사진. 기존 목록 보기도 남긴다.
+- 대시보드 위쪽에 `요약 / 통계 / 보유` 전환.
+  - 통계: 승률(승·패·무), 손익비, 평균 이익·손실, 실현 수익률, 누적 실현손익 곡선(SVG)과 최대 낙폭, 요일별 막대, 종목별 승률 표, 최고·최저 거래.
+  - 보유: "기록된 거래로 계산한 추정"이라는 안내, 종목별 수량·평균 단가·원가, `complete: false`면 사유. 정리된 종목은 접어 둔다.
+- 설정 화면(대시보드 오른쪽 위 톱니): 테마, CSV 내보내기·가져오기(먼저 `dry_run`으로 결과를 보여 주고 확인받는다), 전체 백업 받기, 비밀번호 변경, 로그아웃.

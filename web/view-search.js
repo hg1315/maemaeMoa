@@ -35,10 +35,24 @@ function readParams(params) {
   };
 }
 
-function labeled(label, control) {
+function labeled(label, control, hint) {
   control.id = uid('s');
-  return h('div', { class: 'field' }, h('label', { class: 'field-label', for: control.id }, label), control);
+  return h(
+    'div',
+    { class: 'field' },
+    h('label', { class: 'field-label', for: control.id }, label),
+    control,
+    hint ? h('p', { class: 'field-hint' }, hint) : null,
+  );
 }
+
+// 서버 필터: side=buy는 buy와 both, side=sell은 sell과 both를 찾는다.
+const SIDE_FILTER_LABEL = {
+  buy: '매수 (함께 있는 것 포함)',
+  sell: '매도 (함께 있는 것 포함)',
+  both: '매수·매도 함께',
+  none: '해당 없음',
+};
 
 function select(name, value, options) {
   return h(
@@ -97,7 +111,7 @@ export async function renderSearch(container, route, ctx) {
     maxlength: 60,
     autocomplete: 'off',
     autocapitalize: 'off',
-    placeholder: '정확한 종목 이름',
+    placeholder: '종목 이름 전체',
     value: current.instrument,
   });
   const tagInput = h('input', {
@@ -108,11 +122,11 @@ export async function renderSearch(container, route, ctx) {
     maxlength: 60,
     autocomplete: 'off',
     autocapitalize: 'off',
-    placeholder: '정확한 태그',
+    placeholder: '태그 전체',
     value: current.tag,
   });
   const kindSelect = select('kind', current.kind, KINDS.map((key) => [key, KIND_LABEL[key]]));
-  const sideSelect = select('side', current.side, SIDES.map((key) => [key, SIDE_LABEL[key]]));
+  const sideSelect = select('side', current.side, SIDES.map((key) => [key, SIDE_FILTER_LABEL[key] || SIDE_LABEL[key]]));
   const statusSelect = select('status', current.status, SEARCH_STATUSES.map((key) => [key, STATUS_OPTION[key]]));
   const formMsg = h('p', { class: 'form-msg is-error', role: 'alert' });
 
@@ -129,7 +143,7 @@ export async function renderSearch(container, route, ctx) {
         { class: 'filter-grid' },
         labeled('시작일 (기록 날짜)', fromInput),
         labeled('종료일 (기록 날짜)', toInput),
-        labeled('종목', instrumentInput),
+        labeled('종목', instrumentInput, '대소문자와 띄어쓰기는 가리지 않습니다.'),
         labeled('태그', tagInput),
         labeled('자료 유형', kindSelect),
         labeled('매수/매도', sideSelect),

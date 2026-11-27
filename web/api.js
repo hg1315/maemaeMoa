@@ -106,6 +106,17 @@ export const api = {
   calendar: (month, basis) =>
     request('GET', '/api/calendar', { query: { month, date_basis: basis } }),
   stats: () => request('GET', '/api/stats'),
+
+  analysisStatus: () => request('GET', '/api/analysis/status'),
+  analyze: (id) => request('POST', `${assetPath(id)}/analyze`),
+
+  // 거래와 대시보드
+  dashboard: (query) => request('GET', '/api/dashboard', { query }),
+  listTrades: (query) => request('GET', '/api/trades', { query }),
+  createTrade: (body) => request('POST', '/api/trades', { body }),
+  patchTrade: (id, patch) => request('PATCH', `/api/trades/${encodeURIComponent(String(id))}`, { body: patch }),
+  deleteTrade: (id) => request('DELETE', `/api/trades/${encodeURIComponent(String(id))}`),
+  confirmTrades: (body) => request('POST', '/api/trades/confirm', { body }),
 };
 
 /**

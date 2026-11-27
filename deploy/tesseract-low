@@ -1,0 +1,6 @@
+#!/bin/sh
+# 자동 인식용 Tesseract를 낮은 CPU 우선순위로 실행한다. compose의 MOA_TESSERACT_CMD가 이 파일을 가리킨다.
+# 2코어 NAS에서 파일 공유, 백업, 앱 응답이 인식 작업보다 먼저 CPU를 받게 한다.
+# 우선순위를 낮추는 데에는 권한이 필요 없다(cap_drop ALL, no-new-privileges 에서도 된다).
+# 인자는 그대로 넘긴다(pytesseract의 --version 확인도 이 파일을 거친다).
+exec nice -n 10 /usr/bin/tesseract "$@"

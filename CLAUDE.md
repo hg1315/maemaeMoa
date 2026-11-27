@@ -4,7 +4,7 @@
 
 ## 범위
 
-1~3단계: 로그인, 캡처 원본·썸네일 보관과 메타데이터, 날짜별·종목별 조회와 검색. 여기에 사진 자동 인식을 더한다(사용자 결정 2026-11-18): 로컬 OCR(Tesseract)로 날짜·종목·유형·매수/매도·본문을 자동으로 채운다. 캡처를 외부 서비스로 보내지 않는다. 외부 AI 연동, 거래 원장·손익 계산, 로고, Vercel 배포는 하지 않는다. NAS는 구축 방안 설계까지만 하고 실제 NAS 설정은 바꾸지 않는다.
+1~3단계: 로그인, 캡처 원본·썸네일 보관과 메타데이터, 날짜별·종목별 조회와 검색. 여기에 사진 자동 인식을 더한다(사용자 결정 2026-11-18): 로컬 OCR(Tesseract)로 날짜·종목·유형·매수/매도·본문을 자동으로 채운다. 캡처를 외부 서비스로 보내지 않는다. 거래 원장과 대시보드를 둔다(사용자 결정 2026-11-18): 첫 화면은 거래 내용과 매매차익 실현 현황을 날짜별·종목별로 보는 대시보드다. 비슷한 매매일지 앱과 같은 수준까지 만든다(사용자 결정 2026-11-26): 거래 직접 입력, 월 달력, 승률·손익비·누적 손익, 보유 추정, 태그, CSV, 백업, PWA. 목표 목록과 상태는 `docs/roadmap.md` 5절. 외부 AI 연동, 시세 연동, 로고, Vercel 배포는 하지 않는다. NAS는 구축 방안 설계까지만 하고 실제 NAS 설정은 바꾸지 않는다.
 
 공통 계약은 `docs/api-contract.md`. 구현과 계약이 다르면 계약이 기준이고, 계약이 틀렸으면 Lead가 계약을 고친다.
 
@@ -16,9 +16,10 @@
 | Frontend | `.claude/agents/moa-frontend.md` | `web/` |
 | Backend | `.claude/agents/moa-backend.md` | `app/` |
 | Reviewer | `.claude/agents/moa-reviewer.md` | `tests/`, `docs/review.md` |
-| NAS | `.claude/agents/moa-nas.md` | `docs/nas-deploy.md`, `deploy/` |
+| Ledger | `.claude/agents/moa-ledger.md` | `app/ledger*.py` (거래 원장·대시보드 API) |
+| NAS | `.claude/agents/moa-nas.md` | `docs/nas-deploy.md`, `deploy/` (설계 완료, 필요할 때 다시 띄운다) |
 
-담당들은 Herdr `매매모아 Claude` 탭의 Claude Code 세션이다(`claude --agent moa-frontend` 등). 각자 `D:\project\maemae-moa-claude-worktrees\{mobile,server,review,nas}` worktree의 `work/mobile`, `work/server`, `work/review`, `work/nas` 브랜치에서 자기 소유 파일만 고치고 커밋한다. `main` 병합과 통합 검증은 Lead가 한다. worktree의 `.venv`는 메인 저장소 가상환경으로 연결된 폴더다. 작업 지시는 `docs/tasks/`에 둔다.
+담당들은 Herdr `매매모아 Claude` 탭의 Claude Code 세션이다(`claude --agent moa-frontend` 등). 각자 `D:\project\maemae-moa-claude-worktrees\{mobile,server,review,ledger,nas}` worktree의 `work/mobile`, `work/server`, `work/review`, `work/ledger`, `work/nas` 브랜치에서 자기 소유 파일만 고치고 커밋한다. `main` 병합과 통합 검증은 Lead가 한다. worktree의 `.venv`는 메인 저장소 가상환경으로 연결된 폴더다. 작업 지시는 `docs/tasks/`에 둔다.
 
 ## 규칙
 

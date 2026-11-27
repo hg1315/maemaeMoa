@@ -1,10 +1,12 @@
 """컨테이너 시작 스크립트.
 
-하는 일은 세 가지다.
+하는 일은 네 가지다.
 1. 데이터 폴더가 제대로 연결되었는지 확인한다. 연결이 빠진 채로 뜨면 앱이 빈 DB로
    시작해서 "처음 접속한 사람이 소유자가 되는" 상태가 다시 열린다. 그 상태로는 띄우지 않는다.
-2. 업로드 임시 파일이 메모리(tmpfs)가 아니라 데이터 디스크에 쓰이도록 TMPDIR을 정한다.
-3. 같은 프로세스를 uvicorn으로 바꿔 실행한다(워커 1개).
+2. 업로드 임시 파일과 인식용 임시 이미지가 메모리(tmpfs)가 아니라 데이터 디스크에 쓰이도록 TMPDIR을 정한다.
+3. 자동 인식(Tesseract) 설정을 점검해 로그에 한 줄 남긴다. 문제가 있어도 시작은 한다
+   (앱이 그 사진들을 skipped로 두고 /api/analysis/status 에 이유를 보여 준다).
+4. 같은 프로세스를 uvicorn으로 바꿔 실행한다(워커 1개).
 
 뒤에 붙인 인자는 uvicorn에 그대로 넘긴다.
 """
@@ -12,11 +14,14 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 
 DB_NAME = "moa.sqlite3"  # app/runtime.py 가 만드는 DB 파일 이름
 SPOOL_NAME = ".spool"  # 앱의 tmp/ 와 겹치지 않는 이름. 앱은 시작할 때 tmp/ 를 비운다.
+# 중간에 죽은 프로세스가 남기는 임시 파일: tempfile(업로드 조각)은 tmp*, pytesseract는 tess_*
+LEFTOVER_PATTERNS = ("tmp*", "tess_*")
 
 
 def stop(message: str) -> None:
@@ -51,14 +56,40 @@ def prepare_spool(data: Path) -> Path:
         spool.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         stop(f"임시 폴더 {spool} 을 만들 수 없습니다({exc.strerror}).")
-    # 이전 실행이 중간에 죽으며 남긴 업로드 조각을 지운다. tempfile이 만든 파일(tmp*)만 건드린다.
-    for leftover in spool.glob("tmp*"):
-        try:
-            if leftover.is_file() and not leftover.is_symlink():
-                leftover.unlink()
-        except OSError:
-            pass
+    # 이전 실행이 중간에 죽으며 남긴 임시 파일을 지운다. 위 이름 규칙의 파일만 건드린다.
+    for pattern in LEFTOVER_PATTERNS:
+        for leftover in spool.glob(pattern):
+            try:
+                if leftover.is_file() and not leftover.is_symlink():
+                    leftover.unlink()
+            except OSError:
+                pass
     return spool
+
+
+def report_ocr() -> None:
+    """자동 인식 설정을 점검해 한 줄로 알린다. 시작을 막지는 않는다."""
+    # Tesseract는 OpenMP로 여러 스레드를 쓴다. 2코어 NAS에서 앱 응답과 DSM이 밀리지 않게 1개로 묶는다.
+    os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+    if os.environ.get("MOA_OCR", "auto").strip().lower() == "off":
+        print("[매매모아] 자동 인식: 꺼짐(MOA_OCR=off)", flush=True)
+        return
+    command = os.environ.get("MOA_TESSERACT_CMD", "").strip() or shutil.which("tesseract") or ""
+    problems = []
+    if not command or not os.access(command, os.X_OK):
+        problems.append(f"실행 파일을 찾을 수 없습니다({command or 'tesseract'})")
+    data_dir = os.environ.get("MOA_TESSDATA_DIR", "").strip()
+    languages = [part for part in os.environ.get("MOA_OCR_LANG", "kor+eng").split("+") if part.strip()]
+    if data_dir:
+        missing = [lang for lang in languages if not (Path(data_dir) / f"{lang.strip()}.traineddata").is_file()]
+        if missing:
+            problems.append(f"{data_dir} 에 인식 데이터가 없습니다({', '.join(missing)})")
+    if problems:
+        print(f"[매매모아] 자동 인식 경고: {'; '.join(problems)}. 업로드는 되지만 자동으로 채워지지 않습니다.",
+              file=sys.stderr, flush=True)
+    else:
+        print(f"[매매모아] 자동 인식: {command}, 데이터 {data_dir or '(기본)'}, 언어 {'+'.join(languages)}, "
+              f"스레드 {os.environ['OMP_THREAD_LIMIT']}", flush=True)
 
 
 def main() -> None:
@@ -66,6 +97,7 @@ def main() -> None:
     check_data_dir(data)
     os.environ["MOA_DATA_DIR"] = str(data)
     os.environ["TMPDIR"] = str(prepare_spool(data))
+    report_ocr()
     command = [
         sys.executable, "-m", "uvicorn", "app.main:app",
         "--host", "0.0.0.0",

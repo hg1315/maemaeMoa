@@ -6,14 +6,16 @@
     "FRONT": "프런트",
     "BACK": "백엔드",
     "REVIEW": "검증",
-    "NAS": "NAS"
+    "NAS": "NAS",
+    "LEDGER": "원장"
   },
   "refs": {
     "main": "통합",
     "mobile": "프런트",
     "server": "백엔드",
     "review": "검증",
-    "nas": "NAS"
+    "nas": "NAS",
+    "ledger": "원장"
   },
   "status": {
     "working": "작업 중",
@@ -28,6 +30,7 @@
     "app": "서버 {0:N0}줄",
     "tests": "테스트 {0:N0}개",
     "nas": "문서 {0:N0}줄 · 파일 {1}개",
+    "ledger": "원장 {0:N0}줄",
     "empty": "아직 없음"
   },
   "ahead": "커밋 {0}",
