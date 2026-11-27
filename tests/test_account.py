@@ -4,16 +4,21 @@
 """
 
 import io
+import re
 import shutil
 import sqlite3
 import sys
 import tempfile
 import zipfile
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from moa_testkit import OK, SESSION_TMP, MoaTestCase, jpeg_bytes, media_type, session_cookie, unique_png  # noqa: E402
+from moa_testkit import (  # noqa: E402
+    OK, REPO_ROOT, SEOUL, SESSION_TMP, MoaTestCase, data_files, jpeg_bytes, media_type, open_image, session_cookie,
+    unique_png,
+)
 
 SQLITE_MAGIC = b"SQLite format 3\x00"
 NEW_PASSWORD = "moa-changed-passphrase"
@@ -40,24 +45,51 @@ class BackupTests(MoaTestCase):
         self.assertIn("no-store", response.headers.get("cache-control", ""))
         return response
 
-    def test_zip_has_originals_thumbnails_and_a_consistent_database(self):
+    def test_file_name(self):
+        """계약 ee1b4af: maemae-moa-backup-YYYYMMDD-HHMM.zip (A63: Asia/Seoul 시각)."""
+        before = datetime.now(SEOUL)
+        disposition = self.backup().headers.get("content-disposition", "")
+        after = datetime.now(SEOUL)
+        match = re.fullmatch(r'attachment;\s*filename="maemae-moa-backup-(\d{8}-\d{4})\.zip"', disposition)
+        self.assertIsNotNone(match, disposition)
+        allowed = {moment.strftime("%Y%m%d-%H%M") for moment in (before, after)}
+        self.assertIn(match.group(1), allowed)
+
+    def test_zip_has_the_data_folder_layout_and_a_consistent_database(self):
+        """계약 ee1b4af: 안의 모양은 데이터 폴더와 같다(moa.sqlite3, originals/, thumbnails/, missing-files.txt)."""
         archive = zipfile.ZipFile(io.BytesIO(self.backup().content))
         self.assertIsNone(archive.testzip(), "zip이 깨졌습니다.")
         contents = {info.filename: archive.read(info) for info in archive.infolist() if not info.is_dir()}
-        blobs = list(contents.values())
-        self.assertIn(self.png, blobs, "PNG 원본이 바이트 그대로 들어 있지 않습니다.")
-        self.assertIn(self.jpeg, blobs, "JPEG 원본이 바이트 그대로 들어 있지 않습니다.")
+        tops = {name.split("/", 1)[0] + ("/" if "/" in name else "") for name in contents}
+        self.assertLessEqual(tops, {"moa.sqlite3", "originals/", "thumbnails/", "missing-files.txt"}, sorted(tops))
+        self.assertNotIn("missing-files.txt", contents, "빠진 파일이 없는데 missing-files.txt가 있습니다.")
+        originals = [data for name, data in contents.items() if name.startswith("originals/")]
+        thumbnails = [data for name, data in contents.items() if name.startswith("thumbnails/")]
+        self.assertIn(self.png, originals, "PNG 원본이 originals/에 바이트 그대로 들어 있지 않습니다.")
+        self.assertIn(self.jpeg, originals, "JPEG 원본이 originals/에 바이트 그대로 들어 있지 않습니다.")
+        self.assertEqual(len(originals), 2)
         for thumbnail in self.thumbnails:
-            self.assertIn(thumbnail, blobs, "썸네일이 들어 있지 않습니다.")
-        databases = [name for name, data in contents.items() if data.startswith(SQLITE_MAGIC)]
-        self.assertTrue(databases, "SQLite DB 사본이 없습니다.")
+            self.assertIn(thumbnail, thumbnails, "썸네일이 thumbnails/에 들어 있지 않습니다.")
+        self.assertIn("moa.sqlite3", contents)
+        self.assertTrue(contents["moa.sqlite3"].startswith(SQLITE_MAGIC), "moa.sqlite3가 SQLite 파일이 아닙니다.")
         found = set()
-        for name in databases:
-            for value in self.database_strings(contents[name]):
-                for wanted in (self.trade["id"], self.assets[0]["id"], self.assets[1]["id"], "백업확인메모"):
-                    if wanted in value:
-                        found.add(wanted)
+        for value in self.database_strings(contents["moa.sqlite3"]):
+            for wanted in (self.trade["id"], self.assets[0]["id"], self.assets[1]["id"], "백업확인메모"):
+                if wanted in value:
+                    found.add(wanted)
         self.assertEqual(len(found), 4, "DB 사본만으로(WAL 없이) 거래·사진 기록을 읽을 수 없습니다.")
+
+    def test_missing_original_is_listed(self):
+        """원본 파일이 사라졌으면 백업은 실패하지 않고 missing-files.txt에 적는다(A64: 그 줄에 사진 id나 파일 이름)."""
+        removed = [self.data_dir / name for name in data_files(self.data_dir)
+                   if (self.data_dir / name).read_bytes() == self.png]
+        self.assertEqual(len(removed), 1, "PNG 원본 파일을 찾지 못했습니다.")
+        removed[0].unlink()
+        archive = zipfile.ZipFile(io.BytesIO(self.backup().content))
+        self.assertIn("missing-files.txt", archive.namelist())
+        listing = archive.read("missing-files.txt").decode("utf-8")
+        self.assertTrue(self.assets[0]["id"] in listing or removed[0].name in listing, listing[:300])
+        self.assertIn(self.jpeg, [archive.read(name) for name in archive.namelist()])
 
     def database_strings(self, data):
         """DB 파일 하나만 따로 풀어 열고 모든 표의 글자 값을 돌려준다(구현의 표 이름에 기대지 않는다)."""
@@ -179,6 +211,74 @@ class PasswordChangeTests(MoaTestCase):
         self.forget_cookies()
         self.assert_error(self.change(self.PASSWORD, NEW_PASSWORD), 401)
         self.assertEqual(self.login().status_code, OK, "거부된 요청이 비밀번호를 바꿨습니다.")
+
+    def test_failures_count_with_login_failures(self):
+        """계약 ee1b4af: 실패 횟수는 로그인 시도와 함께 세고, 넘으면 429와 Retry-After.
+        A5와 같이 10번째 실패 응답 자체가 401인지 429인지는 보지 않는다."""
+        mine = self.second_session()
+        for index in range(6):
+            self.assert_error(self.login(password="not-the-passphrase"), 401, f"로그인 실패 {index + 1}")
+        self.forget_cookies()
+        for index in range(3):
+            self.assert_error(self.change("not-the-passphrase", NEW_PASSWORD, cookie=mine), 401, f"변경 실패 {index + 7}")
+        self.assert_error(self.change("not-the-passphrase", NEW_PASSWORD, cookie=mine), (401, 429), "10번째 실패")
+        blocked = self.change(self.PASSWORD, NEW_PASSWORD, cookie=mine)
+        self.assert_error(blocked, 429, "제한 중 올바른 현재 비밀번호")
+        retry = blocked.headers.get("retry-after", "")
+        self.assertRegex(retry, r"^[1-9][0-9]*$", "Retry-After는 기다릴 초")
+        self.forget_cookies()
+        self.assert_error(self.login(), 429, "비밀번호 변경 실패도 로그인 제한에 들어간다")
+        self.assertTrue(self.authorized(mine), "제한 중에도 기존 세션은 쓸 수 있다(A21)")
+        self.forget_cookies()
+        self.server.address.host = "203.0.113.30"
+        self.assertEqual(self.login().status_code, OK, "비밀번호가 바뀌지 않았어야 합니다(다른 IP의 로그인).")
+
+
+class PwaTests(MoaTestCase):
+    """계약 ee1b4af "설치(PWA)·테마". 서비스 워커가 /api/를 캐시하지 않는지는 브라우저에서 확인해야 한다."""
+
+    REQUIRES = ("pwa",)
+
+    def test_manifest(self):
+        self.forget_cookies()   # 앱 껍데기는 로그인 없이 받는다(/api/가 아니다)
+        response = self.client.get("/manifest.webmanifest")
+        self.assertEqual(response.status_code, 200, response.text[:300])
+        self.assertIn(media_type(response), ("application/manifest+json", "application/json"))
+        self.assert_security_headers(response, "manifest")
+        manifest = response.json()
+        self.assertEqual(manifest.get("name"), "매매모아")
+        self.assertEqual(manifest.get("display"), "standalone")
+        icons = manifest.get("icons", [])
+        sizes = {icon.get("sizes") for icon in icons if icon.get("type") == "image/png"}
+        self.assertLessEqual({"192x192", "512x512"}, sizes)
+        self.assertTrue(any("maskable" in (icon.get("purpose") or "").split() for icon in icons), "maskable 아이콘")
+        for icon in icons:
+            with self.subTest(icon.get("src")):
+                self.assertTrue(icon["src"].startswith("/static/"), "아이콘은 /static/ 아래 경로")
+                image_response = self.client.get(icon["src"])
+                self.assertEqual(image_response.status_code, 200)
+                image = open_image(image_response.content)
+                self.assertEqual(image.format, "PNG")
+                width, height = (int(part) for part in icon["sizes"].split("x"))
+                self.assertEqual(image.size, (width, height), "선언한 크기와 실제 크기")
+
+    def test_service_worker_is_served_from_the_root(self):
+        self.forget_cookies()
+        response = self.client.get("/sw.js")
+        self.assertEqual(response.status_code, 200, response.text[:300])
+        self.assertIn(media_type(response), ("text/javascript", "application/javascript"))
+        self.assert_security_headers(response, "sw.js")
+        self.assertIn("/api/", response.text, "서비스 워커가 /api/를 제외하는 규칙이 보이지 않습니다.")
+
+    def test_optional_root_icons(self):
+        for name in ("favicon.ico", "apple-touch-icon.png"):
+            with self.subTest(name):
+                response = self.client.get(f"/{name}")
+                if (REPO_ROOT / "web" / name).is_file():
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.content, (REPO_ROOT / "web" / name).read_bytes())
+                else:
+                    self.assertEqual(response.status_code, 404)
 
 
 if __name__ == "__main__":

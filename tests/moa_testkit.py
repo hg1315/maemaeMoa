@@ -421,6 +421,7 @@ FEATURES = {
     "password": "비밀번호 변경(B5)이 main에 없다: POST /api/auth/password",
     "trade_error_field": "거래 422 본문의 field(계약 68037aa)가 main에 없다",
     "skipped_rows": "analysis.suggested.skipped_rows(계약 68037aa)가 main에 없다",
+    "pwa": "설치 파일이 main에 없다: GET /manifest.webmanifest(B5)와 web/manifest.webmanifest·sw.js(F5)",
     "trade_rows": "체결 내역 거래 행 인식(B4)이 main에 없다",
     "auto_trade_tombstone": "사용자가 지운 자동 거래를 다시 만들지 않는 규칙(계약 68037aa)이 main에 아직 없다",
 }
@@ -445,6 +446,7 @@ _ROUTE_FEATURES = {
     "trades_import": ("POST", "/api/import/trades"),
     "backup": ("GET", "/api/export/backup"),
     "password": ("POST", "/api/auth/password"),
+    "pwa": ("GET", "/manifest.webmanifest"),
 }
 _detected = None
 
@@ -469,6 +471,9 @@ def _probe_features():
     for name, route in _ROUTE_FEATURES.items():
         if route in routes:
             found.add(name)
+    # 설치 파일은 서버(B5)가 web/의 파일을 내주는 것이라 화면 쪽(F5) 파일이 있어야 갖춰진다.
+    if not all((REPO_ROOT / "web" / name).is_file() for name in ("manifest.webmanifest", "sw.js")):
+        found.discard("pwa")
     # 응답에 키가 늘어나는 것(Trade.tags)은 경로로 알 수 없어 빈 임시 서버에 한 번 물어본다.
     root = Path(tempfile.mkdtemp(prefix="probe-", dir=SESSION_TMP))
     server = Server(root / "data")

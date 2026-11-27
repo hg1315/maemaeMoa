@@ -495,7 +495,10 @@ class BackgroundWorkerTests(AnalysisCase):
     def test_upload_returns_pending_and_one_worker_processes(self):
         self.ocr.text = TRADE_TEXT
         body = self.upload_ok([(f"c{index}.png", unique_png()) for index in range(3)])
-        self.assertEqual([item["analysis"]["state"] for item in body["items"]], ["pending"] * 3)
+        # A65: 업로드는 인식을 기다리지 않는다. 응답을 만드는 사이 작업자가 첫 장을 집으면 running일 수 있다.
+        states = [item["analysis"]["state"] for item in body["items"]]
+        self.assertLessEqual(set(states), {"pending", "running"}, "업로드 응답이 인식을 기다렸습니다.")
+        self.assertLessEqual(states.count("running"), 1, "작업자는 1개")
         self.wait_until(lambda: len(self.ocr.calls) >= 1, "작업자가 인식을 시작하지 않았습니다.")
         time.sleep(0.5)
         self.assertEqual(len(self.ocr.calls), 1, "작업자 1개가 한 장씩 처리해야 합니다.")
