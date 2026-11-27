@@ -6,7 +6,7 @@ import { bumpData } from './state.js';
 import { confirmDialog, metaForm, openModal, toast } from './components.js';
 import { assetName, downloadUrl, formatBytes, originalUrl } from './format.js';
 import { formatDateTime } from './dates.js';
-import { FAILED_MESSAGE, analysisOf, autoFields, dateCandidates, isAnalyzing, pollAsset } from './analysis.js';
+import { FAILED_MESSAGE, analysisOf, autoFields, dateCandidates, isAnalyzing, pollAsset, skippedRows } from './analysis.js';
 import { openTradeDialog, tradePager } from './trades.js';
 import { groupDigits } from './format.js';
 
@@ -51,11 +51,28 @@ function tradesCard(getAsset) {
       h('p', { class: 'hint' }, '이 캡처에 연결된 거래가 없습니다. 체결 내역 캡처라면 ‘거래 추가’로 적을 수 있습니다.'),
   });
 
-  addBtn.addEventListener('click', () => {
+  function openAdd() {
     const asset = getAsset();
     say('');
     openTradeDialog({ assetId: asset.id, defaults: tradeDefaults(asset), onSaved: () => pager.refresh() });
-  });
+  }
+  addBtn.addEventListener('click', openAdd);
+
+  // 자동 인식이 단가·수량·금액이 맞지 않아 만들지 않은 행이 있으면 직접 입력을 권한다.
+  const skipBox = h('div', { class: 'notice notice-row skipped-rows', hidden: true });
+  function renderSkipped() {
+    const n = skippedRows(getAsset());
+    skipBox.hidden = n === 0;
+    if (n === 0) {
+      skipBox.replaceChildren();
+      return;
+    }
+    skipBox.replaceChildren(
+      h('p', null, `읽지 못한 거래 행 ${groupDigits(n)}개가 있습니다. 캡처를 보고 직접 입력해 주세요.`),
+      h('button', { type: 'button', class: 'btn btn-small', onclick: openAdd }, '거래 직접 입력'),
+    );
+  }
+  renderSkipped();
 
   confirmAllBtn.addEventListener('click', async () => {
     confirmAllBtn.disabled = true;
@@ -84,13 +101,17 @@ function tradesCard(getAsset) {
     ),
     count,
     waitNote,
+    skipBox,
     pager.el,
     msg,
   );
   return {
     el,
     load: () => pager.load(),
-    refresh: () => pager.refresh(),
+    refresh: () => {
+      renderSkipped();
+      return pager.refresh();
+    },
     total: () => pager.items().length,
     setAnalyzing: (busy) => {
       waitNote.hidden = !busy;

@@ -2,11 +2,16 @@
 // 오류 본문은 {"detail": "한국어 문장"} 하나다. 그 문장을 그대로 보여 주고, 없을 때만 아래 기본 문구를 쓴다.
 
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, field = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status; // 0: 연결 실패, -1: 사용자가 취소
+    this.field = field; // 거래 검증 오류(422)의 문제 필드 이름. 없으면 null.
   }
+}
+
+function fieldOf(body) {
+  return body && typeof body.field === 'string' && body.field ? body.field : null;
 }
 
 const NETWORK_MESSAGE = '서버에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 시도하세요.';
@@ -76,7 +81,10 @@ async function request(method, path, { query, body, session = true } = {}) {
 
   if (!response.ok) {
     if (response.status === 401 && session) notifyUnauthorized();
-    throw new ApiError(response.status, messageFor(response.status, data));
+    const error = new ApiError(response.status, messageFor(response.status, data), fieldOf(data));
+    const retry = Number.parseInt(response.headers.get('Retry-After') || '', 10);
+    if (Number.isFinite(retry) && retry > 0) error.retryAfter = retry; // 초
+    throw error;
   }
   if (data === null || typeof data !== 'object') {
     throw new ApiError(response.status, '서버 응답을 읽지 못했습니다.');
@@ -117,6 +125,53 @@ export const api = {
   patchTrade: (id, patch) => request('PATCH', `/api/trades/${encodeURIComponent(String(id))}`, { body: patch }),
   deleteTrade: (id) => request('DELETE', `/api/trades/${encodeURIComponent(String(id))}`),
   confirmTrades: (body) => request('POST', '/api/trades/confirm', { body }),
+
+  // 통계·보유·태그(계산값은 응답에서만 만든다)
+  tradeStats: (query) => request('GET', '/api/trades/stats', { query }),
+  tradeTags: () => request('GET', '/api/trades/tags'),
+  holdings: (query) => request('GET', '/api/holdings', { query }),
+
+  // 계정. 현재 비밀번호가 틀리면 401이므로 로그인이 끊긴 것으로 보지 않는다(session: false).
+  changePassword: (currentPassword, newPassword) =>
+    request('POST', '/api/auth/password', {
+      body: { current_password: currentPassword, new_password: newPassword },
+      session: false,
+    }),
+
+  /** CSV 가져오기. dryRun이면 검사만 한다. → {rows, valid, created, errors:[{row, field, message}]} */
+  importTrades: async (file, dryRun) => {
+    const form = new FormData();
+    form.append('file', file, file.name || 'trades.csv');
+    let response;
+    try {
+      response = await fetch(dryRun ? '/api/import/trades?dry_run=1' : '/api/import/trades', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+        body: form,
+      });
+    } catch {
+      throw new ApiError(0, NETWORK_MESSAGE);
+    }
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    if (!response.ok) {
+      if (response.status === 401) notifyUnauthorized();
+      throw new ApiError(response.status, messageFor(response.status, data), fieldOf(data));
+    }
+    if (!data || typeof data !== 'object') throw new ApiError(response.status, '서버 응답을 읽지 못했습니다.');
+    return data;
+  },
+};
+
+/** 내려받기 주소(쿠키로 인증되는 같은 출처 GET). */
+export const DOWNLOADS = {
+  tradesCsv: '/api/export/trades.csv',
+  backup: '/api/export/backup',
 };
 
 /**
@@ -150,7 +205,7 @@ export function uploadFile(file, metadata, { onProgress, onStart } = {}) {
         return;
       }
       if (xhr.status === 401) notifyUnauthorized();
-      reject(new ApiError(xhr.status, messageFor(xhr.status, data)));
+      reject(new ApiError(xhr.status, messageFor(xhr.status, data), fieldOf(data)));
     });
     xhr.addEventListener('error', () => reject(new ApiError(0, NETWORK_MESSAGE)));
     xhr.addEventListener('abort', () => reject(new ApiError(-1, '올리기를 취소했습니다.')));

@@ -542,13 +542,12 @@ function readyToPick() {
 // ---------- 화면 ----------
 
 export function initUpload(container) {
+  // 화면에는 '사진 선택' 단추만 보이고, 파일 칸은 숨겨 둔 채 단추가 연다(1px 칸이 누르는 대상으로 잡히지 않게 display:none).
   const fileInput = h('input', {
     type: 'file',
-    class: 'visually-hidden',
     accept: 'image/jpeg,image/png,image/webp',
     multiple: true,
-    tabindex: -1,
-    'aria-hidden': 'true',
+    hidden: true,
   });
   fileInput.addEventListener('change', () => {
     addFiles(fileInput.files);

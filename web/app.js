@@ -11,8 +11,19 @@ import {
   getDashboard,
   getInstruments,
   getTags,
+  getTradeTags,
 } from './state.js';
-import { closeModals, confirmDialog, openModal, toast } from './components.js';
+import {
+  closeModals,
+  confirmDialog,
+  hasSuspendedModals,
+  openModal,
+  resumeModals,
+  suspendModals,
+  toast,
+} from './components.js';
+import { initPwa } from './pwa.js';
+import { renderSettings } from './view-settings.js';
 import { foldName } from './format.js';
 import { isValidYmd } from './dates.js';
 import { openTradeDialog } from './trades.js';
@@ -50,6 +61,7 @@ const els = {
   inboxDot: $('inbox-dot'),
   userLabel: $('user-label'),
   logoutBtn: $('logout-btn'),
+  settingsLink: $('settings-link'),
   recordLink: $('record-link'),
   uploadBadge: $('upload-badge'),
   tabs: Array.from(document.querySelectorAll('.nav-tab')),
@@ -62,8 +74,11 @@ const VIEWS = {
   search: renderSearch,
   inbox: renderInbox,
   trades: renderTrades,
+  settings: renderSettings,
 };
 const TAB_NAMES = ['dashboard', 'dates', 'instruments', 'search'];
+// 탭이 아닌 화면이 강조할 탭. 거래 내역은 대시보드에서 들어오는 화면이다. 없으면 강조하지 않는다.
+const TAB_OF = { trades: 'dashboard', inbox: null, settings: null };
 
 let active = false; // 앱 화면이 보이는 중(로그인됨)
 let expired = false; // 쓰던 중에 로그인이 끊김
@@ -136,6 +151,9 @@ const ctx = {
   reload() {
     route({ force: true });
   },
+  logout() {
+    logout();
+  },
 };
 
 /** 방문 기록을 늘리지 않고 주소를 바꾼 뒤 그 화면을 그린다. */
@@ -154,15 +172,18 @@ function show(name) {
 }
 
 function updateNav(routeName) {
+  let current = activeTab; // 사진 상세는 들어온 탭을 그대로 강조한다.
+  if (shown === 'upload') current = null;
+  else if (TAB_NAMES.includes(routeName)) current = routeName;
+  else if (routeName in TAB_OF) current = TAB_OF[routeName];
   for (const tab of els.tabs) {
-    const on = shown !== 'upload' && routeName !== 'inbox' && tab.dataset.tab === activeTab;
-    if (on) tab.setAttribute('aria-current', 'page');
+    if (tab.dataset.tab === current) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
-  if (shown === 'upload') els.recordLink.setAttribute('aria-current', 'page');
-  else els.recordLink.removeAttribute('aria-current');
-  if (routeName === 'inbox') els.inboxLink.setAttribute('aria-current', 'page');
-  else els.inboxLink.removeAttribute('aria-current');
+  const mark = (el, on) => (on ? el.setAttribute('aria-current', 'page') : el.removeAttribute('aria-current'));
+  mark(els.recordLink, shown === 'upload');
+  mark(els.inboxLink, routeName === 'inbox');
+  mark(els.settingsLink, routeName === 'settings');
 }
 
 function showViewError(container, err) {
@@ -181,9 +202,9 @@ function showViewError(container, err) {
  * 지금 주소에 맞는 화면을 보여 준다.
  * force: 같은 주소여도 새로 그린다. keepDetail: 이미 열린 상세는 그대로 둔다(다시 로그인한 직후).
  */
-async function route({ force = false, keepDetail = false } = {}) {
+async function route({ force = false, keepDetail = false, keepModals = false } = {}) {
   if (!active) return;
-  closeModals();
+  if (!keepModals) closeModals();
   const r = parseHash();
 
   if (r.name === 'asset' && r.args[0]) {
@@ -222,6 +243,7 @@ async function route({ force = false, keepDetail = false } = {}) {
 
   show('main');
   if (TAB_NAMES.includes(r.name)) activeTab = r.name;
+  else if (TAB_OF[r.name]) activeTab = TAB_OF[r.name];
   rememberTab(r.name);
   updateNav(r.name);
 
@@ -264,11 +286,13 @@ async function refreshChrome() {
     els.inboxDot.hidden = true;
   }
   try {
-    const [instruments, tags, dash] = await Promise.all([
+    const [instruments, tags, dash, tradeTags] = await Promise.all([
       getInstruments(),
       getTags(),
       getDashboard({}).catch(() => null),
+      getTradeTags().catch(() => []),
     ]);
+    fillDatalist($('dl-trade-tags'), tradeTags);
     // 종목 제안: 사진의 종목 + 거래에만 있는 종목(대소문자·공백만 다른 이름은 하나로).
     const names = [...instruments];
     const seen = new Set(names.filter((item) => item && typeof item.name === 'string').map((item) => foldName(item.name)));
@@ -418,6 +442,7 @@ function leaveApp() {
   els.inboxDot.hidden = true;
   $('dl-instruments').replaceChildren();
   $('dl-tags').replaceChildren();
+  $('dl-trade-tags').replaceChildren();
 }
 
 // ---------- 로그인·최초 계정 ----------
@@ -459,7 +484,13 @@ function enterApp(username) {
   els.app.hidden = false;
   els.loginForm.reset();
   els.setupForm.reset();
-  if (resumed) {
+  if (resumed && hasSuspendedModals()) {
+    // 입력하던 창(거래 시트 등)이 있으면: 밑의 화면을 그대로 두고 그 창을 입력하던 그대로 다시 띄운다.
+    resumeUploads();
+    refreshChrome();
+    route({ keepDetail: true, keepModals: true });
+    resumeModals();
+  } else if (resumed) {
     // 로그인이 끊겼다가 돌아온 경우: 목록은 다시 불러오고, 열려 있던 상세(입력 중인 폼)와 올리기 목록은 그대로 둔다.
     main.key = null;
     resumeUploads();
@@ -549,7 +580,9 @@ async function checkStatus() {
   try {
     status = await api.authStatus();
   } catch (err) {
-    els.bootMsg.textContent = err.message;
+    // 오프라인이거나 서버가 꺼져 있으면(서비스 워커가 화면 껍데기만 보여 준 경우 포함) 이 화면이 뜬다.
+    els.bootMsg.textContent =
+      err.status === 0 ? '서버에 연결할 수 없습니다. 네트워크와 서버가 켜져 있는지 확인한 뒤 다시 시도하세요.' : err.message;
     els.bootRetry.hidden = false;
     return;
   }
@@ -571,8 +604,11 @@ function boot() {
   setUnauthorizedHandler(() => {
     if (!active) return;
     expired = true;
+    // 열려 있던 창(입력 중인 거래 시트 등)이 로그인 화면을 가리지 않게 내려 둔다. 다시 로그인하면 그대로 다시 뜬다.
+    suspendModals();
     showAuth('login', '로그인이 끊겼습니다. 다시 로그인하면 하던 일을 이어서 합니다.');
   });
+  initPwa();
 
   window.addEventListener('hashchange', () => {
     syncHistoryIndex();

@@ -65,6 +65,13 @@ export function dateCandidates(asset) {
   return out;
 }
 
+/** 자동 인식이 읽지 못한(거래로 만들지 않은) 체결 행 수. 없거나 알 수 없으면 0. */
+export function skippedRows(asset) {
+  const a = analysisOf(asset);
+  const n = a && a.suggested ? a.suggested.skipped_rows : 0;
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+
 /** 작은 '자동' 표시. */
 export function autoMark() {
   return h('span', { class: 'auto-mark', title: '자동 인식으로 채운 값' }, '자동');

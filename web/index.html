@@ -8,9 +8,15 @@
   <meta name="theme-color" content="#171a1f" media="(prefers-color-scheme: dark)">
   <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
   <meta name="robots" content="noindex, nofollow">
+  <meta name="apple-mobile-web-app-title" content="매매모아">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>매매모아</title>
-  <link rel="icon" href="data:,">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/static/icons/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/theme-boot.js"></script>
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
@@ -73,6 +79,14 @@
         <a class="brand" href="#/dashboard">매매모아</a>
         <div class="topbar-actions">
           <a class="btn btn-quiet" id="inbox-link" href="#/inbox">미분류<span class="dot" id="inbox-dot" hidden></span></a>
+          <a class="btn btn-quiet settings-link" id="settings-link" href="#/settings" aria-label="설정">
+            <svg class="icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
+            </svg>
+            <span class="settings-text">설정</span>
+          </a>
           <span class="user-label" id="user-label"></span>
           <button class="btn btn-quiet" id="logout-btn" type="button">로그아웃</button>
         </div>
@@ -122,5 +136,6 @@
 
   <datalist id="dl-instruments"></datalist>
   <datalist id="dl-tags"></datalist>
+  <datalist id="dl-trade-tags"></datalist>
 </body>
 </html>

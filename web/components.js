@@ -37,11 +37,48 @@ export function toast(message) {
 
 // ---------- 모달 ----------
 
-const openModals = new Set();
+const openModals = new Set(); // close 함수
+const modalDialogs = new Map(); // close 함수 → dialog
+let suspended = []; // 로그인이 끊겨 잠시 내려 둔 창(연 순서)
 
-/** 화면이 바뀔 때 열려 있는 창을 모두 닫는다. */
+/** 화면이 바뀔 때 열려 있는 창을 모두 닫는다(내려 둔 창도). */
 export function closeModals() {
+  suspended = [];
   for (const close of [...openModals]) close();
+}
+
+/**
+ * 로그인이 끊겼을 때: 열린 창을 지우지 않고 내려 둔다. 모달이 로그인 화면을 가리지 않게 하고,
+ * 다시 로그인하면 resumeModals()로 입력하던 그대로 다시 띄운다.
+ */
+export function suspendModals() {
+  for (const [close, dialog] of modalDialogs) {
+    if (!dialog.open || suspended.includes(close)) continue;
+    suspended.push(close);
+    dialog.dataset.suspended = '1';
+    dialog.close();
+  }
+  if (suspended.length) document.body.classList.remove('no-scroll');
+}
+
+export function hasSuspendedModals() {
+  return suspended.some((close) => openModals.has(close));
+}
+
+/** 내려 둔 창을 연 순서대로 다시 띄운다. */
+export function resumeModals() {
+  const list = suspended.filter((close) => openModals.has(close));
+  suspended = [];
+  for (const close of list) {
+    const dialog = modalDialogs.get(close);
+    delete dialog.dataset.suspended;
+    try {
+      dialog.showModal();
+    } catch {
+      close();
+    }
+  }
+  if (openModals.size) document.body.classList.add('no-scroll');
 }
 
 /**
@@ -56,6 +93,7 @@ export function openModal(dialog, { onClose, keepOpen } = {}) {
     if (finished) return;
     finished = true;
     openModals.delete(close);
+    modalDialogs.delete(close);
     dialog.remove();
     if (openModals.size === 0) document.body.classList.remove('no-scroll');
     if (onClose) onClose();
@@ -68,6 +106,8 @@ export function openModal(dialog, { onClose, keepOpen } = {}) {
   }
   dialog.addEventListener('close', () => {
     if (finished) return;
+    // 로그인이 끊겨 내려 둔 창은 닫힌 것이 아니다.
+    if (!closing && dialog.dataset.suspended) return;
     if (!closing && keepOpen && typeof dialog.showModal === 'function' && keepOpen()) {
       try {
         dialog.showModal();
@@ -83,6 +123,7 @@ export function openModal(dialog, { onClose, keepOpen } = {}) {
   if (typeof dialog.showModal === 'function') dialog.showModal();
   else dialog.setAttribute('open', '');
   openModals.add(close);
+  modalDialogs.set(close, dialog);
   return close;
 }
 
@@ -136,7 +177,7 @@ function field(label, control, hint, mark) {
  * 값은 입력 칸의 change로 바로 들어가지 않고, '추가' 버튼(또는 Enter)으로만 들어간다.
  * mark: 제목 옆에 붙일 노드('자동' 표시).
  */
-export function listEditor({ kind, label, values = [], max, maxLength = 60, datalist, placeholder, emptyText, mark }) {
+export function listEditor({ kind, label, values = [], max, maxLength = 60, datalist, placeholder, emptyText, mark, validate }) {
   let items = [...values];
   const labelId = uid('lbl');
   const inputId = uid('in');
@@ -221,6 +262,11 @@ export function listEditor({ kind, label, values = [], max, maxLength = 60, data
       }
       if ([...name].length > maxLength) {
         say(`이름은 ${maxLength}자까지 넣을 수 있습니다.`, true);
+        return false;
+      }
+      const problem = validate ? validate(name) : null;
+      if (problem) {
+        say(problem, true);
         return false;
       }
       const key = foldName(name);
