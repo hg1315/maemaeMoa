@@ -13,6 +13,7 @@
 - `/api/` 응답은 기본 `Cache-Control: no-store`. 예외: 썸네일·원본 이미지는 `private, max-age=604800, immutable`(인증은 계속 필요).
 - 모든 응답에 `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Content-Security-Policy: default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`.
 - 인증이 필요한 경로: `/api/auth/status|setup|login`을 뺀 모든 `/api/*`.
+- 응답 압축: 클라이언트가 `Accept-Encoding: gzip`을 보내면 1KB 이상인 JSON·CSV·HTML·CSS·JS·SVG·manifest 응답을 gzip으로 보낸다(`Vary: Accept-Encoding`). 이미지·글꼴·zip은 압축하지 않는다. 휴대폰 회선에서 큰 목록(대시보드·캡처 목록 150KB 안팎)의 전송 시간을 줄이려는 것이다.
 
 ## 엔드포인트
 
