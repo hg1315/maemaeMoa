@@ -51,7 +51,11 @@ export function tradeBody(trade, { showDate = true, showInstrument = true } = {}
 
   const badges = [];
   if (trade.status === 'needs_review') badges.push(h('span', { class: 'badge badge-warn' }, '확인 전'));
+  if (hasConflict(trade)) badges.push(h('span', { class: 'badge badge-warn' }, '값이 다른 같은 날 거래 있음'));
   if (trade.source === 'auto') badges.push(h('span', { class: 'badge badge-info' }, '자동 인식'));
+  // 같은 거래가 여러 캡처에 찍혀 있으면(두 번 세지 않고 근거만 덧붙임) 장수를 보인다.
+  const evidence = evidenceCount(trade);
+  if (evidence > 1) badges.push(h('span', { class: 'badge' }, `캡처 ${evidence}장`));
   const tags = Array.isArray(trade.tags) ? trade.tags.filter((t) => typeof t === 'string' && t) : [];
   const marks = [...badges, ...tags.map((t) => h('span', { class: 'pill' }, `#${t}`))];
 
@@ -84,6 +88,17 @@ export function tradeBody(trade, { showDate = true, showInstrument = true } = {}
         );
   return { body, end };
 }
+/** 근거 캡처 수(asset_ids가 없는 예전 서버는 asset_id 하나). */
+export function evidenceCount(trade) {
+  if (Array.isArray(trade.asset_ids)) return trade.asset_ids.filter((id) => typeof id === 'string' && id).length;
+  return trade.asset_id ? 1 : 0;
+}
+
+/** 같은 날 같은 종목에 값이 다른 거래와 겹쳐 사용자가 골라야 하는 거래인가. */
+export function hasConflict(trade) {
+  return trade.conflict_with !== null && trade.conflict_with !== undefined && trade.conflict_with !== '';
+}
+
 function thumbLink(trade) {
   const img = h('img', {
     class: 'trade-thumb',
@@ -95,7 +110,13 @@ function thumbLink(trade) {
     height: 64,
   });
   img.addEventListener('error', () => img.classList.add('is-broken'), { once: true });
-  return h('a', { class: 'trade-thumb-link', href: assetHash(trade.asset_id), 'aria-label': '근거 캡처 보기' }, img);
+  const n = evidenceCount(trade);
+  return h(
+    'a',
+    { class: 'trade-thumb-link', href: assetHash(trade.asset_id), 'aria-label': n > 1 ? `근거 캡처 보기(${n}장 중 첫 장)` : '근거 캡처 보기' },
+    img,
+    n > 1 ? h('span', { class: 'thumb-count', 'aria-hidden': 'true' }, `${n}장`) : null,
+  );
 }
 
 /** 확인 전 거래 한 건을 확인한다. */

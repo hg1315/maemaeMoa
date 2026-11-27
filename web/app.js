@@ -36,7 +36,9 @@ import { renderCaptures, collectionHash } from './view-captures.js';
 import { renderAsset } from './view-asset.js';
 import { icon } from './icons.js';
 import { openIssueSheet, renderIssues } from './issues.js';
+import { renderReview } from './view-review.js';
 import {
+  addUploadFiles,
   clearUploads,
   initUpload,
   onUploadChange,
@@ -76,10 +78,11 @@ const VIEWS = {
   trades: renderTrades,
   settings: renderSettings,
   issues: renderIssues,
+  review: renderReview,
 };
 const TAB_NAMES = ['home', 'calendar', 'captures', 'instruments'];
 // 탭이 아닌 화면이 강조할 탭. 거래 내역은 홈에서 들어오는 화면이다. 없으면 강조하지 않는다.
-const TAB_OF = { trades: 'home', settings: null, issues: null };
+const TAB_OF = { trades: 'home', settings: null, issues: null, review: null };
 
 /**
  * 뒤로 단추가 있는 하위 화면인지. 하위 화면에서는 상단 바(로고·제보·설정)를 숨기고 화면 머리가 대신한다.
@@ -88,7 +91,7 @@ const TAB_OF = { trades: 'home', settings: null, issues: null };
 function isSubScreen(r, where) {
   if (where === 'detail') return true;
   if (where === 'upload') return false;
-  if (r.name === 'trades' || r.name === 'settings' || r.name === 'issues') return true;
+  if (r.name === 'trades' || r.name === 'settings' || r.name === 'issues' || r.name === 'review') return true;
   if (r.name === 'instruments' && r.args.length) return true;
   if (r.name === 'captures' && r.args[0] === 'c') return true;
   return false;
@@ -96,6 +99,8 @@ function isSubScreen(r, where) {
 
 function markScreen(r, where) {
   document.body.classList.toggle('is-sub-screen', isSubScreen(r, where));
+  // 확인 화면은 한 가지 일에 집중한다: 하단 탭 대신 확인 단추 막대.
+  document.body.classList.toggle('is-focus', where === 'main' && r.name === 'review');
 }
 
 /**
@@ -466,6 +471,8 @@ function canRedrawMain() {
   if (shown !== 'main') return false;
   if (document.querySelector('dialog[open]')) return false; // 입력 중인 시트·창
   if (document.body.classList.contains('is-selecting')) return false; // 여러 장 선택 중
+  // 확인 화면은 누른 기록과 보내는 중인 확인을 들고 있으므로 다시 그리지 않는다(다음에 열 때 새로 읽는다).
+  if (parseHash().name === 'review') return false;
   const focused = document.activeElement;
   // 보고 있는 화면의 입력 칸에 쓰는 중이면 지우지 않는다.
   return !(focused && els.view.contains(focused) && focused.matches('input, textarea, select'));
@@ -572,6 +579,107 @@ function wireChrome() {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && active && anaPending) kickAnalysisWatch();
   });
+}
+
+// ---------- 끌어다 놓기·붙여넣기·공유로 올리기 ----------
+
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+let sharedWaiting = []; // 로그인 전에 받은 공유 파일(로그인하면 올린다)
+
+function imageFiles(list) {
+  return Array.from(list || []).filter((file) => file && (IMAGE_TYPES.includes(file.type) || (!file.type && /\.(jpe?g|png|webp)$/i.test(file.name || ''))));
+}
+
+/** 받은 이미지를 올리기 대기열에 넣고 올리기 화면으로 간다. */
+function takeFiles(files, how) {
+  const list = imageFiles(files);
+  if (!list.length) {
+    toast('JPEG·PNG·WebP 이미지만 올릴 수 있습니다.');
+    return;
+  }
+  addUploadFiles(list);
+  if (!(shown === 'upload')) ctx.go('#/upload');
+  toast(`${how} 캡처 ${list.length}장을 올립니다.`);
+}
+
+function wireFileIntake() {
+  const hint = $('drop-hint');
+  let depth = 0;
+  const hasFiles = (event) => Boolean(event.dataTransfer) && Array.from(event.dataTransfer.types || []).includes('Files');
+  const setOver = (on) => {
+    document.body.classList.toggle('is-dropping', on);
+    if (hint) hint.hidden = !on;
+  };
+  document.addEventListener('dragenter', (event) => {
+    if (!active || !hasFiles(event)) return;
+    depth += 1;
+    setOver(true);
+  });
+  document.addEventListener('dragleave', (event) => {
+    if (!active || !hasFiles(event)) return;
+    depth = Math.max(0, depth - 1);
+    if (!depth) setOver(false);
+  });
+  document.addEventListener('dragover', (event) => {
+    if (!active || !hasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  });
+  document.addEventListener('drop', (event) => {
+    depth = 0;
+    setOver(false);
+    // 올리기 화면의 놓는 칸이 이미 받았으면 그대로 둔다.
+    if (!active || !hasFiles(event) || event.defaultPrevented) return;
+    event.preventDefault();
+    takeFiles(event.dataTransfer.files, '끌어다 놓은');
+  });
+  // 붙여넣기: 글을 쓰는 칸이 아닐 때 클립보드의 이미지를 올린다.
+  document.addEventListener('paste', (event) => {
+    if (!active || document.querySelector('dialog[open]')) return;
+    const target = event.target;
+    if (target && target.closest && target.closest('input:not([type=file]), textarea, [contenteditable="true"]')) return;
+    const files = imageFiles(event.clipboardData && event.clipboardData.files);
+    if (!files.length) return;
+    event.preventDefault();
+    takeFiles(files, '붙여 넣은');
+  });
+}
+
+/**
+ * 갤럭시 '공유'(manifest share_target): 서비스 워커가 받은 파일을 #/upload?share=<토큰>으로 넘긴다.
+ * 파일은 서비스 워커 메모리에만 있다가 여기로 한 번 건네지고 지워진다(캐시에 남기지 않는다).
+ */
+async function takeSharedFiles() {
+  const r = parseHash();
+  if (r.name !== 'upload' || !r.params.has('share')) return;
+  const token = r.params.get('share') || '';
+  history.replaceState(history.state, '', '#/upload');
+  let files = [];
+  if (token && token !== 'none' && 'serviceWorker' in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const worker = navigator.serviceWorker.controller || reg.active;
+      if (worker) {
+        files = await new Promise((resolve) => {
+          const channel = new MessageChannel();
+          const timer = setTimeout(() => resolve([]), 5000);
+          channel.port1.onmessage = (event) => {
+            clearTimeout(timer);
+            resolve(Array.isArray(event.data && event.data.files) ? event.data.files : []);
+          };
+          worker.postMessage({ type: 'share-take', token }, [channel.port2]);
+        });
+      }
+    } catch {
+      files = [];
+    }
+  }
+  if (!files.length) {
+    toast('공유한 캡처를 받지 못했습니다. 다시 공유해 주세요.');
+    return;
+  }
+  if (active) takeFiles(files, '공유한');
+  else sharedWaiting = sharedWaiting.concat(files); // 로그인하면 이어서 올린다
 }
 
 async function logout() {
@@ -688,6 +796,12 @@ function enterApp(username) {
   } else {
     refreshChrome();
     route({ force: true });
+  }
+  // 로그인 전에 공유로 받은 캡처가 있으면 이제 올린다.
+  if (sharedWaiting.length) {
+    const files = sharedWaiting;
+    sharedWaiting = [];
+    setTimeout(() => takeFiles(files, '공유한'), 0);
   }
 }
 
@@ -807,8 +921,10 @@ function boot() {
 
   wireAuth();
   wireChrome();
+  wireFileIntake();
   initUpload(els.upload);
   els.bootRetry.addEventListener('click', checkStatus);
+  takeSharedFiles();
 
   setUnauthorizedHandler(() => {
     if (!active) return;

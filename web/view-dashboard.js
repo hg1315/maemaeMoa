@@ -3,9 +3,8 @@
 // 계약: docs/api-contract.md "거래와 대시보드", "통계·보유·내보내기", "화면 구조". 합계는 서버 값 그대로, null은 '—'.
 
 import { h } from './dom.js';
-import { api } from './api.js';
 import { getDashboard } from './state.js';
-import { NONE, assetHash, formatCount, formatWon, groupDigits, isNum } from './format.js';
+import { NONE, formatCount, formatWon, groupDigits, isNum } from './format.js';
 import { PERIODS, addMonths, formatDateWeekday, formatMonth, isValidYmd, parseMonth, periodRange, todayYmd } from './dates.js';
 import { openTradeDialog, pnlNode, tradeRow } from './trades.js';
 import { svg } from './charts.js';
@@ -15,6 +14,7 @@ import { tradesHash } from './view-trades.js';
 import { renderStats } from './view-stats.js';
 import { renderHoldings } from './view-holdings.js';
 import { icon } from './icons.js';
+import { reviewHash } from './view-review.js';
 
 const PERIOD_KEYS = PERIODS.map(([key]) => key);
 const CHART_MONTHS = 24;
@@ -152,20 +152,9 @@ function notice(text, action) {
   return h('div', { class: 'notice notice-row' }, h('p', null, text), action || null);
 }
 
-/**
- * '확인하기': 확인 전 거래 중 가장 최근 것의 근거 캡처로 간다(그 캡처의 자동 인식 판에서 '모두 맞아요').
- * 캡처가 없는 거래면 확인 전 거래 내역으로. 찾기 전에도 누를 수 있게 처음 주소는 거래 내역이다.
- */
+/** '확인하기': 확인 화면(확인 전 거래가 있는 캡처를 한 장씩, F8). */
 function reviewLink() {
-  const link = h('a', { class: 'btn btn-small btn-primary', href: tradesHash({ status: 'needs_review' }) }, '확인하기');
-  api
-    .listTrades({ status: 'needs_review', limit: 1 })
-    .then((res) => {
-      const first = Array.isArray(res.items) ? res.items[0] : null;
-      if (first && typeof first.asset_id === 'string' && first.asset_id) link.href = assetHash(first.asset_id);
-    })
-    .catch(() => {});
-  return link;
+  return h('a', { class: 'btn btn-small btn-primary', href: reviewHash() }, '확인하기');
 }
 
 /** 캡처가 한 장도 없을 때 홈 맨 위: 이 앱의 주 기능(올리면 자동으로 채워짐)을 먼저 알린다. */
@@ -420,6 +409,8 @@ export async function renderDashboard(container, route, ctx) {
 
   const nodes = [];
   const unconfirmed = num(t.unconfirmed) || 0;
+  // 같은 날 같은 종목에 값이 다른 거래(서버가 아직 주지 않으면 0)
+  const conflicts = num(t.conflicts) || 0;
   if (scope === 'confirmed') {
     nodes.push(
       notice(
@@ -427,11 +418,14 @@ export async function renderDashboard(container, route, ctx) {
         h('a', { class: 'btn btn-small', href: dashboardHash(period, 'all', view) }, '전체 보기'),
       ),
     );
-  } else if (unconfirmed > 0) {
-    // 주 버튼은 '확인하기'(확인 전 거래가 있는 캡처로), '확인된 것만 보기'는 보조.
+  } else if (unconfirmed > 0 || conflicts > 0) {
+    // 주 버튼은 '확인하기'(확인 화면), '확인된 것만 보기'는 보조.
+    const parts = [];
+    if (unconfirmed > 0) parts.push(`자동 인식 등 확인 전 거래 ${groupDigits(unconfirmed)}건이 합계에 들어 있습니다.`);
+    if (conflicts > 0) parts.push(`값이 다른 같은 날 거래 ${groupDigits(conflicts)}건을 확인해 주세요.`);
     nodes.push(
       notice(
-        `자동 인식 등 확인 전 거래 ${groupDigits(unconfirmed)}건이 합계에 들어 있습니다.`,
+        parts.join(' '),
         h(
           'div',
           { class: 'notice-actions' },

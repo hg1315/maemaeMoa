@@ -3,7 +3,7 @@
 // - 껍데기도 네트워크를 먼저 쓰고, 연결할 수 없을 때만 캐시를 쓴다(배포하면 바로 새 화면).
 // - 새 버전을 배포하면 VERSION을 올린다. 활성화할 때 이전 버전의 캐시를 모두 지운다.
 
-const VERSION = 'moa-shell-v8';
+const VERSION = 'moa-shell-v9';
 
 const SHELL = [
   '/',
@@ -37,6 +37,7 @@ const SHELL = [
   '/static/view-dates.js',
   '/static/view-holdings.js',
   '/static/view-instruments.js',
+  '/static/view-review.js',
   '/static/view-map.js',
   '/static/view-settings.js',
   '/static/view-stats.js',
@@ -97,10 +98,61 @@ async function networkFirst(request, key) {
   }
 }
 
+// ---------- 갤럭시 '공유'로 올리기(manifest share_target) ----------
+// 공유된 이미지 POST를 받아 메모리에만 잠깐 들고 있다가, 올리기 화면이 토큰으로 한 번 가져가면 지운다.
+// 캐시에 넣지 않는다. 5분 안에 가져가지 않으면 버린다(서비스 워커도 그동안만 깨어 있게 한다).
+const SHARE_PATH = '/share-target';
+const SHARE_HOLD_MS = 5 * 60 * 1000;
+const shareInbox = new Map(); // 토큰 → {files, release}
+
+function newToken() {
+  if (self.crypto && typeof self.crypto.randomUUID === 'function') return self.crypto.randomUUID();
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+}
+
+async function receiveShare(request, release) {
+  let files = [];
+  try {
+    const form = await request.formData();
+    files = form.getAll('files').filter((f) => f && typeof f === 'object' && typeof f.size === 'number' && f.size > 0);
+  } catch {
+    files = [];
+  }
+  if (!files.length) {
+    release();
+    return Response.redirect('/#/upload?share=none', 303);
+  }
+  const token = newToken();
+  shareInbox.set(token, { files, release });
+  setTimeout(() => {
+    if (shareInbox.delete(token)) release();
+  }, SHARE_HOLD_MS);
+  return Response.redirect(`/#/upload?share=${encodeURIComponent(token)}`, 303);
+}
+
+self.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || data.type !== 'share-take') return;
+  const entry = shareInbox.get(data.token);
+  shareInbox.delete(data.token);
+  const port = event.ports && event.ports[0];
+  if (port) port.postMessage({ files: entry ? entry.files : [] });
+  if (entry) entry.release();
+});
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
-  if (request.method !== 'GET') return;
   const url = new URL(request.url);
+  if (request.method === 'POST' && url.origin === self.location.origin && url.pathname === SHARE_PATH) {
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    event.waitUntil(Promise.race([held, new Promise((resolve) => setTimeout(resolve, SHARE_HOLD_MS))]));
+    event.respondWith(receiveShare(request, release));
+    return;
+  }
+  if (request.method !== 'GET') return;
   // /api/ 아래와 다른 출처는 서비스 워커가 손대지 않는다(캐시에 넣지도 꺼내지도 않는다).
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
   if (request.mode === 'navigate') {

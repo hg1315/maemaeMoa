@@ -138,6 +138,9 @@ export const api = {
   patchTrade: (id, patch) => request('PATCH', `/api/trades/${encodeURIComponent(String(id))}`, { body: patch }),
   deleteTrade: (id) => request('DELETE', `/api/trades/${encodeURIComponent(String(id))}`),
   confirmTrades: (body) => request('POST', '/api/trades/confirm', { body }),
+  // 같은 거래를 두 번 세지 않기: id의 근거를 into에 합치고 id를 지운다 → 남는 거래 / 둘 다 맞는 거래로 둔다.
+  mergeTrade: (id, into) => request('POST', `/api/trades/${encodeURIComponent(String(id))}/merge`, { body: { into } }),
+  keepBothTrades: (id) => request('POST', `/api/trades/${encodeURIComponent(String(id))}/keep-both`),
 
   // 통계·보유·태그(계산값은 응답에서만 만든다)
   tradeStats: (query) => request('GET', '/api/trades/stats', { query }),

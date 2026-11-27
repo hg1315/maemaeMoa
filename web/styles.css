@@ -3498,6 +3498,292 @@ body:not(.is-sub-screen) .content .view-head {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
+/* ================= 올리기 → 인식 → 확인(F8) ================= */
+
+/* 올리기 행의 단계: 올리기 → 읽기 → 끝 */
+.q-steps {
+  display: flex;
+  gap: var(--s1);
+  margin: 2px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.q-step {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-top: 6px;
+  border-top: 3px solid var(--fill-strong);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  transition: border-color var(--dur) ease, color var(--dur) ease;
+}
+
+.q-step.is-done {
+  border-top-color: var(--ok);
+  color: var(--ok);
+}
+
+.q-step.is-current {
+  border-top-color: var(--accent);
+  color: var(--accent);
+}
+
+.q-steps[data-stage="error"] .q-step {
+  border-top-color: var(--danger);
+  color: var(--danger);
+}
+
+.q-row[data-stage="read"] .q-status,
+.q-row[data-stage="upload"] .q-status {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.q-row[data-stage="done"] .q-analysis {
+  color: var(--text);
+  font-weight: 700;
+}
+
+/* 묶음 요약(맨 위): 다음에 할 일 */
+.upload-result {
+  display: grid;
+  gap: var(--s3);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.result-lines {
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+  padding-left: 1.2em;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.result-review {
+  gap: var(--s2);
+}
+
+/* 화면 어디에나 끌어다 놓기 */
+.drop-hint {
+  position: fixed;
+  z-index: 80;
+  inset: var(--s3);
+  display: grid;
+  place-items: center;
+  border: 3px dashed var(--accent);
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  pointer-events: none;
+}
+
+.drop-hint-text {
+  padding: var(--s3) var(--s5);
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+
+/* 확인 화면: 하단 탭 대신 확인 단추 막대 */
+body.is-focus .tabbar {
+  display: none;
+}
+
+.review {
+  padding-bottom: calc(var(--h-btn-lg) + var(--s6) + env(safe-area-inset-bottom));
+}
+
+.review-count {
+  color: var(--text-2);
+  font-family: var(--font-num);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.review-progress {
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--fill-strong);
+  appearance: none;
+}
+
+.review-progress::-webkit-progress-bar {
+  background: var(--fill-strong);
+}
+
+.review-progress::-webkit-progress-value {
+  background: var(--accent);
+  transition: width var(--dur) ease;
+}
+
+.review-progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+.review-body {
+  display: grid;
+  gap: var(--s3);
+}
+
+/* 확인 화면의 그림: 판(상태·첫 거래)이 첫 화면에 들어오게 조금 더 작게 */
+.review-img {
+  max-height: 34vh;
+  max-height: max(140px, min(34svh, calc(100svh - 560px)));
+}
+
+.review-detail-link {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  min-height: 44px;
+  color: var(--text-2);
+}
+
+.sk-photo {
+  height: 34vh;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.review-bar {
+  position: fixed;
+  z-index: 30;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  gap: var(--s2);
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--s2) max(var(--gutter), env(safe-area-inset-right)) calc(var(--s2) + env(safe-area-inset-bottom))
+    max(var(--gutter), env(safe-area-inset-left));
+  background: var(--bg);
+  box-shadow: 0 -1px 0 var(--line);
+}
+
+.review-bar .btn {
+  min-height: var(--h-btn-lg);
+  gap: var(--s1);
+  white-space: nowrap;
+}
+
+.review-ok {
+  font-size: var(--fs-lg);
+}
+
+.review-ok[hidden] + .review-next {
+  grid-column: 2 / -1;
+}
+
+/* 값이 다른 같은 날 거래: 나란히 비교 */
+.conflict-box {
+  display: grid;
+  gap: var(--s3);
+}
+
+.conflict-box:empty {
+  display: none;
+}
+
+.conflict-card {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3);
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+}
+
+.conflict-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--warn);
+  font-weight: 700;
+}
+
+.cmp {
+  display: grid;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+
+.cmp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  font-size: var(--fs-sm);
+}
+
+.cmp-row + .cmp-row {
+  border-top: 1px solid var(--line);
+}
+
+.cmp-head {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.cmp-row > span:not(:first-child) {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.cmp-row.is-diff {
+  font-weight: 700;
+}
+
+.cmp-diff {
+  display: inline-block;
+  margin-left: var(--s1);
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--fs-xs);
+}
+
+.conflict-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s2);
+}
+
+.conflict-actions .btn {
+  background: var(--surface);
+}
+
+.conflict-actions .btn:last-child {
+  grid-column: 1 / -1;
+}
+
+/* 근거 캡처가 여러 장인 거래: 썸네일 옆 장수 */
+.trade-thumb-link {
+  position: relative;
+}
+
+.thumb-count {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--text);
+  color: var(--bg);
+  font-family: var(--font-num);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 18px;
+}
+
 .ana-state.is-busy {
   color: var(--accent);
 }

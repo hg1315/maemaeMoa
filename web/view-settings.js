@@ -159,9 +159,9 @@ function csvCard() {
     const errors = Array.isArray(res.errors) ? res.errors : [];
     if (errors.length || !(res.created > 0)) {
       // 검사 뒤에 거래가 바뀌는 등으로 실패하면 아무것도 저장되지 않았다(전부 아니면 전무).
+      // replaceChildren에 null을 넘기면 "null" 글자가 찍히므로 있는 것만 넘긴다.
       result.replaceChildren(
-        h('p', { class: 'form-msg is-error', role: 'alert' }, '가져오지 못했습니다. 아무것도 저장하지 않았습니다.'),
-        errors.length ? errorTable(errors) : null,
+        ...[h('p', { class: 'form-msg is-error', role: 'alert' }, '가져오지 못했습니다. 아무것도 저장하지 않았습니다.'), errors.length ? errorTable(errors) : null].filter(Boolean),
       );
       return;
     }
@@ -306,8 +306,12 @@ function passwordCard() {
 function installCard() {
   const body = h('div', { class: 'settings-body' });
   const render = () => {
+    // 갤럭시 '공유'로 바로 올리기는 홈 화면에 설치한 앱(HTTPS)에서만 된다(manifest share_target).
+    const shareNote = isStandalone()
+      ? h('p', { class: 'hint share-note' }, '스크린샷을 찍은 뒤 공유 → 매매모아를 고르면 바로 올라갑니다.')
+      : h('p', { class: 'hint share-note' }, '스크린샷을 공유로 바로 올리려면 홈 화면에 설치하세요.');
     if (isStandalone()) {
-      body.replaceChildren(h('p', { class: 'hint' }, '홈 화면 앱으로 열려 있습니다.'));
+      body.replaceChildren(h('p', { class: 'hint' }, '홈 화면 앱으로 열려 있습니다.'), shareNote);
       return;
     }
     if (canPromptInstall()) {
@@ -326,6 +330,7 @@ function installCard() {
           },
           '홈 화면에 설치',
         ),
+        shareNote,
       );
       return;
     }
@@ -337,6 +342,7 @@ function installCard() {
           ? '브라우저 메뉴의 ‘홈 화면에 추가’(iPhone은 공유 → ‘홈 화면에 추가’)로 설치할 수 있습니다.'
           : '이 주소에서는 설치할 수 없습니다. HTTPS 주소로 열면 홈 화면에 추가할 수 있습니다.',
       ),
+      shareNote,
     );
   };
   render();
