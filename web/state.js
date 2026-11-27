@@ -66,6 +66,12 @@ export function getDashboard(query) {
   return cached(key, () => api.dashboard(query), FRESH_MS);
 }
 
+/** 종목 지도. query: {from, to, scope} */
+export function getInstrumentMap(query) {
+  const key = `imap:${query.from || ''}:${query.to || ''}:${query.scope || 'all'}`;
+  return cached(key, () => api.instrumentsMap(query), FRESH_MS);
+}
+
 /** 거래 통계. query: {from, to, scope} */
 export function getTradeStats(query) {
   const key = `tstats:${query.from || ''}:${query.to || ''}:${query.scope || 'all'}`;

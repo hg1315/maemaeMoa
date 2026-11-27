@@ -1,8 +1,11 @@
 """캡처 모음(계약 "캡처 보관함과 모음 › 모음").
 
 - 자동 모음(유형·종목·월·정리할 것)은 저장하지 않고 그때그때 센다. 내 모음은 사진 태그 그대로다.
-- 모음 목록은 SQL 한 번으로 만든다. 사진마다 GET /api/assets(record 기준) 정렬 순위를 한 번 매기고,
-  모음별 건수·최근 기록 날짜·표지(앞 4장)를 창 함수로 고른다. 모음 수가 늘어도 쿼리 수는 그대로다.
+- 모음 목록은 사진을 GET /api/assets(record 기준) 순서로 한 번 읽고, 태그·종목·월 소속을 한 번씩 읽어
+  파이썬에서 모음별로 나눈다(쿼리 4번, 모음 수와 무관). 순서대로 나누므로 모음마다 처음 4장이 곧 표지이고,
+  첫 사진의 최근 기록 날짜가 곧 그 모음의 latest_date다(날짜 없는 사진은 순서의 맨 뒤에 온다).
+  예전에는 창 함수 SQL 한 번이었는데, 모음 멤버 행마다 자동 인덱스와 정렬이 들어 캡처 3,000장에 60ms 안팎이
+  걸렸다(docs/nas-deploy.md 2-2절, R10). 결과는 바이트까지 같다.
 - 모음 건수는 그 모음의 query를 GET /api/assets에 넘겼을 때의 total과 같은 조건으로 센다.
 """
 
@@ -24,41 +27,25 @@ KIND_TITLES = {"trade": "체결 내역", "holdings": "보유 현황", "profit": 
 STATE_TITLES = {"needs_review": "확인 필요", "undated": "날짜 없음"}
 _NOT_FOUND = "모음을 찾을 수 없습니다."
 
-# members: (그룹, 모음 열쇠, 사진). 모음마다 GET /api/assets의 조건과 같다.
-_COLLECTIONS_SQL = f"""
-WITH latest AS (
-    SELECT a.seq AS seq, a.id AS id, a.uploaded_at AS uploaded_at, MAX(d.date) AS latest
-    FROM assets a LEFT JOIN asset_dates d ON d.asset_seq = a.seq
-    GROUP BY a.seq
-),
-ranked AS (
-    SELECT seq, id, latest,
-           ROW_NUMBER() OVER (ORDER BY latest IS NULL, latest DESC, uploaded_at DESC, seq DESC) AS rnk
-    FROM latest
-),
-members(grp, key, asset_seq) AS (
-    SELECT 'user', t.name, l.asset_seq FROM asset_tags l JOIN tags t ON t.id = l.tag_id
-    UNION ALL
-    SELECT 'kind', a.kind, a.seq FROM assets a
-    UNION ALL
-    SELECT 'instrument', i.name, l.asset_seq FROM asset_instruments l JOIN instruments i ON i.id = l.instrument_id
-    UNION ALL
-    SELECT DISTINCT 'month', substr(d.date, 1, 7), d.asset_seq FROM asset_dates d
-    UNION ALL
-    SELECT 'state', 'needs_review', a.seq FROM assets a WHERE a.status = 'needs_review'
-    UNION ALL
-    SELECT 'state', 'undated', a.seq FROM assets a
-    WHERE NOT EXISTS (SELECT 1 FROM asset_dates d WHERE d.asset_seq = a.seq)
-),
-numbered AS (
-    SELECT m.grp AS grp, m.key AS key, r.id AS id,
-           ROW_NUMBER() OVER (PARTITION BY m.grp, m.key ORDER BY r.rnk) AS pos,
-           COUNT(*) OVER (PARTITION BY m.grp, m.key) AS count,
-           MAX(r.latest) OVER (PARTITION BY m.grp, m.key) AS latest_date
-    FROM members m JOIN ranked r ON r.seq = m.asset_seq
-)
-SELECT grp, key, id, pos, count, latest_date FROM numbered WHERE pos <= {COVERS} ORDER BY grp, key, pos
+# GET /api/assets(record 기준)와 같은 순서: 가장 최근 기록 날짜 내림차순, 날짜 없는 사진은 맨 뒤,
+# 같으면 uploaded_at 내림차순, 그다음 등록 순서 내림차순(app/library.py의 search_assets).
+_RANKED_SQL = """
+SELECT a.seq AS seq, a.id AS id, a.kind AS kind, a.status AS status, MAX(d.date) AS latest
+FROM assets a LEFT JOIN asset_dates d ON d.asset_seq = a.seq
+GROUP BY a.seq
+ORDER BY latest IS NULL, latest DESC, a.uploaded_at DESC, a.seq DESC
 """
+# 사진마다의 소속(사진, 모음 열쇠). 모음마다 GET /api/assets의 조건과 같다.
+_TAGS_SQL = "SELECT l.asset_seq, t.name FROM asset_tags l JOIN tags t ON t.id = l.tag_id"
+_INSTRUMENTS_SQL = "SELECT l.asset_seq, i.name FROM asset_instruments l JOIN instruments i ON i.id = l.instrument_id"
+_MONTHS_SQL = "SELECT DISTINCT asset_seq, substr(date, 1, 7) FROM asset_dates"
+
+
+def _members(connection: sqlite3.Connection, sql: str) -> dict[int, list[str]]:
+    grouped: dict[int, list[str]] = {}
+    for seq, key in connection.execute(sql):
+        grouped.setdefault(seq, []).append(key)
+    return grouped
 
 
 def _month_item(key: str) -> tuple[str, dict[str, str]]:
@@ -89,12 +76,30 @@ def _item(group: str, key: str, found: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_collections(connection: sqlite3.Connection) -> dict[str, Any]:
+    tags = _members(connection, _TAGS_SQL)
+    instruments_of = _members(connection, _INSTRUMENTS_SQL)
+    months = _members(connection, _MONTHS_SQL)
     found: dict[tuple[str, str], dict[str, Any]] = {}
-    for row in connection.execute(_COLLECTIONS_SQL):
-        entry = found.setdefault(
-            (row["grp"], row["key"]), {"count": row["count"], "latest_date": row["latest_date"], "covers": []}
-        )
-        entry["covers"].append(row["id"])
+    total = 0
+    for row in connection.execute(_RANKED_SQL):
+        total += 1
+        seq, latest = row["seq"], row["latest"]
+        keys_of_asset = [("kind", row["kind"])]
+        keys_of_asset += [("user", name) for name in tags.get(seq, ())]
+        keys_of_asset += [("instrument", name) for name in instruments_of.get(seq, ())]
+        keys_of_asset += [("month", month) for month in months.get(seq, ())]
+        if row["status"] == "needs_review":
+            keys_of_asset.append(("state", "needs_review"))
+        if latest is None:
+            keys_of_asset.append(("state", "undated"))
+        for member in keys_of_asset:
+            entry = found.get(member)
+            if entry is None:
+                # 순서대로 오므로 처음 만나는 사진의 날짜가 그 모음에서 가장 최근이다(없으면 모두 없다).
+                found[member] = entry = {"count": 0, "latest_date": latest, "covers": []}
+            entry["count"] += 1
+            if len(entry["covers"]) < COVERS:
+                entry["covers"].append(row["id"])
 
     def keys(group: str) -> list[str]:
         return sorted(key for (grp, key) in found if grp == group)
@@ -109,9 +114,8 @@ def list_collections(connection: sqlite3.Connection) -> dict[str, Any]:
         "month": sorted(keys("month"), reverse=True),
         "state": [k for k in STATE_TITLES if ("state", k) in found],
     }
-    total = connection.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
     return {
-        "total": int(total),
+        "total": total,
         "groups": [
             {"key": group, "title": title, "items": [_item(group, key, found[(group, key)]) for key in ordered[group]]}
             for group, title in GROUPS

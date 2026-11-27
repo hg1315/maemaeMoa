@@ -9,6 +9,7 @@ import { foldName, formatCount, formatWon, groupDigits, isNum } from './format.j
 import { formatDateWeekday, isValidYmd } from './dates.js';
 import { openTradeDialog, pnlNode, tradePager } from './trades.js';
 import { tradesHash } from './view-trades.js';
+import { preferredView, renderMap, viewSwitch } from './view-map.js';
 
 export function instrumentHash(name) {
   return `#/instruments/${encodeURIComponent(name)}`;
@@ -21,9 +22,13 @@ function num(n) {
 export async function renderInstruments(container, route) {
   if (route.args.length > 0 && route.args[0]) {
     await renderOne(container, route.args[0]);
-  } else {
-    await renderList(container);
+    return;
   }
+  // `지도 / 목록`(종목 지도). 주소에 없으면 지도에 오를 종목이 둘 이상일 때 지도가 기본이다.
+  const asked = route.params.get('view');
+  const view = asked === 'map' || asked === 'list' ? asked : await preferredView();
+  if (view === 'map') await renderMap(container, route);
+  else await renderList(container);
 }
 
 /** 사진 종목과 거래 종목을 합친다. 정렬: 최근 날짜 내림차순(없으면 맨 뒤), 그다음 이름. */
@@ -72,6 +77,7 @@ async function renderList(container) {
     'section',
     { class: 'view' },
     h('header', { class: 'view-head' }, h('h1', { class: 'view-title' }, '종목'), h('p', { class: 'hint' }, '최근순')),
+    viewSwitch('list'),
     h('label', { class: 'search-box', for: 'instrument-filter' }, icon('search', { size: 20 }), h('span', { class: 'visually-hidden' }, '종목 이름 검색'), search),
     status,
     h('section', { class: 'card list-card' }, listEl),
