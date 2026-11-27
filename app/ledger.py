@@ -1,4 +1,4 @@
-"""거래 원장과 대시보드 집계 (계약 "거래와 대시보드" 절).
+"""거래 원장과 대시보드 집계 (계약 "거래와 대시보드" 절, "통계·보유·내보내기"의 태그).
 
 원칙
 - 원화·수량은 정수로만 받는다. 화면에 없던 값은 null이고 0과 다르다. 단가×수량으로 금액을 만들지 않는다.
@@ -7,6 +7,7 @@
 - 종목 이름의 정규화와 같은 종목 판정은 사진 쪽(app/metadata.py)의 함수를 그대로 쓴다.
   표시 이름은 사진의 종목 목록(instruments 표)에 같은 종목이 있으면 그 표기를 따른다.
 - 사진을 지우면 외래 키(ON DELETE SET NULL)가 거래의 asset_id만 비운다.
+- 통계·보유(ledger_stats)와 CSV(ledger_io)는 응답에서만 계산하고 거래 행에 써넣지 않는다.
 """
 
 from __future__ import annotations
@@ -14,14 +15,16 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Request
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import JSONResponse
+from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import JSONResponse, Response
 
 from . import library, metadata
 from .errors import ApiError
@@ -30,6 +33,12 @@ from .metadata import _choice, _given, _integer, invalid, is_storable, normalize
 if TYPE_CHECKING:
     from .database import Database
     from .runtime import Runtime
+
+# 계약 "통계·보유·내보내기"는 거래 통계와 거래 태그를 GET /api/stats, GET /api/tags로 적었지만
+# 두 경로는 이미 사진 통계·사진 태그(계약 "엔드포인트" 절, 기존 테스트, web/api.js)가 쓰고 있다.
+# Lead가 정할 때까지 겹치지 않는 경로에 둔다. 정해지면 이 두 줄만 바꾼다.
+STATS_PATH = "/api/trades/stats"
+TAGS_PATH = "/api/trades/tags"
 
 _SCHEMA = (
     """
@@ -57,21 +66,38 @@ _SCHEMA = (
     "CREATE INDEX IF NOT EXISTS trades_by_date ON trades (date, created_at, seq)",
     "CREATE INDEX IF NOT EXISTS trades_by_asset ON trades (asset_id)",
     "CREATE INDEX IF NOT EXISTS trades_by_instrument ON trades (instrument_key)",
+    # L2: 거래 태그. 기존 DB에는 이 표만 새로 생기고 기존 거래는 태그 없음([])이 된다(거래 행은 그대로).
+    """
+    CREATE TABLE IF NOT EXISTS trade_tags (
+        trade_seq INTEGER NOT NULL REFERENCES trades(seq) ON DELETE CASCADE,
+        name_key TEXT NOT NULL,
+        name TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        PRIMARY KEY (trade_seq, name_key)
+    ) WITHOUT ROWID
+    """,
+    "CREATE INDEX IF NOT EXISTS trade_tags_by_key ON trade_tags (name_key, trade_seq)",
 )
 # edited: 사용자가 PATCH로 고친 거래(1). 응답에는 내보내지 않는다.
 # 다시 인식할 때 "사용자가 고치지 않은 auto 거래만 바꾼다"는 계약 규칙에 쓴다.
 
-FIELDS = ("asset_id", "date", "instrument", "side", "quantity", "price", "amount", "realized_pnl", "status", "note")
+FIELDS = (
+    "asset_id", "date", "instrument", "side", "quantity", "price", "amount", "realized_pnl", "status", "note", "tags",
+)
 SIDES = ("buy", "sell")
 STATUSES = ("needs_review", "confirmed")
 SCOPES = ("all", "confirmed")
 NUMBER_LIMIT = 10**13
 NOTE_LIMIT = 1000
+TAG_LIMIT = 10
+TAG_LENGTH = 20
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
 RECENT_COUNT = 10
 _MAX_OFFSET = 2**62
 _ID_CHUNK = 500
+# 쉼표·줄바꿈은 계약상 금지. 세미콜론은 CSV에서 태그를 잇는 글자라 왕복이 깨지지 않게 함께 막는다.
+_TAG_FORBIDDEN = (",", ";", "\n", "\r")
 
 # 정수 필드: (최솟값 또는 None, 표시 이름)
 _NUMBERS = {"quantity": (1, "수량"), "price": (0, "단가"), "amount": (0, "금액"), "realized_pnl": (None, "실현손익")}
@@ -79,11 +105,10 @@ _NUMBERS = {"quantity": (1, "수량"), "price": (0, "단가"), "amount": (0, "�
 _NOT_FOUND = "거래를 찾을 수 없습니다."
 
 # 응답에 쓰는 종목 표기: 사진 목록에 같은 종목이 있으면 그 표기, 없으면 거래에 저장한 표기.
-_SELECT = (
-    "SELECT t.*, COALESCE(i.name, t.instrument) AS display FROM trades t "
-    "LEFT JOIN instruments i ON i.name_key = t.instrument_key"
-)
+DISPLAY_JOIN = "LEFT JOIN instruments i ON i.name_key = t.instrument_key"
+_SELECT = f"SELECT t.*, COALESCE(i.name, t.instrument) AS display FROM trades t {DISPLAY_JOIN}"
 _ORDER = "t.date DESC, t.created_at DESC, t.seq DESC"
+ORDER_ASC = "t.date, t.created_at, t.seq"
 
 
 # ── 이름 ─────────────────────────────────────────────────────────────
@@ -96,6 +121,11 @@ def name_key(name: str) -> str:
         return key(name)
     # metadata.name_key(공백 무시, B2)가 들어오기 전 규칙: 사진 쪽 instruments.name_key와 같은 식.
     return metadata.fold(normalize_name(name))
+
+
+def tag_key(name: str) -> str:
+    """같은 태그인지 가리는 키: 대소문자·공백 무시(계약). B2의 name_key가 들어오면 그 결과와 같다."""
+    return "".join(name_key(name).split())
 
 
 def _resolve_instrument(
@@ -114,8 +144,23 @@ def _resolve_instrument(
     return (row["name"] if row else name), key
 
 
+def _store_tags(connection: sqlite3.Connection, seq: int, tags: list[str]) -> None:
+    """태그를 통째로 바꾼다. 다른 거래에 같은 태그가 있으면 먼저 저장된 표기를 따른다."""
+    connection.execute("DELETE FROM trade_tags WHERE trade_seq = ?", (seq,))
+    rows = []
+    for position, name in enumerate(tags):
+        key = tag_key(name)
+        existing = connection.execute(
+            "SELECT name FROM trade_tags WHERE name_key = ? ORDER BY trade_seq LIMIT 1", (key,)
+        ).fetchone()
+        rows.append((seq, key, existing["name"] if existing else name, position))
+    connection.executemany(
+        "INSERT INTO trade_tags (trade_seq, name_key, name, position) VALUES (?, ?, ?, ?)", rows
+    )
+
+
 def _rekey(connection: sqlite3.Connection) -> None:
-    """같은 종목 판정 규칙이 바뀌어도(B2: 공백 무시) 키를 다시 만들고 같은 종목의 표기를 하나로 맞춘다."""
+    """같은 종목·태그 판정 규칙이 바뀌어도(B2: 공백 무시) 키를 다시 만들고 표기를 하나로 맞춘다."""
     first: dict[str, str] = {}
     for row in connection.execute(
         "SELECT seq, instrument, instrument_key FROM trades WHERE instrument IS NOT NULL ORDER BY seq"
@@ -127,9 +172,30 @@ def _rekey(connection: sqlite3.Connection) -> None:
                 "UPDATE trades SET instrument = ?, instrument_key = ? WHERE seq = ?", (name, key, row["seq"])
             )
 
+    tag_first: dict[str, str] = {}
+    seen: set[tuple[int, str]] = set()
+    rebuilt: list[tuple[int, str, str, int]] = []
+    changed = False
+    for row in connection.execute(
+        "SELECT trade_seq, name_key, name, position FROM trade_tags ORDER BY trade_seq, position"
+    ).fetchall():
+        key = tag_key(row["name"])
+        if (row["trade_seq"], key) in seen:
+            changed = True  # 새 규칙에서 한 거래 안의 두 태그가 같아졌다. 앞의 것만 남긴다.
+            continue
+        seen.add((row["trade_seq"], key))
+        name = tag_first.setdefault(key, row["name"])
+        changed |= key != row["name_key"] or name != row["name"]
+        rebuilt.append((row["trade_seq"], key, name, row["position"]))
+    if changed:
+        connection.execute("DELETE FROM trade_tags")
+        connection.executemany(
+            "INSERT INTO trade_tags (trade_seq, name_key, name, position) VALUES (?, ?, ?, ?)", rebuilt
+        )
+
 
 def initialize(database: Database) -> None:
-    """원장 표를 만든다. Runtime.ensure_ready가 사진 스키마를 만든 뒤 부른다."""
+    """원장 표를 만든다(없는 표만). Runtime.ensure_ready가 사진 스키마를 만든 뒤 부른다."""
     with database.write() as connection:
         for statement in _SCHEMA:
             connection.execute(statement)
@@ -166,7 +232,27 @@ def _parse_instrument(value: Any) -> str | None:
     return name
 
 
-def _parse_field(field: str, value: Any) -> Any:
+def _parse_tags(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        raise invalid("태그는 문자열 배열이어야 합니다.")
+    tags: dict[str, str] = {}
+    for item in value:
+        if not isinstance(item, str) or not is_storable(item):
+            raise invalid("태그는 문자열이어야 합니다.")
+        # 줄바꿈은 정규화가 공백으로 바꾸므로 그 전에 본다.
+        if any(mark in item for mark in _TAG_FORBIDDEN):
+            raise invalid("태그에는 쉼표·세미콜론·줄바꿈을 넣을 수 없습니다.")
+        name = normalize_name(item)
+        if not 1 <= len(name) <= TAG_LENGTH:
+            raise invalid(f"태그는 1~{TAG_LENGTH}자로 입력해 주세요.")
+        tags.setdefault(tag_key(name), name)
+    if len(tags) > TAG_LIMIT:
+        raise invalid(f"태그는 거래 하나에 {TAG_LIMIT}개까지 넣을 수 있습니다.")
+    return list(tags.values())
+
+
+def parse_field(field: str, value: Any) -> Any:
+    """필드 하나를 검증해 저장할 값으로 바꾼다. CSV 가져오기도 이 함수를 쓴다."""
     if field == "date":
         return parse_date(value, "거래 날짜")
     if field == "side":
@@ -179,6 +265,8 @@ def _parse_field(field: str, value: Any) -> Any:
         return value
     if field == "instrument":
         return _parse_instrument(value)
+    if field == "tags":
+        return _parse_tags(value)
     if field == "asset_id":
         if value is not None and not (isinstance(value, str) and is_storable(value)):
             raise invalid("근거 사진은 사진 id 문자열이나 null이어야 합니다.")
@@ -203,10 +291,10 @@ def parse_trade(payload: Any, partial: bool) -> dict[str, Any]:
             raise invalid("거래 날짜를 입력해 주세요.")
         if "side" not in payload:
             raise invalid("매수·매도 구분을 입력해 주세요.")
-    return {field: _parse_field(field, payload[field]) for field in FIELDS if field in payload}
+    return {field: parse_field(field, payload[field]) for field in FIELDS if field in payload}
 
 
-def _check_side_pnl(side: str, realized_pnl: int | None) -> None:
+def check_side_pnl(side: str, realized_pnl: int | None) -> None:
     if side == "buy" and realized_pnl is not None:
         raise invalid("매수 거래에는 실현손익을 넣을 수 없습니다.")
 
@@ -225,11 +313,12 @@ class TradeQuery:
     side: str | None
     status: str | None
     asset_id: str | None
+    tag_key: str | None
     limit: int
     offset: int
 
 
-def _flag(params: Mapping[str, str], name: str) -> bool:
+def flag(params: Mapping[str, str], name: str) -> bool:
     value = _given(params, name)
     if value is None or value in {"0", "false"}:
         return False
@@ -238,7 +327,7 @@ def _flag(params: Mapping[str, str], name: str) -> bool:
     raise invalid(f"{name}는 1로 보내 주세요.")
 
 
-def _bounds(params: Mapping[str, str], with_day: bool) -> tuple[str | None, str | None]:
+def bounds(params: Mapping[str, str], with_day: bool) -> tuple[str | None, str | None]:
     """date와 from·to를 함께 보내면 둘을 모두 만족하는 범위로 좁힌다(사진 조회와 같다)."""
     day = _given(params, "date") if with_day else None
     low = [parse_date(v, "조회 날짜") for v in (day, _given(params, "from")) if v is not None]
@@ -246,19 +335,26 @@ def _bounds(params: Mapping[str, str], with_day: bool) -> tuple[str | None, str 
     return (max(low) if low else None), (min(high) if high else None)
 
 
-def parse_trade_query(params: Mapping[str, str]) -> TradeQuery:
-    lower, upper = _bounds(params, with_day=True)
+def parse_scope(params: Mapping[str, str]) -> str:
+    return _choice(params, "scope", SCOPES, "집계 범위") or "all"
+
+
+def parse_trade_query(params: Mapping[str, str], paged: bool = True) -> TradeQuery:
+    """GET /api/trades 쿼리. CSV 내보내기(paged=False)는 limit·offset 없이 전부 내보낸다."""
+    lower, upper = bounds(params, with_day=True)
     instrument = _given(params, "instrument")
+    tag = _given(params, "tag")
     return TradeQuery(
         lower=lower,
         upper=upper,
         instrument_key=(name_key(instrument) or None) if instrument is not None else None,
-        no_instrument=_flag(params, "no_instrument"),
+        no_instrument=flag(params, "no_instrument"),
         side=_choice(params, "side", SIDES, "매수·매도 구분"),
         status=_choice(params, "status", STATUSES, "확인 상태"),
         asset_id=_given(params, "asset_id"),
-        limit=_integer(params, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT, "limit"),
-        offset=min(_integer(params, "offset", 0, 0, None, "offset"), _MAX_OFFSET),
+        tag_key=(tag_key(tag) or None) if tag is not None else None,
+        limit=_integer(params, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT, "limit") if paged else -1,
+        offset=min(_integer(params, "offset", 0, 0, None, "offset"), _MAX_OFFSET) if paged else 0,
     )
 
 
@@ -269,7 +365,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _trade_json(row: sqlite3.Row) -> dict[str, Any]:
+def _trade_json(row: sqlite3.Row, tags: list[str]) -> dict[str, Any]:
     return {
         "id": row["id"],
         "asset_id": row["asset_id"],
@@ -283,36 +379,54 @@ def _trade_json(row: sqlite3.Row) -> dict[str, Any]:
         "status": row["status"],
         "source": row["source"],
         "note": row["note"],
+        "tags": tags,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
 
 
+def hydrate(connection: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> list[dict[str, Any]]:
+    """거래 행(_SELECT 결과)에 태그를 붙인다. 500건마다 쿼리 한 번."""
+    tags: dict[int, list[str]] = {row["seq"]: [] for row in rows}
+    seqs = list(tags)
+    for start in range(0, len(seqs), _ID_CHUNK):
+        chunk = seqs[start : start + _ID_CHUNK]
+        for seq, name in connection.execute(
+            f"SELECT trade_seq, name FROM trade_tags WHERE trade_seq IN ({', '.join('?' * len(chunk))}) "
+            "ORDER BY trade_seq, position",
+            chunk,
+        ):
+            tags[seq].append(name)
+    return [_trade_json(row, tags[row["seq"]]) for row in rows]
+
+
 def get_trade(connection: sqlite3.Connection, trade_id: str) -> dict[str, Any] | None:
-    row = connection.execute(f"{_SELECT} WHERE t.id = ?", (trade_id,)).fetchone()
-    return _trade_json(row) if row else None
+    rows = connection.execute(f"{_SELECT} WHERE t.id = ?", (trade_id,)).fetchall()
+    return hydrate(connection, rows)[0] if rows else None
 
 
-def insert_trade(connection: sqlite3.Connection, values: dict[str, Any], source: str = "manual") -> dict[str, Any]:
+def insert_trade(
+    connection: sqlite3.Connection, values: dict[str, Any], source: str = "manual", fetch: bool = True
+) -> dict[str, Any] | None:
     """검증을 마친 값으로 거래를 만든다. 직접 만든 거래는 기본 confirmed, 자동 인식은 needs_review."""
-    record = {field: values.get(field) for field in FIELDS}
+    record = {field: values.get(field) for field in FIELDS if field != "tags"}
     record["status"] = values.get("status") or ("confirmed" if source == "manual" else "needs_review")
     record["note"] = values.get("note") or ""
-    _check_side_pnl(record["side"], record["realized_pnl"])
+    check_side_pnl(record["side"], record["realized_pnl"])
     _check_asset(connection, record["asset_id"])
     record["instrument"], record["instrument_key"] = _resolve_instrument(connection, record["instrument"], None)
     now = _now()
     record.update(id=str(uuid.uuid4()), source=source, created_at=now, updated_at=now)
-    connection.execute(
+    cursor = connection.execute(
         "INSERT INTO trades (id, asset_id, date, instrument, instrument_key, side, quantity, price, amount, "
         "realized_pnl, status, source, note, created_at, updated_at) VALUES (:id, :asset_id, :date, :instrument, "
         ":instrument_key, :side, :quantity, :price, :amount, :realized_pnl, :status, :source, :note, "
         ":created_at, :updated_at)",
         record,
     )
-    trade = get_trade(connection, record["id"])
-    assert trade is not None
-    return trade
+    if values.get("tags"):
+        _store_tags(connection, int(cursor.lastrowid), values["tags"])
+    return get_trade(connection, record["id"]) if fetch else None
 
 
 def update_trade(connection: sqlite3.Connection, trade_id: str, changes: dict[str, Any]) -> dict[str, Any] | None:
@@ -322,14 +436,16 @@ def update_trade(connection: sqlite3.Connection, trade_id: str, changes: dict[st
     if not changes:
         return get_trade(connection, trade_id)
     # 고친 뒤의 모습으로 검사한다. sell→buy로 바꾸면서 실현손익을 남기면 422(조용히 지우지 않는다).
-    _check_side_pnl(changes.get("side", row["side"]), changes.get("realized_pnl", row["realized_pnl"]))
-    columns = dict(changes)
+    check_side_pnl(changes.get("side", row["side"]), changes.get("realized_pnl", row["realized_pnl"]))
+    columns = {field: value for field, value in changes.items() if field != "tags"}
     if "asset_id" in columns:
         _check_asset(connection, columns["asset_id"])
     if "instrument" in columns:
         columns["instrument"], columns["instrument_key"] = _resolve_instrument(
             connection, columns["instrument"], trade_id
         )
+    if "tags" in changes:
+        _store_tags(connection, row["seq"], changes["tags"])
     columns["edited"] = 1
     columns["updated_at"] = _now()
     # 열 이름은 FIELDS와 위 고정 이름에서만 온다.
@@ -365,7 +481,7 @@ def confirm_trades(connection: sqlite3.Connection, payload: Any) -> int:
     return updated
 
 
-def _date_range(lower: str | None, upper: str | None) -> tuple[list[str], list[Any]]:
+def date_range(lower: str | None, upper: str | None) -> tuple[list[str], list[Any]]:
     where: list[str] = []
     values: list[Any] = []
     if lower is not None:
@@ -377,8 +493,12 @@ def _date_range(lower: str | None, upper: str | None) -> tuple[list[str], list[A
     return where, values
 
 
-def search_trades(connection: sqlite3.Connection, query: TradeQuery) -> tuple[list[dict[str, Any]], int]:
-    where, values = _date_range(query.lower, query.upper)
+def scope_filter(scope: str) -> str:
+    return "t.status = 'confirmed'" if scope == "confirmed" else "1"
+
+
+def _trade_filter(query: TradeQuery) -> tuple[str, list[Any]]:
+    where, values = date_range(query.lower, query.upper)
     if query.instrument_key is not None:
         where.append("t.instrument_key = ?")
         values.append(query.instrument_key)
@@ -389,12 +509,39 @@ def search_trades(connection: sqlite3.Connection, query: TradeQuery) -> tuple[li
         if value is not None:
             where.append(f"t.{column} = ?")
             values.append(value)
-    condition = f" WHERE {' AND '.join(where)}" if where else ""
+    if query.tag_key is not None:
+        where.append("EXISTS (SELECT 1 FROM trade_tags g WHERE g.trade_seq = t.seq AND g.name_key = ?)")
+        values.append(query.tag_key)
+    return (f" WHERE {' AND '.join(where)}" if where else ""), values
+
+
+def search_trades(connection: sqlite3.Connection, query: TradeQuery) -> tuple[list[dict[str, Any]], int]:
+    condition, values = _trade_filter(query)
     total = connection.execute(f"SELECT COUNT(*) FROM trades t{condition}", values).fetchone()[0]
     rows = connection.execute(
         f"{_SELECT}{condition} ORDER BY {_ORDER} LIMIT ? OFFSET ?", [*values, query.limit, query.offset]
     ).fetchall()
-    return [_trade_json(row) for row in rows], int(total)
+    return hydrate(connection, rows), int(total)
+
+
+def all_trades_ascending(connection: sqlite3.Connection, query: TradeQuery) -> list[dict[str, Any]]:
+    """CSV 내보내기용: 필터에 맞는 거래 전부, 날짜 오름차순·만든 시각 오름차순."""
+    condition, values = _trade_filter(query)
+    rows = connection.execute(f"{_SELECT}{condition} ORDER BY {ORDER_ASC}", values).fetchall()
+    return hydrate(connection, rows)
+
+
+def list_trade_tags(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+    """거래 태그: 쓴 거래 수 내림차순, 그다음 이름. (trade_seq, name_key)가 기본 키라 행 수가 곧 거래 수다."""
+    rows = connection.execute(
+        "SELECT MIN(name) AS name, COUNT(*) AS trades FROM trade_tags GROUP BY name_key ORDER BY trades DESC, name"
+    )
+    return [{"name": row["name"], "trades": row["trades"]} for row in rows]
+
+
+def overall_dates(connection: sqlite3.Connection) -> tuple[str | None, str | None]:
+    row = connection.execute("SELECT MIN(date), MAX(date) FROM trades").fetchone()
+    return row[0], row[1]
 
 
 # ── 대시보드 ─────────────────────────────────────────────────────────
@@ -429,12 +576,12 @@ def _asset_summary(connection: sqlite3.Connection) -> dict[str, int]:
 
 
 def dashboard(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict[str, Any]:
-    lower, upper = _bounds(params, with_day=False)
-    scope = _choice(params, "scope", SCOPES, "집계 범위") or "all"
+    lower, upper = bounds(params, with_day=False)
+    scope = parse_scope(params)
 
-    where, values = _date_range(lower, upper)
+    where, values = date_range(lower, upper)
     in_range = f" WHERE {' AND '.join(where)}" if where else ""
-    in_scope = "t.status = 'confirmed'" if scope == "confirmed" else "1"
+    in_scope = scope_filter(scope)
     picked = f" WHERE {' AND '.join([*where, in_scope])}"
 
     # 요약: 기간 안 거래를 한 번 훑는다. unconfirmed만 scope와 무관하다.
@@ -450,8 +597,7 @@ def dashboard(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict
         f"SUM(CASE WHEN {s} AND t.side = 'sell' THEN t.realized_pnl END) AS realized_pnl, "
         "COUNT(CASE WHEN t.status = 'needs_review' THEN 1 END) AS unconfirmed, "
         f"COUNT(CASE WHEN {s} AND t.amount IS NULL THEN 1 END) AS missing_amount, "
-        f"COUNT(CASE WHEN {s} AND t.side = 'sell' AND t.realized_pnl IS NULL THEN 1 END) AS missing_pnl, "
-        "(SELECT MIN(date) FROM trades) AS first_date, (SELECT MAX(date) FROM trades) AS last_date "
+        f"COUNT(CASE WHEN {s} AND t.side = 'sell' AND t.realized_pnl IS NULL THEN 1 END) AS missing_pnl "
         f"FROM trades t{in_range}",
         values,
     ).fetchone()
@@ -462,6 +608,7 @@ def dashboard(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict
             "realized_pnl", "unconfirmed", "missing_amount", "missing_pnl",
         )
     }
+    first_date, last_date = overall_dates(connection)
 
     def grouped(column: str, label: str) -> list[dict[str, Any]]:
         rows = connection.execute(
@@ -479,7 +626,7 @@ def dashboard(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict
         "SUM(CASE WHEN t.side = 'sell' THEN t.amount END) AS sell_amount, "
         "SUM(CASE WHEN t.side = 'sell' THEN t.realized_pnl END) AS realized_pnl, "
         "MAX(t.date) AS last_date "
-        f"FROM trades t LEFT JOIN instruments i ON i.name_key = t.instrument_key{picked} "
+        f"FROM trades t {DISPLAY_JOIN}{picked} "
         "GROUP BY t.instrument_key ORDER BY t.instrument_key IS NULL, last_date DESC, name",
         values,
     ).fetchall()
@@ -499,17 +646,12 @@ def dashboard(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict
     ).fetchall()
 
     return {
-        "range": {
-            "from": lower,
-            "to": upper,
-            "first_date": totals_row["first_date"],
-            "last_date": totals_row["last_date"],
-        },
+        "range": {"from": lower, "to": upper, "first_date": first_date, "last_date": last_date},
         "totals": totals,
         "by_month": grouped("substr(t.date, 1, 7)", "month"),
         "by_date": grouped("t.date", "date"),
         "by_instrument": by_instrument,
-        "recent": [_trade_json(row) for row in recent],
+        "recent": hydrate(connection, recent),
         "assets": _asset_summary(connection),
     }
 
@@ -526,7 +668,8 @@ async def _read_json(request: Request) -> Any:
 
 
 def register(app: FastAPI, runtime: Runtime) -> None:
-    """거래·대시보드 경로를 붙인다. 인증·Origin·본문 크기는 GuardMiddleware가 이미 검사한다."""
+    """거래·대시보드·통계·보유·CSV 경로를 붙인다. 인증·Origin·본문 크기는 GuardMiddleware가 이미 검사한다."""
+    from . import ledger_io, ledger_stats  # 두 모듈이 이 모듈을 불러 쓰므로 여기서 불러온다.
 
     @app.get("/api/trades")
     def list_trades(request: Request) -> JSONResponse:
@@ -539,7 +682,7 @@ def register(app: FastAPI, runtime: Runtime) -> None:
     async def create_trade(request: Request) -> JSONResponse:
         values = parse_trade(await _read_json(request), partial=False)
 
-        def apply() -> dict[str, Any]:
+        def apply() -> dict[str, Any] | None:
             with runtime.database.write() as connection:
                 return insert_trade(connection, values)
 
@@ -554,6 +697,16 @@ def register(app: FastAPI, runtime: Runtime) -> None:
                 return confirm_trades(connection, payload)
 
         return JSONResponse({"updated": await run_in_threadpool(apply)})
+
+    @app.get(TAGS_PATH)
+    def trade_tags() -> JSONResponse:
+        with runtime.database.read() as connection:
+            return JSONResponse({"items": list_trade_tags(connection)})
+
+    @app.get(STATS_PATH)
+    def trade_stats(request: Request) -> JSONResponse:
+        with runtime.database.read() as connection:
+            return JSONResponse(ledger_stats.stats(connection, request.query_params))
 
     @app.patch("/api/trades/{trade_id}")
     async def patch_trade(trade_id: str, request: Request) -> JSONResponse:
@@ -580,3 +733,44 @@ def register(app: FastAPI, runtime: Runtime) -> None:
     def get_dashboard(request: Request) -> JSONResponse:
         with runtime.database.read() as connection:
             return JSONResponse(dashboard(connection, request.query_params))
+
+    @app.get("/api/holdings")
+    def get_holdings(request: Request) -> JSONResponse:
+        with runtime.database.read() as connection:
+            return JSONResponse(ledger_stats.holdings(connection, request.query_params))
+
+    @app.get("/api/export/trades.csv")
+    def export_trades(request: Request) -> Response:
+        query = parse_trade_query(request.query_params, paged=False)
+        with runtime.database.read() as connection:
+            content = ledger_io.export_csv(all_trades_ascending(connection, query))
+        return Response(
+            content.encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{ledger_io.export_filename()}"'},
+        )
+
+    @app.post("/api/import/trades")
+    async def import_trades(request: Request) -> JSONResponse:
+        dry_run = flag(request.query_params, "dry_run")
+        try:
+            form = await request.form(max_files=1, max_fields=4, max_part_size=64 * 1024)
+        except StarletteHTTPException as exc:
+            reason = str(exc.detail)
+            if "Too many" in reason or "exceeded" in reason:
+                raise ApiError(413, "한 번에 보낸 파일이나 항목이 너무 많거나 큽니다.") from None
+            raise invalid("가져오기 요청 형식이 올바르지 않습니다.") from None
+        try:
+            upload = form.get("file")
+            if not isinstance(upload, UploadFile):
+                raise invalid("file 항목에 CSV 파일을 넣어 주세요.")
+            data = await upload.read(ledger_io.IMPORT_MAX_BYTES + 1)
+        finally:
+            await form.close()
+        rows = ledger_io.read_csv(data)  # 크기·인코딩·머리글·행 수 검사. 행 내용 오류는 결과의 errors로 간다.
+
+        def apply() -> dict[str, Any]:
+            with runtime.database.write() as connection:
+                return ledger_io.import_rows(connection, rows, dry_run)
+
+        return JSONResponse(await run_in_threadpool(apply))
