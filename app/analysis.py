@@ -283,6 +283,12 @@ class Analyzer:
                 raw, job.upload_date, dictionary=dictionary, db_names=db_names, known_dates=user_dates
             )
             # 체결 내역 화면(제안 유형이나 사용자가 정한 유형이 trade)에서만 거래 행을 읽는다.
+            changes, applied = decide(current, previous, suggested)
+            if changes:
+                library.apply_changes(connection, job.seq, changes)
+            # 거래 행은 이번 인식을 반영한 뒤 사진의 kind가 trade일 때만 읽는다(자동 판정이든 사용자가 정했든).
+            # 사용자가 kind를 다른 값으로 정했으면 자동 판정이 trade여도 거래를 만들지 않는다.
+            final_kind = changes.get("kind", current["kind"])
             read = (
                 trade_rows.read_trades(
                     suggested["text"],
@@ -291,16 +297,13 @@ class Analyzer:
                     dictionary=dictionary,
                     db_names=db_names,
                 )
-                if "trade" in (suggested["kind"], current["kind"])
+                if final_kind == "trade"
                 else trade_rows.ReadRows([], 0)
             )
             rows = read.trades
             suggested["trades"] = [{key: value for key, value in row.items() if key != "row_key"} for row in rows]
             # 거래 행으로 보이는데 숫자가 서로 맞지 않아 만들지 못한 행 수. 화면이 직접 입력을 권한다.
             suggested["skipped_rows"] = read.skipped
-            changes, applied = decide(current, previous, suggested)
-            if changes:
-                library.apply_changes(connection, job.seq, changes)
             if auto_trades.apply(connection, job.seq, job.asset_id, rows):
                 applied.append("trades")
             connection.execute(
