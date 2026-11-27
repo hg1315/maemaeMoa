@@ -1,6 +1,6 @@
-// 대시보드(첫 화면): 요약 / 통계 / 보유 전환.
-// 요약: 기간별 거래 요약, 확인 전·빠진 값 안내, 월별 막대, 종목별 표, 날짜별 목록, 최근 거래.
-// 계약: docs/api-contract.md "거래와 대시보드", "통계·보유·내보내기". 합계는 서버 값 그대로, null은 '—'(0으로 바꾸지 않는다).
+// 홈(#/home, 첫 화면): 요약 / 통계 / 보유 전환. 오른쪽 위 톱니는 설정.
+// 요약: 맨 위에 실현손익을 가장 큰 숫자로, 확인 전·빠진 값 안내, 월별 막대, 종목별·날짜별 목록, 최근 거래, 캡처.
+// 계약: docs/api-contract.md "거래와 대시보드", "통계·보유·내보내기", "화면 구조". 합계는 서버 값 그대로, null은 '—'.
 
 import { h } from './dom.js';
 import { getDashboard } from './state.js';
@@ -8,11 +8,12 @@ import { NONE, formatCount, formatWon, groupDigits, isNum } from './format.js';
 import { PERIODS, addMonths, formatDateWeekday, formatMonth, isValidYmd, parseMonth, periodRange, todayYmd } from './dates.js';
 import { openTradeDialog, pnlNode, tradeRow } from './trades.js';
 import { svg } from './charts.js';
-import { dataTable, limitedTable } from './table.js';
+import { dataTable } from './table.js';
 import { instrumentHash } from './view-instruments.js';
 import { tradesHash } from './view-trades.js';
 import { renderStats } from './view-stats.js';
 import { renderHoldings } from './view-holdings.js';
+import { icon } from './icons.js';
 
 const PERIOD_KEYS = PERIODS.map(([key]) => key);
 const CHART_MONTHS = 24;
@@ -29,7 +30,7 @@ export function dashboardHash(period, scope, view = 'summary') {
   if (period !== 'all') q.set('period', period);
   if (scope === 'confirmed') q.set('scope', 'confirmed');
   const s = q.toString();
-  return s ? `#/dashboard?${s}` : '#/dashboard';
+  return s ? `#/home?${s}` : '#/home';
 }
 
 function num(n) {
@@ -144,11 +145,37 @@ function monthChart(byMonth) {
 
 // ---------- 화면 조각 ----------
 
+const ROW_LIMIT = 6;
+
 function notice(text, action) {
   return h('div', { class: 'notice notice-row' }, h('p', null, text), action || null);
 }
 
-function summaryCard(t, listHash) {
+function section(title, ...children) {
+  return h('section', { class: 'card dash-section' }, h('h2', { class: 'section-title' }, title), ...children);
+}
+
+/** 처음 limit줄만 보이고 '모두 보기'로 펼치는 줄 목록. */
+function limitedRows(rows, render, unit, limit = ROW_LIMIT) {
+  const list = h('div', { class: 'row-list' });
+  const box = h('div', { class: 'table-box' }, list);
+  const show = (all) => {
+    list.replaceChildren(...(all ? rows : rows.slice(0, limit)).map(render));
+    if (!all && rows.length > limit) {
+      const more = h('button', { type: 'button', class: 'btn btn-block' }, `모두 보기 (${groupDigits(rows.length)}${unit})`);
+      more.addEventListener('click', () => {
+        more.remove();
+        show(true);
+      });
+      box.append(more);
+    }
+  };
+  show(false);
+  return box;
+}
+
+/** 맨 위 카드: 실현손익(가장 큰 숫자)과 매수·매도 금액, 거래 수, 종목 수, 거래 내역·거래 입력. */
+function summaryCard(t, listHash, ctx) {
   const buyCount = num(t.buy_count);
   const sellCount = num(t.sell_count);
   let pnlHint;
@@ -156,16 +183,10 @@ function summaryCard(t, listHash) {
   else if (sellCount === 0) pnlHint = '이 기간에는 매도 거래가 없습니다.';
   else pnlHint = '매도 거래에 실현손익이 적혀 있지 않습니다.';
 
-  const tradeText = [formatCount(num(t.trades))];
-  if (buyCount !== null || sellCount !== null) {
-    tradeText.push(`매수 ${isNum(buyCount) ? groupDigits(buyCount) : NONE} · 매도 ${isNum(sellCount) ? groupDigits(sellCount) : NONE}`);
-  }
-  const row = (label, value) => h('div', { class: 'sum-row' }, h('dt', null, label), h('dd', { class: 'num' }, value));
+  const tile = (label, value) => h('div', { class: 'sum-row' }, h('dt', null, label), h('dd', null, value));
+  const tradeText = formatCount(num(t.trades));
   // 거래 수를 누르면 같은 기간의 거래 내역으로 간다.
-  const tradeValue =
-    num(t.trades) > 0
-      ? h('a', { class: 'sum-link', href: listHash }, tradeText.join(' · '), h('span', { 'aria-hidden': 'true' }, ' ›'))
-      : tradeText.join(' · ');
+  const tradeValue = num(t.trades) > 0 ? h('a', { class: 'sum-link', href: listHash }, tradeText, h('span', { 'aria-hidden': 'true' }, ' ›')) : tradeText;
 
   return h(
     'section',
@@ -176,42 +197,108 @@ function summaryCard(t, listHash) {
     h(
       'dl',
       { class: 'sum-rows' },
-      row('매수 금액', formatWon(num(t.buy_amount))),
-      row('매도 금액', formatWon(num(t.sell_amount))),
-      row('거래', tradeValue),
-      row('종목', formatCount(num(t.instruments), '개')),
+      tile('매수 금액', h('span', { class: 'num' }, formatWon(num(t.buy_amount)))),
+      tile('매도 금액', h('span', { class: 'num' }, formatWon(num(t.sell_amount)))),
+      tile(`거래 (매수 ${isNum(buyCount) ? groupDigits(buyCount) : NONE} · 매도 ${isNum(sellCount) ? groupDigits(sellCount) : NONE})`, tradeValue),
+      tile('종목', formatCount(num(t.instruments), '개')),
+    ),
+    h(
+      'div',
+      { class: 'hero-actions' },
+      h('a', { class: 'btn', href: listHash }, '거래 내역'),
+      h('button', { type: 'button', class: 'btn btn-primary', onclick: () => openTradeDialog({ onSaved: () => ctx.reload() }) }, '거래 입력'),
     ),
   );
 }
 
-function section(title, ...children) {
-  return h('section', { class: 'card dash-section' }, h('h2', { class: 'section-title' }, title), ...children);
+/** 종목 한 줄. 종목 없는 거래도 눌러서 그 거래 내역으로 간다. */
+function instrumentRow(row, listQuery) {
+  const name = typeof row.name === 'string' && row.name ? row.name : null;
+  return h(
+    'a',
+    { class: 'row-link has-avatar', href: name ? instrumentHash(name) : tradesHash({ ...listQuery, no_instrument: true }) },
+    h('span', { class: 'row-avatar', 'aria-hidden': 'true' }, name ? [...name][0] : '?'),
+    h(
+      'span',
+      { class: 'row-main' },
+      h('span', { class: `row-title${name ? '' : ' is-missing'}` }, name || '종목 없음'),
+      h('span', { class: 'row-sub' }, `거래 ${formatCount(num(row.trades))} · 매수 ${formatWon(num(row.buy_amount))}`),
+    ),
+    h(
+      'span',
+      { class: 'row-end' },
+      h('span', { class: 'row-end-main' }, pnlNode(num(row.realized_pnl))),
+      h('span', { class: 'row-end-sub' }, `매도 ${formatWon(num(row.sell_amount))}`),
+    ),
+  );
 }
 
-function assetsLine(assets) {
-  if (!assets || typeof assets !== 'object') return null;
+function dateRow(d) {
+  return h(
+    'a',
+    { class: 'row-link', href: `#/calendar?date=${d.date}` },
+    h(
+      'span',
+      { class: 'row-main' },
+      h('span', { class: 'row-title' }, formatDateWeekday(d.date)),
+      h('span', { class: 'row-sub' }, `거래 ${formatCount(num(d.trades))} · 매수 ${formatWon(num(d.buy_amount))} · 매도 ${formatWon(num(d.sell_amount))}`),
+    ),
+    h('span', { class: 'row-end' }, h('span', { class: 'row-end-main' }, pnlNode(num(d.realized_pnl)))),
+  );
+}
+
+function capturesRow(assets) {
+  if (!assets || typeof assets !== 'object' || !isNum(assets.total) || assets.total === 0) return null;
   const parts = [];
-  if (isNum(assets.total)) parts.push(`사진 ${groupDigits(assets.total)}장`);
-  if (isNum(assets.undated) && assets.undated > 0) parts.push(`날짜 없음 ${groupDigits(assets.undated)}`);
   if (isNum(assets.needs_review) && assets.needs_review > 0) parts.push(`확인 필요 ${groupDigits(assets.needs_review)}`);
+  if (isNum(assets.undated) && assets.undated > 0) parts.push(`날짜 없음 ${groupDigits(assets.undated)}`);
   if (isNum(assets.analysis_pending) && assets.analysis_pending > 0) parts.push(`인식 대기 ${groupDigits(assets.analysis_pending)}`);
-  if (!parts.length) return null;
-  return h('a', { class: 'row-link assets-line', href: '#/inbox' }, h('span', { class: 'row-title' }, '근거 사진'), h('span', { class: 'row-sub' }, parts.join(' · ')));
+  return h(
+    'section',
+    { class: 'card list-card' },
+    h(
+      'a',
+      { class: 'row-link has-avatar', href: '#/captures' },
+      h('span', { class: 'row-avatar', 'aria-hidden': 'true' }, icon('captures', { size: 22 })),
+      h(
+        'span',
+        { class: 'row-main' },
+        h('span', { class: 'row-title' }, `캡처 ${groupDigits(assets.total)}장`),
+        h('span', { class: 'row-sub' }, parts.length ? parts.join(' · ') : '모두 정리했습니다.'),
+      ),
+      h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
+    ),
+  );
 }
 
 function emptyAll(ctx, assets) {
   return h(
     'div',
-    { class: 'empty dash-empty' },
-    h('p', { class: 'empty-title' }, '아직 거래 기록이 없습니다.'),
-    h('p', null, '체결 내역 캡처를 올리면 자동 인식으로 거래가 만들어집니다. 직접 입력할 수도 있습니다.'),
+    { class: 'dash-body' },
     h(
       'div',
-      { class: 'empty-actions' },
-      h('a', { class: 'btn btn-primary', href: '#/upload' }, '캡처 올리기'),
-      h('button', { type: 'button', class: 'btn', onclick: () => openTradeDialog({ onSaved: () => ctx.reload() }) }, '거래 직접 입력'),
+      { class: 'empty dash-empty' },
+      h('span', { class: 'empty-icon' }, icon('instruments')),
+      h('p', { class: 'empty-title' }, '아직 거래 기록이 없습니다.'),
+      h('p', null, '체결 내역 캡처를 올리면 자동 인식으로 거래가 만들어집니다. 직접 입력할 수도 있습니다.'),
+      h(
+        'div',
+        { class: 'empty-actions' },
+        h('a', { class: 'btn btn-primary', href: '#/upload' }, '캡처 올리기'),
+        h('button', { type: 'button', class: 'btn', onclick: () => openTradeDialog({ onSaved: () => ctx.reload() }) }, '거래 직접 입력'),
+      ),
     ),
-    assetsLine(assets),
+    capturesRow(assets),
+  );
+}
+
+function skeleton() {
+  return h(
+    'div',
+    { class: 'skeleton', 'aria-busy': 'true' },
+    h('span', { class: 'visually-hidden' }, '불러오는 중'),
+    h('div', { class: 'sk sk-card' }),
+    h('div', { class: 'sk sk-card' }),
   );
 }
 
@@ -226,25 +313,16 @@ export async function renderDashboard(container, route, ctx) {
 
   const viewNav = h(
     'nav',
-    { class: 'segmented segmented-fill seg-3 dash-views', 'aria-label': '대시보드 보기' },
-    DASH_VIEWS.map(([key, label]) =>
-      h('a', { class: 'seg-btn', href: dashboardHash(period, scope, key), 'aria-current': key === view ? 'page' : null }, label),
-    ),
+    { class: 'segmented segmented-fill seg-3 dash-views', 'aria-label': '홈 보기' },
+    DASH_VIEWS.map(([key, label]) => h('a', { class: 'seg-btn', href: dashboardHash(period, scope, key), 'aria-current': key === view ? 'page' : null }, label)),
   );
   const periodNav = h(
     'nav',
     { class: 'segmented segmented-fill', 'aria-label': '기간', hidden: view === 'holdings' },
-    PERIODS.map(([key, label]) =>
-      h('a', { class: 'seg-btn', href: dashboardHash(key, scope, view), 'aria-current': key === period ? 'true' : null }, label),
-    ),
+    PERIODS.map(([key, label]) => h('a', { class: 'seg-btn', href: dashboardHash(key, scope, view), 'aria-current': key === period ? 'true' : null }, label)),
   );
   const rangeText = h('p', { class: 'hint range-text' });
-  const body = h('div', { class: 'dash-body' }, h('p', { class: 'list-status', role: 'status' }, '불러오는 중…'));
-  const addBtn = h(
-    'button',
-    { type: 'button', class: 'btn', onclick: () => openTradeDialog({ onSaved: () => ctx.reload() }) },
-    '거래 입력',
-  );
+  const body = h('div', { class: 'dash-body' }, skeleton());
   // 거래 내역으로 갈 때는 지금 보고 있는 기간과 집계 범위를 그대로 넘긴다.
   const listQuery = {
     from: range.from || undefined,
@@ -252,12 +330,16 @@ export async function renderDashboard(container, route, ctx) {
     status: scope === 'confirmed' ? 'confirmed' : undefined,
   };
   const listHash = tradesHash(listQuery);
-  const listLink = h('a', { class: 'btn', href: tradesHash({}) }, '거래 내역');
   container.replaceChildren(
     h(
       'section',
       { class: 'view dashboard' },
-      h('div', { class: 'view-head' }, h('h1', { class: 'view-title' }, '대시보드'), h('div', { class: 'head-actions' }, listLink, addBtn)),
+      h(
+        'header',
+        { class: 'view-head' },
+        h('h1', { class: 'view-title' }, '매매모아'),
+        h('div', { class: 'head-actions' }, h('a', { class: 'btn icon-btn', href: '#/settings', 'aria-label': '설정' }, icon('gear'))),
+      ),
       viewNav,
       periodNav,
       rangeText,
@@ -290,7 +372,7 @@ export async function renderDashboard(container, route, ctx) {
     data = await getDashboard({ from: range.from, to: range.to, scope });
   } catch (err) {
     body.replaceChildren(
-      h('p', { class: 'list-status', role: 'alert' }, `대시보드를 불러오지 못했습니다. ${err.message}`),
+      h('p', { class: 'list-status', role: 'alert' }, `홈을 불러오지 못했습니다. ${err.message}`),
       h('button', { type: 'button', class: 'btn', onclick: () => ctx.reload() }, '다시 시도'),
     );
     return;
@@ -302,14 +384,12 @@ export async function renderDashboard(container, route, ctx) {
   const lastDate = isValidYmd(r.last_date) ? r.last_date : null;
 
   if (range.from) rangeText.textContent = `${range.from} ~ ${range.to}`;
-  else if (firstDate && lastDate) rangeText.textContent = `전체 기간: ${firstDate} ~ ${lastDate}`;
+  else if (firstDate && lastDate) rangeText.textContent = `전체 기간 ${firstDate} ~ ${lastDate}`;
   else rangeText.textContent = '';
 
   // 거래가 하나도 없다: 0을 늘어놓지 않는다.
   if (!firstDate && !(num(t.trades) > 0)) {
     periodNav.hidden = true;
-    addBtn.hidden = true;
-    listLink.hidden = true;
     body.replaceChildren(emptyAll(ctx, data.assets));
     return;
   }
@@ -337,7 +417,7 @@ export async function renderDashboard(container, route, ctx) {
       h(
         'div',
         { class: 'empty' },
-        h('p', null, scope === 'confirmed' ? '이 기간에 확인된 거래가 없습니다.' : '이 기간에는 거래가 없습니다.'),
+        h('p', { class: 'empty-title' }, scope === 'confirmed' ? '이 기간에 확인된 거래가 없습니다.' : '이 기간에는 거래가 없습니다.'),
         period !== 'all' ? h('a', { class: 'btn', href: dashboardHash('all', scope) }, '전체 기간 보기') : null,
       ),
     );
@@ -345,90 +425,12 @@ export async function renderDashboard(container, route, ctx) {
     return;
   }
 
+  nodes.unshift(summaryCard(t, listHash, ctx));
+
   const missing = [];
   if (num(t.missing_amount) > 0) missing.push(`금액 없는 거래 ${groupDigits(t.missing_amount)}건은 매수·매도 금액 합계에서 빠졌습니다.`);
   if (num(t.missing_pnl) > 0) missing.push(`실현손익이 적히지 않은 매도 ${groupDigits(t.missing_pnl)}건은 실현손익 합계에서 빠졌습니다.`);
   if (missing.length) nodes.push(h('div', { class: 'notice notice-soft' }, missing.map((m) => h('p', null, m))));
-
-  nodes.push(summaryCard(t, listHash));
-
-  // 월별
-  const byMonth = Array.isArray(data.by_month) ? data.by_month : [];
-  if (byMonth.length) {
-    nodes.push(
-      section(
-        '월별 매수·매도',
-        monthChart(byMonth),
-        h(
-          'details',
-          { class: 'table-details' },
-          h('summary', { class: 'filters-summary' }, '월별 값을 표로 보기'),
-          dataTable({
-            caption: '월별 거래',
-            columns: [
-              { label: '월', cell: (m) => formatMonth(m.month) },
-              { label: '거래', cls: 'num', cell: (m) => formatCount(num(m.trades)) },
-              ...moneyCols,
-            ],
-            rows: [...byMonth].reverse(),
-          }),
-        ),
-      ),
-    );
-  }
-
-  // 종목별
-  const byInst = Array.isArray(data.by_instrument) ? data.by_instrument : [];
-  if (byInst.length) {
-    nodes.push(
-      section(
-        '종목별',
-        limitedTable(
-          {
-            caption: '종목별 거래',
-            columns: [
-              {
-                label: '종목',
-                cell: (row) =>
-                  row.name
-                    ? h('a', { class: 'cell-link', href: instrumentHash(row.name) }, row.name)
-                    : h('a', { class: 'cell-link is-missing', href: tradesHash({ ...listQuery, no_instrument: true }) }, '종목 없음'),
-              },
-              ...moneyCols,
-            ],
-            rows: byInst,
-          },
-          '개',
-        ),
-        byInst.some((row) => !row.name) ? h('p', { class: 'hint' }, '‘종목 없음’은 캡처에 종목명이 보이지 않는 거래입니다.') : null,
-      ),
-    );
-  }
-
-  // 날짜별(최근 날짜부터)
-  const byDate = Array.isArray(data.by_date) ? data.by_date.filter((d) => isValidYmd(d.date)) : [];
-  if (byDate.length) {
-    nodes.push(
-      section(
-        '날짜별',
-        limitedTable(
-          {
-            caption: '날짜별 거래',
-            columns: [
-              {
-                label: '날짜',
-                cell: (d) => h('a', { class: 'cell-link', href: `#/dates?date=${d.date}` }, formatDateWeekday(d.date)),
-              },
-              { label: '거래', cls: 'num', cell: (d) => formatCount(num(d.trades)) },
-              ...moneyCols,
-            ],
-            rows: [...byDate].reverse(),
-          },
-          '일',
-        ),
-      ),
-    );
-  }
 
   // 최근 거래
   const recent = Array.isArray(data.recent) ? data.recent : [];
@@ -446,17 +448,50 @@ export async function renderDashboard(container, route, ctx) {
             }),
           ),
         ),
+        h('a', { class: 'btn btn-block', href: listHash }, num(t.trades) > recent.length ? `전체 보기 (${groupDigits(t.trades)}건)` : '전체 보기'),
+      ),
+    );
+  }
+
+  // 월별
+  const byMonth = Array.isArray(data.by_month) ? data.by_month : [];
+  if (byMonth.length) {
+    nodes.push(
+      section(
+        '월별 매수·매도',
+        monthChart(byMonth),
         h(
-          'a',
-          { class: 'btn btn-block', href: listHash },
-          num(t.trades) > recent.length ? `전체 보기 (${groupDigits(t.trades)}건)` : '전체 보기',
+          'details',
+          { class: 'table-details' },
+          h('summary', { class: 'filters-summary' }, '월별 값을 표로 보기'),
+          dataTable({
+            caption: '월별 거래',
+            columns: [{ label: '월', cell: (m) => formatMonth(m.month) }, { label: '거래', cls: 'num', cell: (m) => formatCount(num(m.trades)) }, ...moneyCols],
+            rows: [...byMonth].reverse(),
+          }),
         ),
       ),
     );
   }
 
-  const assets = assetsLine(data.assets);
-  if (assets) nodes.push(assets);
+  // 종목별
+  const byInst = Array.isArray(data.by_instrument) ? data.by_instrument : [];
+  if (byInst.length) {
+    nodes.push(
+      section(
+        '종목별',
+        limitedRows(byInst, (row) => instrumentRow(row, listQuery), '개'),
+        byInst.some((row) => !row.name) ? h('p', { class: 'hint' }, '‘종목 없음’은 캡처에 종목명이 보이지 않는 거래입니다. 누르면 그 거래들을 봅니다.') : null,
+      ),
+    );
+  }
+
+  // 날짜별(최근 날짜부터)
+  const byDate = Array.isArray(data.by_date) ? data.by_date.filter((d) => isValidYmd(d.date)) : [];
+  if (byDate.length) nodes.push(section('날짜별', limitedRows([...byDate].reverse(), dateRow, '일')));
+
+  const caps = capturesRow(data.assets);
+  if (caps) nodes.push(caps);
 
   body.replaceChildren(...nodes);
 }

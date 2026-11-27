@@ -31,47 +31,59 @@ export function pnlNode(n, className = '') {
 
 // ---------- 거래 한 줄 ----------
 
-function kv(label, value) {
-  return h('span', { class: 'kv' }, h('span', { class: 'kv-label' }, label), ' ', h('span', { class: 'kv-value num' }, value));
-}
-
 /**
- * 거래 한 건의 내용. 버튼 안에도 들어가므로 span만 쓴다.
+ * 거래 한 건의 내용(가운데 글과 오른쪽 숫자). 버튼 안에도 들어가므로 span만 쓴다.
+ * 배치는 늘 같다: 첫 줄 종목, 둘째 줄 '날짜 · 매수/매도 수량 · 단가', 오른쪽에 금액(매도는 실현손익).
  * showDate·showInstrument: 날짜별·종목별 화면처럼 이미 정해진 값은 뺀다.
  */
 export function tradeBody(trade, { showDate = true, showInstrument = true } = {}) {
-  const sideKey = trade.side === 'sell' ? 'sell' : 'buy';
-  let inst = null;
-  if (showInstrument) {
-    inst = trade.instrument
+  const side = TRADE_SIDE_LABEL[trade.side] || NONE;
+  const qty = isNum(trade.quantity) ? formatShares(trade.quantity) : '수량 —';
+  const title = showInstrument
+    ? trade.instrument
       ? h('span', { class: 'trade-inst' }, trade.instrument)
-      : h('span', { class: 'trade-inst is-missing' }, '종목 없음');
-  }
+      : h('span', { class: 'trade-inst is-missing' }, '종목 없음')
+    : h('span', { class: 'trade-inst' }, `${side} ${qty}`);
+  const line = [];
+  if (showDate && isValidYmd(trade.date)) line.push(formatDateWeekday(trade.date));
+  if (showInstrument) line.push(`${side} ${qty}`);
+  line.push(`단가 ${formatWon(trade.price)}`);
+
   const badges = [];
   if (trade.status === 'needs_review') badges.push(h('span', { class: 'badge badge-warn' }, '확인 전'));
   if (trade.source === 'auto') badges.push(h('span', { class: 'badge badge-info' }, '자동 인식'));
-
-  const pairs = [kv('수량', formatShares(trade.quantity)), kv('단가', formatWon(trade.price)), kv('금액', formatWon(trade.amount))];
-  if (trade.side === 'sell') pairs.push(kv('실현손익', pnlNode(trade.realized_pnl)));
   const tags = Array.isArray(trade.tags) ? trade.tags.filter((t) => typeof t === 'string' && t) : [];
+  const marks = [...badges, ...tags.map((t) => h('span', { class: 'pill' }, `#${t}`))];
 
-  return h(
+  const body = h(
     'span',
     { class: 'trade-body' },
+    title,
     h(
       'span',
-      { class: 'trade-head' },
-      h('span', { class: `side side-${sideKey}` }, TRADE_SIDE_LABEL[trade.side] || NONE),
-      inst,
-      showDate && isValidYmd(trade.date) ? h('span', { class: 'trade-date' }, formatDateWeekday(trade.date)) : null,
+      { class: 'trade-line' },
+      // '·'는 앞 조각에 붙여 줄 머리에 오지 않게 한다.
+      line.flatMap((part, i) => [i ? ' ' : null, h('span', { class: 'line-seg' }, i < line.length - 1 ? `${part} ·` : part)]),
     ),
-    badges.length ? h('span', { class: 'badge-row' }, badges) : null,
-    h('span', { class: 'trade-kv' }, pairs),
-    tags.length ? h('span', { class: 'pill-row' }, tags.map((t) => h('span', { class: 'pill' }, `#${t}`))) : null,
+    marks.length ? h('span', { class: 'pill-row' }, marks) : null,
     trade.note ? h('span', { class: 'trade-note' }, trade.note) : null,
   );
+  const end =
+    trade.side === 'sell'
+      ? h(
+          'span',
+          { class: 'trade-end' },
+          h('span', { class: 'trade-amount' }, pnlNode(trade.realized_pnl)),
+          h('span', { class: 'trade-amount-sub' }, `금액 ${formatWon(trade.amount)}`),
+        )
+      : h(
+          'span',
+          { class: 'trade-end' },
+          h('span', { class: 'trade-amount num' }, formatWon(trade.amount)),
+          h('span', { class: 'trade-amount-sub' }, '매수 금액'),
+        );
+  return { body, end };
 }
-
 function thumbLink(trade) {
   const img = h('img', {
     class: 'trade-thumb',
@@ -113,16 +125,16 @@ function confirmTradeButton(trade, onDone) {
  */
 export function tradeRow(trade, opts = {}) {
   const { thumb = false, showDate = true, showInstrument = true, onEdit, confirmable = false, onConfirmed } = opts;
-  const body = tradeBody(trade, { showDate, showInstrument });
-  const main = onEdit
-    ? h(
-        'button',
-        { type: 'button', class: 'trade-main', onclick: () => onEdit(trade) },
-        body,
-        h('span', { class: 'trade-chev', 'aria-hidden': 'true' }, '›'),
-      )
-    : h('div', { class: 'trade-main is-static' }, body);
+  const { body, end } = tradeBody(trade, { showDate, showInstrument });
   const withThumb = thumb && trade.asset_id;
+  // 썸네일이 없는 줄은 왼쪽에 매수/매도 동그라미를 둔다(썸네일 줄과 왼쪽 열 너비가 같다).
+  const avatar = withThumb
+    ? null
+    : h('span', { class: `trade-avatar side-${trade.side === 'sell' ? 'sell' : 'buy'}`, 'aria-hidden': 'true' }, TRADE_SIDE_LABEL[trade.side] || NONE);
+  const cls = `trade-main${avatar ? ' has-avatar' : ''}`;
+  const main = onEdit
+    ? h('button', { type: 'button', class: cls, onclick: () => onEdit(trade) }, avatar, body, end)
+    : h('div', { class: `${cls} is-static` }, avatar, body, end);
   const li = h('li', { class: `trade${withThumb ? ' has-thumb' : ''}`, 'data-trade-id': trade.id }, withThumb ? thumbLink(trade) : null, main);
   if (confirmable && trade.status === 'needs_review') {
     li.append(h('div', { class: 'trade-actions' }, confirmTradeButton(trade, onConfirmed)));

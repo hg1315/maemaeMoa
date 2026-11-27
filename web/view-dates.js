@@ -5,7 +5,7 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import { getCalendar, getDashboard, getStats } from './state.js';
-import { assetPager } from './components.js';
+import { captureGrid } from './grid.js';
 import { NONE, formatCompact, formatCount, formatPnl, formatWon, groupDigits, isNum } from './format.js';
 import {
   WEEKDAYS,
@@ -89,13 +89,13 @@ export async function renderDates(container, route, ctx) {
   const monthSum = h('section', { class: 'card month-sum', 'aria-label': '이 달 합계' });
 
   const dayTitle = h('h2', { class: 'day-title' });
-  const tradesBox = h('section', { class: 'day-block' });
+  const tradesBox = h('section', { class: 'card day-block' });
   const photosCount = h('p', { class: 'hint', role: 'status' });
   const photosList = h('div');
   const photosBox = h(
     'section',
     { class: 'day-block' },
-    h('h3', { class: 'block-title' }, '이날의 사진'),
+    h('h3', { class: 'block-title' }, '이날의 캡처'),
     photosCount,
     photosList,
   );
@@ -119,7 +119,7 @@ export async function renderDates(container, route, ctx) {
     h(
       'div',
       { class: 'view-head' },
-      h('h1', { class: 'view-title' }, '날짜별'),
+      h('h1', { class: 'view-title' }, '달력'),
       h('div', { class: 'segmented', role: 'group', 'aria-label': '달력 보기' }, tradesBtn, photosBtn),
     ),
     basisRow,
@@ -138,7 +138,7 @@ export async function renderDates(container, route, ctx) {
     if (mode === 'photos') query.set('view', 'photos');
     if (mode === 'photos' && basis !== 'record') query.set('basis', basis);
     const qs = query.toString();
-    ctx.replaceRoute(qs ? `#/dates?${qs}` : '#/dates');
+    ctx.replaceRoute(qs ? `#/calendar?${qs}` : '#/calendar');
   }
 
   // ----- 보기·기준 -----
@@ -443,7 +443,7 @@ export async function renderDates(container, route, ctx) {
     const box = h(
       'div',
       { class: 'empty' },
-      h('p', null, photoBasis === 'record' ? '이 날짜에 연결된 사진이 없습니다.' : '이 날짜에 올린 사진이 없습니다.'),
+      h('p', null, photoBasis === 'record' ? '이 날짜에 연결된 캡처가 없습니다.' : '이 날짜에 올린 캡처가 없습니다.'),
     );
     if (mode === 'photos') fillLatest(box, token);
     return box;
@@ -472,7 +472,7 @@ export async function renderDates(container, route, ctx) {
       } else if (!latest && basis === 'record') {
         box.append(
           h('p', null, '기록 날짜를 넣은 사진이 아직 없습니다.'),
-          h('a', { class: 'btn', href: '#/inbox/undated' }, '날짜 없는 사진 보기'),
+          h('a', { class: 'btn', href: '#/captures/c/state%3Aundated' }, '날짜 없는 캡처 보기'),
         );
       }
     } catch {
@@ -485,11 +485,11 @@ export async function renderDates(container, route, ctx) {
     const token = photoToken;
     const photoBasis = mode === 'photos' ? basis : 'record';
     photosCount.textContent = '';
-    const pager = assetPager({
+    const pager = captureGrid({
       query: { date: selected, date_basis: photoBasis },
-      card: { showUpload: photoBasis === 'upload' },
+      group: 'none',
       onFirst: (total) => {
-        if (token === photoToken && total > 0) photosCount.textContent = `사진 ${total}장${photoBasis === 'upload' ? ' · 업로드일 기준' : ''}`;
+        if (token === photoToken && total > 0) photosCount.textContent = `캡처 ${total}장${photoBasis === 'upload' ? ' · 업로드일 기준' : ''}`;
       },
       renderEmpty: () => emptyPhotos(token),
     });

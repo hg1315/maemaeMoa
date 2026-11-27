@@ -5,6 +5,7 @@ import { h } from './dom.js';
 import { groupDigits, normalizeName } from './format.js';
 import { PERIODS, isValidYmd, periodRange, todayYmd } from './dates.js';
 import { openTradeDialog, tradePager } from './trades.js';
+import { icon } from './icons.js';
 
 const SIDE_OPTIONS = [
   ['', '전체'],
@@ -118,10 +119,12 @@ export async function renderTrades(container, route, ctx) {
   });
   let noInst = Boolean(q.no_instrument);
   const noInstBtn = h('button', { type: 'button', class: 'btn btn-small toggle-btn', 'aria-pressed': String(noInst) }, '종목 없는 거래만');
+  // 누르면 바로 적용한다(종목 칸은 비운다). 다시 누르면 푼다.
   noInstBtn.addEventListener('click', () => {
     noInst = !noInst;
     noInstBtn.setAttribute('aria-pressed', String(noInst));
     if (noInst) instIn.value = '';
+    apply({ ...q, instrument: undefined, no_instrument: noInst ? true : undefined });
   });
   instIn.addEventListener('input', () => {
     if (instIn.value.trim() && noInst) {
@@ -266,19 +269,19 @@ export async function renderTrades(container, route, ctx) {
     h(
       'section',
       { class: 'view trades-view' },
-      h('button', { type: 'button', class: 'btn btn-quiet back-link', onclick: () => ctx.back('#/dashboard') }, '‹ 뒤로'),
       h(
-        'div',
-        { class: 'view-head' },
+        'header',
+        { class: 'view-head is-sub' },
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': '뒤로', onclick: () => ctx.back('#/home') }, icon('back')),
         h('h1', { class: 'view-title' }, '거래 내역'),
-        h('button', { type: 'button', class: 'btn', onclick: addTrade }, '거래 입력'),
+        h('div', { class: 'head-actions' }, h('button', { type: 'button', class: 'btn btn-small btn-primary', onclick: addTrade }, '거래 입력')),
       ),
       periodNav,
       quick,
       custom,
       condLine,
       countText,
-      pager.el,
+      h('section', { class: 'card list-card' }, pager.el),
     ),
   );
   await pager.load();

@@ -7,7 +7,7 @@ export const THEMES = [
   ['light', '밝게'],
   ['dark', '어둡게'],
 ];
-const META_COLORS = { light: '#ffffff', dark: '#171a1f' };
+const META_COLORS = { light: '#f2f3f5', dark: '#0e1013' }; // 화면 바탕(--bg)
 
 export function readTheme() {
   try {
