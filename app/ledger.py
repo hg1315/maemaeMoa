@@ -674,8 +674,18 @@ def update_trade(
 # ── 근거 캡처 ───────────────────────────────────────────────────────
 
 
-def add_evidence(connection: sqlite3.Connection, trade_seq: int, asset_seq: int, first: bool = False) -> None:
-    """근거에 캡처를 더한다(이미 있으면 그대로). first면 맨 앞으로 옮긴다."""
+def add_evidence(
+    connection: sqlite3.Connection, trade_seq: int, asset_seq: int, first: bool = False, position: int | None = None
+) -> None:
+    """근거에 캡처를 더한다(이미 있으면 그대로). first면 맨 앞으로 옮기고, position을 주면 그 자리에 둔다
+    (다시 인식할 때 뗐다가 다시 붙이는 캡처가 원래 차례를 지키게, 계약: asset_ids 순서는 다시 인식해도 그대로)."""
+    if position is not None:
+        connection.execute(
+            "INSERT INTO trade_assets (trade_seq, asset_seq, position) VALUES (?, ?, ?) "
+            "ON CONFLICT (trade_seq, asset_seq) DO NOTHING",
+            (trade_seq, asset_seq, position),
+        )
+        return
     if first:
         connection.execute(
             "INSERT INTO trade_assets (trade_seq, asset_seq, position) VALUES (?, ?, "
@@ -692,10 +702,12 @@ def add_evidence(connection: sqlite3.Connection, trade_seq: int, asset_seq: int,
     )
 
 
-def remove_evidence(connection: sqlite3.Connection, trade_seq: int, asset_seq: int) -> bool:
-    """근거에서 캡처 하나를 뺀다. 근거가 남았으면 True."""
-    connection.execute("DELETE FROM trade_assets WHERE trade_seq = ? AND asset_seq = ?", (trade_seq, asset_seq))
-    return _has_evidence(connection, trade_seq)
+def remove_evidence(connection: sqlite3.Connection, trade_seq: int, asset_seq: int) -> tuple[int | None, bool]:
+    """근거에서 캡처 하나를 뺀다. (그 캡처가 있던 자리 또는 None, 근거가 남았는가)."""
+    row = connection.execute(
+        "DELETE FROM trade_assets WHERE trade_seq = ? AND asset_seq = ? RETURNING position", (trade_seq, asset_seq)
+    ).fetchone()
+    return (row["position"] if row else None), _has_evidence(connection, trade_seq)
 
 
 def evidenced_by(connection: sqlite3.Connection, asset_seq: int) -> set[int]:
@@ -834,7 +846,7 @@ def merge_trades(connection: sqlite3.Connection, trade_id: str, payload: Any) ->
         raise FieldError("같은 거래끼리는 합칠 수 없습니다.", "into")
     target = connection.execute("SELECT seq FROM trades WHERE id = ?", (into,)).fetchone()
     if target is None:
-        raise FieldError("합쳐서 남길 거래를 찾을 수 없습니다.", "into")
+        raise ApiError(404, "합쳐서 남길 거래를 찾을 수 없습니다.")  # 계약: 없는 into는 404
     for row in connection.execute(
         "SELECT asset_seq FROM trade_assets WHERE trade_seq = ? ORDER BY position, asset_seq", (source["seq"],)
     ).fetchall():
