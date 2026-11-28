@@ -220,11 +220,15 @@ export const DOWNLOADS = {
  * 파일 형식은 여기서 걸러내지 않는다(MIME이 비어 있어도 서버가 실제 내용으로 판정한다).
  * @returns {Promise<{items: object[], duplicates: object[]}>}
  */
-export function uploadFile(file, metadata, { onProgress, onStart } = {}) {
+export function uploadFile(file, metadata, { onProgress, onStart, lastModified = file.lastModified } = {}) {
   return new Promise((resolve, reject) => {
     const form = new FormData();
     form.append('files', file, file.name || 'capture');
     if (metadata) form.append('metadata', JSON.stringify(metadata));
+    // 파일 시각은 사용자 지정 dates와 구분한다. EXIF 등 날짜 우선순위는 서버가 판단한다.
+    const stamp = Number.isSafeInteger(lastModified) && lastModified > 0 && lastModified <= 253402300799999
+      ? lastModified : null;
+    form.append('file_metadata', JSON.stringify([{ last_modified: stamp }]));
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/assets');

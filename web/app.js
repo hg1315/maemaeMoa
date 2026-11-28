@@ -669,13 +669,13 @@ function imageFiles(list) {
 }
 
 /** 받은 이미지를 올리기 대기열에 넣고 올리기 화면으로 간다. */
-function takeFiles(files, how) {
+function takeFiles(files, how, options) {
   const list = imageFiles(files);
   if (!list.length) {
     toast('JPEG·PNG·WebP 이미지만 올릴 수 있습니다.');
     return;
   }
-  addUploadFiles(list);
+  addUploadFiles(list, options);
   if (!(shown === 'upload')) ctx.go('#/upload');
   toast(`${how} 캡처 ${list.length}장을 올립니다.`);
 }
@@ -719,7 +719,7 @@ function wireFileIntake() {
     const files = imageFiles(event.clipboardData && event.clipboardData.files);
     if (!files.length) return;
     event.preventDefault();
-    takeFiles(files, '붙여 넣은');
+    takeFiles(files, '붙여 넣은', { fileTimestamp: false });
   });
 }
 
