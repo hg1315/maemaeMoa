@@ -784,3 +784,46 @@ D2 고친 것 확인(main `d862610` 이후, 실행해서 확인): 실제 `start.
 | D5 쿠키+토큰이면 Origin 검사 빠짐 | 200(거래가 생김) | 403 — **고침** |
 
 남은 것: 헤더를 붙이지 않는 TCP 터널을 같은 PC에 두고 밖에 열면 밖의 요청도 같은 PC로 보인다(구현이 밝힌 한계, `docs/security.md` P2의 5). 실제 NAS 앞단의 전달 헤더 처리, 리눅스에서의 D4는 확인 못 함.
+
+## 13. 안드로이드 앱 점검 (R8)
+
+기준: 계약 "기기 연결 (안드로이드 앱) › 앱"(`a41ac0c`, 세부 `eb01cb4`), 11절 점검 목록. 대상: main `ac438c7`의 `android/`(소스 48개 파일), 빌드 산출물 `dist/maemae-moa-0.7.0-debug.apk`(2.9MiB, 읽기만), Backend가 돌린 JVM 단위 테스트 결과 파일(`work/server` worktree의 `android/app/build/test-results`, 04:09). **Gradle은 돌리지 않았다**(Lead 지시: 메모리 1.3GB, Backend가 Robolectric을 돌리는 중). 기기가 없으므로 판정은 "코드에서 확인"(파일·줄을 읽고 따라감)과 "실행해서 확인"(`aapt2`·`apksigner`로 APK를 읽음, `tests/check_android.py`)뿐이다. 파이썬 전체 테스트는 main 병합 직후 한 번: 470개 통과.
+
+### 13.1 항목별 결과
+
+| # | 항목 | 결과 | 근거 |
+|---|---|---|---|
+| A-1 | 권한 최소화 | **좋음** | APK의 병합 매니페스트(실행해서 확인): `INTERNET`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VISUAL_USER_SELECTED`, `READ_EXTERNAL_STORAGE`(maxSdkVersion 32), `POST_NOTIFICATIONS` + `ACCESS_NETWORK_STATE`(앱이 선언, Wi-Fi 조건)·`WAKE_LOCK`·`RECEIVE_BOOT_COMPLETED`·`FOREGROUND_SERVICE`(WorkManager)·`DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`(AndroidX core 내부, 서명 권한). 금지 목록(전체 저장소, 쓰기, 영상, 위치, 카메라, 연락처, 모든 앱 조회, 광고 ID) 없음. `minSdk` 26, `targetSdk` 35 |
+| A-2 | 내보낸 구성 요소 | **좋음** | `exported=true`: 시작 화면 `MainActivity`와 라이브러리의 `SystemJobService`(`BIND_JOB_SERVICE`), `DiagnosticsReceiver`·`ProfileInstallReceiver`(`DUMP`)뿐이고 셋 다 시스템 권한으로 막힘. `MainActivity`가 받는 `hash` extra는 `#/asset/<id>` 꼴만 통과(`Rules.kt:52`, `MainActivity.kt:100·107`) |
+| A-3 | 토큰 저장 | **좋음** | 서버 주소·토큰은 AndroidKeyStore의 AES-256-GCM 키로 감싸 `MODE_PRIVATE` 설정 파일에 둔다(`Store.kt:35-94`). 비밀번호는 입력란을 바로 비우고 연결 요청에 한 번만 쓴다(`PairActivity.kt:104-105`, `MoaApi.kt:26-31`). WorkManager 입력에는 감시 여부 불리언만(`Scheduler.kt:65`). `allowBackup=false`, `fullBackupContent=false`, `dataExtractionRules`가 클라우드 백업·기기 이전 모두에서 모든 영역을 뺀다 |
+| A-4 | 로그 | **좋음** | `Log.*`·`println`·`printStackTrace` 호출이 소스에 하나도 없다. 예외는 삼키고 상태 글만 남긴다 |
+| A-5 | 알림 | **좋음** | 알림 글은 `Notices`의 고정 문장뿐("거래 N건을 읽었습니다" 등, 금액·종목 없음. `Rules.kt:6-18`), 잠금 화면 `VISIBILITY_PRIVATE`(`Notifier.kt:75`) |
+| A-6 | 올릴 사진 판정 | **결함 AND-1·2·3** | 폴더는 경로 조각 비교라 `DCIM/Screenshots`·`Pictures/Screenshots`와 하위만 통과하고 `Download/Screenshots`·`Pictures/MyScreenshots`·`Screenshots/`는 막힘(`UploadPolicy.kt:39-42`, 단위 테스트 있음). 고른 앱만·처음엔 아무것도 안 올림·연결 전 제외도 맞다. 그러나 아래 결함 셋 |
+| A-7 | 파일 이름 해석 | **좋음** | 갤럭시 꼴(앱 이름에 공백·한글·밑줄), 앱 이름 없음, 다른 제조사 꼴, 대소문자, 없는 시각, 다른 이름(`ScreenshotName.kt`, 테스트 7개). 앱 이름은 대소문자까지 같아야 같은 앱(계약) — 집합 비교라 맞다 |
+| A-8 | 평문 HTTP 범위 | **좋음(구조상 코드에 의존)** | `network_security_config`는 IP 대역을 쓸 수 없어 평문을 전체 허용하고(`network_security_config.xml:8`), 판정은 `ServerAddress.kt`가 한다: `https` 허용, `http`는 10/8·172.16/12·192.168/16·127/8·100.64/10·`fc00::/7`·`::1`·`localhost`만(정수 꼴 IP·도메인 이름은 거부). 앱 네트워크는 리다이렉트를 따라가지 않고(`MoaApi.kt:132`), WebView는 같은 출처 밖으로 가지 않으며(`MainActivity.kt:154-165`) 웹앱 CSP가 다른 출처를 막으므로 공인 `http`로 새는 길은 찾지 못했다. 사용자가 설치한 인증서는 믿지 않음(`trust-anchors system`) |
+| A-9 | WebView | **좋음(기기 확인 1건)** | JS 켬, `addJavascriptInterface` 없음, `allowFileAccess`·`allowContentAccess` 끔, 섞인 콘텐츠 금지, 새 창·위치 끔, 제3자 쿠키 끔, `onReceivedSslError`를 덮어쓰지 않음(기본은 취소), 출처 비교는 `URI`로 scheme·host·port 정확 일치(`Rules.kt:37-41·54-67`, `startsWith` 아님), 출처 밖은 `http`·`https`만 기본 브라우저로(`intent:`·`javascript:` 막음), 다운로드도 같은 출처만, 파일 선택 있음. `setWebContentsDebuggingEnabled(false)`(`MainActivity.kt:136`)가 디버그 빌드에서도 원격 디버깅을 막는지는 기기에서 확인 필요 |
+| A-10 | 네트워크 | **결함 AND-4** | 토큰은 `Authorization: Bearer`로만, 주소에 넣지 않음, 인증서 검사 그대로, 시간 제한 15·60초, 응답 4MB 상한, 401이면 멈추고 알림·대기열 유지(테스트 있음), 재시도 30초부터 두 배·최대 6시간. 그러나 12번 실패하면 말없이 버림(아래) |
+| A-11 | 올리는 내용 | **좋음** | `origin`은 `app`(200자)·`captured_at`(ISO, 기기 시간대)·`path`(상대 경로, 200자)뿐(`UploadPolicy.kt:56-64`). 원본 바이트를 그대로 흘려보냄. 파일 이름에서 제어 문자·따옴표·역슬래시를 뺌(`MoaApi.kt:82`) |
+| A-12 | 의존성 | **좋음** | `androidx.activity`·`androidx.core`·`androidx.work` 셋(+ 테스트 junit). 네트워크는 `HttpURLConnection`, JSON은 자체. Compose·분석·광고·플레이 서비스 없음 |
+| A-13 | 저장소 | **좋음** | `android/`의 커밋된 파일 53개에 `build/`·APK·`local.properties`·키 저장소 없음. `dist/`는 무시됨 |
+| A-14 | 단위 테스트 | **결과 파일로 확인** | 13개 클래스 61개, 실패 0(Backend 실행 결과). `ServerFlowTest`는 `MOA_TEST_SERVER`가 있을 때 실제 서버에 연결→확인→올리기→상태→세션 교환→해제를 돈다(그 실행에서는 건너뛰지 않고 0.53초). 직접 돌리지는 않았다 |
+| A-15 | 서버 쪽 | **좋음** | `test_devices.py`(토큰 허용 목록 밖 401, 자기 사진만, `origin`)와 D5 테스트 포함 470개 통과 |
+
+### 13.2 결함 (고치는 것은 Backend)
+
+| # | 심각도 | 내용 | 파일·줄 | 재현(코드에서 확인) | 고칠 방향 |
+|---|---|---|---|---|---|
+| AND-1 | **중간** | 계약 "올릴 앱을 고르기 전·자동 올리기를 켜기 전에 찍은 스크린샷은 나중에 켜도 자동으로 올리지 않는다"를 **스캔이 그사이 돌았을 때만** 지킨다. 판정(`shouldUpload`)은 연결 시각만 보고 앱을 고른 시각·켠 시각을 모른다. 스캔 작업에는 네트워크 조건이 걸려 있어(`Wi-Fi에서만`이면 비데이터망) 조건이 안 맞는 동안에는 스캔 시작점이 앞으로 가지 않는다 | `UploadPolicy.kt:46-53`, `UploadRunner.kt:56-62`, `Scheduler.kt:30-31·42-44·57-61`, `SettingsActivity.kt:185` | 연결(T0) → "Wi-Fi에서만" 켬 → 모바일 데이터에서 앱 X의 스크린샷을 찍음(T1, 작업이 조건 때문에 안 돎) → 설정에서 앱 X를 고름(T2) → Wi-Fi에 붙음(T3) → 스캔이 T0부터 다시 보고 T1 스샷이 "고른 앱·연결 뒤"로 통과해 올라간다. 자동 올리기를 끈 채 오프라인으로 찍은 것도 같다 | 앱을 고른 시각·자동 올리기를 켠 시각을 저장하고 판정에서 `dateAdded`와 비교, 또는 스캔(네트워크 불필요)과 올리기를 다른 작업으로 나눠 스캔은 조건 없이 돌림 |
+| AND-2 | **중간**(드묾) | 스캔이 한 번에 500장만 오래된 순으로 보고, 다음 시작점은 "본 것 중 가장 새것 − 120초"다. 120초 안에 저장된 후보(`%Screenshots%` 경로)가 500장을 넘으면 매번 같은 500장만 돌아와 시작점이 멈추고, **그 뒤 찍은 스크린샷을 영영 찾지 못한다**(자동 올리기가 말없이 멈춤) | `UploadRunner.kt:56-62`, `UploadWorker.kt:94-95·110`, `MediaScanner.kt:61-63·72` | 연결한 뒤 PC나 백업에서 스크린샷 600장을 `DCIM/Screenshots`(또는 `Download/Screenshots`)에 한꺼번에 복사 → 모두 같은 몇 초의 `DATE_ADDED` → 스캔은 그 600장 중 앞 500장만 받고 가장 새것 T로 시작점을 두며, 다음 스캔은 T−120부터 다시 같은 500장 → 새 스샷(T+α)은 500장 뒤라 안 보임 | 같은 시각이 이어지면 `_ID`로 이어 받기(시작점을 (DATE_ADDED, _ID) 쌍으로), 또는 한 번에 다 볼 때까지 쪽을 넘김 |
+| AND-3 | **중간** | "지난 스샷도 올리기" 확인 창은 최대 5000장을 세서 "N장 올립니다"라고 하는데, 실제로 넣는 작업은 가장 오래된 500장 안에서만 고른다. 스크린샷이 500장을 넘으면 약속보다 적게 올라가고, **가장 최근의 지난 스샷이 빠진다** | `SettingsActivity.kt:201·258`, `UploadRunner.kt:65-66`, `UploadWorker.kt:94-95·110` | 스크린샷 폴더에 800장(고른 앱 300장이 최근 쪽에 몰림) → 확인 창 300장 → 실제 대기열에는 오래된 500장 안의 고른 앱 것만 | 같은 한도와 쪽 넘김을 쓰기, 확인 창과 실제 작업이 같은 함수를 쓰기 |
+| AND-4 | **중간** | 서버가 연결은 되는데 응답하지 않으면(NAS 꺼짐·주소 바뀜) 사진 한 장당 12번 실패(합계 약 14.5시간)한 뒤 **알림 없이 버리고 "본 것"으로 기억**한다. "지난 스샷도 올리기"도 본 것은 다시 넣지 않아 앱에서는 되살릴 길이 없다 | `RetryPolicy.kt:17-19·43`, `UploadQueue.kt:63-67·84-89`, `UploadRunner.kt:65-66` | 대기 30초·60초·…·6시간(상한) 11번 = 52290초 ≈ 14.5시간 뒤 12번째 실패에서 `finish`. 주말 동안 NAS가 꺼져 있으면 그 사이 스샷은 영영 자동으로 올라가지 않고 사용자는 모른다 | 포기하지 말고 상한 간격으로 계속 시도하거나, 포기하면 알리고 "다시 시도"로 되살릴 수 있게(포기한 것은 `seen`에서 빼기) |
+
+관찰(결함은 아님, 낮음):
+- 배포된 APK는 디버그 빌드(`application-debuggable`, Android Debug 서명). USB 디버깅을 켠 채 폰을 남에게 넘기면 `adb`로 앱 데이터·디버거에 닿을 수 있다(토큰은 키스토어로 감쌌지만 디버그 빌드는 앱 권한으로 코드를 돌릴 수 있다). 매일 쓰기 전에는 자체 키로 서명한 릴리스 빌드를 권한다(계약은 지금 디버그 서명이라고 밝힘).
+- 웹앱에서 받는 원본·CSV·백업은 기기의 공용 `Download` 폴더로 간다(`MainActivity.kt:263-264`). 사용자가 직접 누른 것이라 계약 위반은 아니지만, 백업 zip에는 비밀번호 해시가 있으니 화면 안내(계약)가 앱에서도 보이는지 기기에서 확인할 것.
+
+### 13.3 확인하지 못한 것 (기기 필요)
+
+권한 창과 "선택한 사진만" 안내, 저장소 변경 트리거가 실제로 깨우는지, 삼성 절전, WebView의 쿠키(HttpOnly·SameSite=Strict)와 파일 선택·다운로드, 디버그 빌드에서 `setWebContentsDebuggingEnabled(false)`의 효과, 알림의 잠금 화면 표시, Wi-Fi에서만, 재부팅 뒤 다시 걸리는지. 단위 테스트는 직접 돌리지 않았다(결과 파일만 읽음).
+
+`tests/check_android.py`를 실제 APK에 처음 돌려 보고 매니페스트 읽기를 고쳤다(구성 요소별 `exported`, `maxSdkVersion` 꼴, 주석 줄 건너뛰기).
