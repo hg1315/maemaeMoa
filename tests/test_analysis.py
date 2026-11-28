@@ -41,6 +41,8 @@ class FakeOcr:
 
     def __init__(self):
         self.text = ""
+        # 그림 크기(가로, 세로) → 글자. 한 요청에 여러 장을 올릴 때 장마다 다른 화면을 돌려주려고 쓴다.
+        self.by_size = {}
         self.error = None
         self.gate = None
         self.calls = []
@@ -61,6 +63,10 @@ class FakeOcr:
                 self.gate.wait(timeout=60)
             if self.error is not None:
                 raise self.error
+            if self.by_size:
+                with Image.open(path) as image:
+                    if image.size in self.by_size:
+                        return self.by_size[image.size]
             return self.text
         finally:
             with self._lock:

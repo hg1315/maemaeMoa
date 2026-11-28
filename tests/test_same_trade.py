@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from moa_testkit import OK, SUGGESTED_KEYS, TRADE_SCREEN_TEXT, unique_png  # noqa: E402
+from moa_testkit import OK, SUGGESTED_KEYS, TRADE_SCREEN_TEXT, has_feature, unique_png  # noqa: E402
 from test_ledger import LedgerCase  # noqa: E402
 from test_trade_rows import BUY, SELL, TradeRowCase, screen, values  # noqa: E402
 
@@ -26,7 +26,9 @@ OPEN_SCREEN = TRADE_SCREEN_TEXT                     # 매수 3주 + 매도
 CLOSE_SCREEN = screen(CLOSE_ROW, SELL_ROW)          # 매수 5주 + 같은 매도
 # 종목 이름이 화면에 없는 체결 화면(머리글에서 종목 줄만 뺐다)
 NO_NAME_HEAD = [line for line in TRADE_SCREEN_TEXT.split("\n")[:4] if line != "기아"]
-CONTRACT_SUGGESTED = SUGGESTED_KEYS | {"trades", "skipped_rows", "matched_rows"}
+CONTRACT_SUGGESTED = SUGGESTED_KEYS | {"trades", "skipped_rows", "matched_rows", "updated_trades"}
+# 장중 3주 → 마감 5주로 바뀐 매수의 updated_trades 항목(계약 81485a2)
+BUY_CHANGES = {"quantity": {"from": 3, "to": 5}, "amount": {"from": 300, "to": 500}}
 
 
 def no_name_screen(*rows):
@@ -61,6 +63,18 @@ class SameTradeCase(TradeRowCase, LedgerCase):
 
     def matched(self, asset):
         return asset["analysis"]["suggested"]["matched_rows"]
+
+    def assert_updates(self, asset, expected):
+        """계약 81485a2의 updated_trades(그 Ledger 수정이 들어온 뒤에만 본다)."""
+        if has_feature("same_trade_rules"):
+            self.assertEqual(asset["analysis"]["suggested"]["updated_trades"], expected)
+
+    def assert_evidence_order(self, trade, expected):
+        """계약 81485a2: asset_ids는 붙은 순서이고 다시 인식해도 바뀌지 않는다. 그 수정 전에는 내용만 본다(C-11)."""
+        if has_feature("same_trade_rules"):
+            self.assertEqual(trade["asset_ids"], expected, "다시 인식해도 근거 순서는 바뀌지 않는다")
+        else:
+            self.assertCountEqual(trade["asset_ids"], expected)
 
     def merge(self, trade_id, into):
         return self.client.post(f"/api/trades/{trade_id}/merge", json={"into": into})
@@ -125,6 +139,8 @@ class SameScreenTests(SameTradeCase):
         expected_ids = sorted(made[side]["id"] for side in made)
         for asset in (first, second, third):
             self.assertEqual(self.ids_for(asset["id"]), expected_ids, "asset_id 조회는 근거에 그 캡처가 든 거래 전부")
+        for asset in (first, second, third):
+            self.assert_updates(asset, [])   # 값이 바뀐 거래가 없으면 빈 배열
         after = self.totals()
         self.assertEqual(after, before, "합계가 캡처 수만큼 부풀었습니다.")
         self.assertEqual((after["trades"], after["buy_amount"], after["sell_amount"], after["realized_pnl"], after["conflicts"]),
@@ -164,7 +180,7 @@ class SameScreenTests(SameTradeCase):
         self.assertEqual(set(after), set(before), "다시 인식이 거래를 새로 만들거나 지웠습니다.")
         for trade_id, trade in after.items():
             self.assertEqual(values(trade), values(before[trade_id]))
-            self.assertCountEqual(trade["asset_ids"], [first["id"], second["id"]], "다시 인식 뒤 순서는 계약에 없다(C-11)")
+            self.assert_evidence_order(trade, [first["id"], second["id"]])
 
     def test_deleting_evidence_keeps_the_trade(self):
         first = self.analyzed(OPEN_SCREEN)
@@ -212,14 +228,15 @@ class LaterCaptureTests(SameTradeCase):
         self.assertEqual((updated["asset_ids"], updated["source"], updated["status"], updated["conflict_with"]),
                          ([first["id"], second["id"]], "auto", "needs_review", None))
         self.assertGreaterEqual(self.matched(second), 1, "같은 매도 행은 이미 있는 거래와 같다")
+        self.assert_updates(second, [{"trade_id": buy["id"], "changes": BUY_CHANGES}])
         totals = self.totals()
         self.assertEqual((totals["trades"], totals["buy_amount"], totals["conflicts"]), (2, 500, 0))
         # 예전 캡처를 다시 인식해도 값은 되돌아가지 않는다(더 예전 캡처는 근거만).
-        self.reanalyze(first["id"], OPEN_SCREEN)
+        again_first = self.reanalyze(first["id"], OPEN_SCREEN)
         again = self.one(self.all_trades(), side="buy")
         self.assertEqual((values(again), again["id"]), (BUY_CLOSE, buy["id"]))
-        # 다시 인식한 뒤의 근거 순서는 계약에 없다(C-11). 근거가 그대로인지만 본다.
-        self.assertCountEqual(again["asset_ids"], [first["id"], second["id"]])
+        self.assert_evidence_order(again, [first["id"], second["id"]])
+        self.assert_updates(again_first, [])
 
     def test_confirmed_trade_is_kept_and_new_value_conflicts(self):
         first = self.analyzed(OPEN_SCREEN)
@@ -285,6 +302,17 @@ class CaptureTimeTests(SameTradeCase):
         close = self.captured(self.token, CLOSE_SCREEN, "2026-01-29T16:00:00+09:00")
         buy = self.one(self.all_trades(), side="buy")
         self.assertEqual((values(buy), buy["asset_ids"]), (BUY_CLOSE, [opening["id"], close["id"]]))
+        self.assert_updates(close, [{"trade_id": buy["id"], "changes": BUY_CHANGES}])
+
+    def test_same_capture_time_keeps_the_existing_value(self):
+        """계약 81485a2: 시각이 같으면 나중 것으로 보지 않고 기존 값을 그대로 둔다."""
+        if not has_feature("same_trade_rules"):
+            self.skipTest("같은 시각 규칙(계약 81485a2)의 Ledger 수정이 main에 없다")
+        first = self.captured(self.token, OPEN_SCREEN, "2026-01-29T15:30:00+09:00")
+        second = self.captured(self.token, CLOSE_SCREEN, "2026-01-29T15:30:00+09:00")
+        buy = self.one(self.all_trades(), side="buy")
+        self.assertEqual((values(buy), buy["asset_ids"]), (BUY, [first["id"], second["id"]]))
+        self.assert_updates(second, [])
 
     def test_capture_time_wins_over_upload_order(self):
         """웹으로 지금 올린 캡처(찍은 시각 없음 → 올린 시각) 뒤에, 오래전에 찍은 캡처가 늦게 올라와도 예전 것이다."""
@@ -396,6 +424,7 @@ class ConflictChoiceTests(SameTradeCase):
                          "합쳐서 지운 거래가 다시 인식에서 되살아났습니다.")
 
     def test_merge_errors_change_nothing(self):
+        """계약 81485a2: into가 없는 거래면 404, 자기 자신이거나 빠졌으면 422. 없는 id는 공통 규칙대로 404."""
         before = self.all_trades()
         missing = str(uuid.uuid4())
         cases = [
@@ -407,6 +436,8 @@ class ConflictChoiceTests(SameTradeCase):
         ]
         for label, response, status in cases:
             with self.subTest(label):
+                if label == "없는 into" and not has_feature("same_trade_rules"):
+                    self.skipTest("없는 into → 404(계약 81485a2)의 Ledger 수정이 main에 없다")
                 self.assert_error(response, status, label)
         self.assertEqual(self.all_trades(), before)
 
