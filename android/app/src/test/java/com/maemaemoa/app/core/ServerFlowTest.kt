@@ -90,14 +90,16 @@ class ServerFlowTest {
             override fun disconnected() {
                 disconnected++
             }
+            override fun stalled(count: Int) = Unit
         }
         val gallery = object : Gallery {
             val shots = listOf(ScreenshotCandidate(2, "Screenshot_20261128_021501_M-STOCK.png", "DCIM/Screenshots/", System.currentTimeMillis()))
-            override fun screenshotsSince(sinceSeconds: Long) = shots
+            override fun screenshotsAfter(after: ScanPosition, limit: Int) =
+                shots.filter { it.dateAddedMillis / 1000 > after.addedSeconds || (it.dateAddedMillis / 1000 == after.addedSeconds && it.mediaId > after.mediaId) }.take(limit)
             override fun open(item: QueueItem): InputStream = ByteArrayInputStream(png(run + 10 + item.mediaId.toInt()))
             override fun mimeType(item: QueueItem) = "image/png"
         }
-        val settings = UploadSettings(enabled = true, selectedApps = setOf("M-STOCK"), pairedAtMillis = System.currentTimeMillis() - 60_000)
+        val settings = UploadSettings(enabled = true, selectedApps = mapOf("M-STOCK" to 0L), pairedAtMillis = System.currentTimeMillis() - 60_000)
         val runner = UploadRunner(api, gallery, events, System::currentTimeMillis, ZoneId.of("Asia/Seoul"))
         val queue = UploadQueue()
         runner.scan(queue, settings, 0)

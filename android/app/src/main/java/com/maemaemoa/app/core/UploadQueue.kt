@@ -13,9 +13,11 @@ data class QueueItem(
     val assetId: String? = null,
     /** 올린 시각. 인식 결과를 너무 오래 기다리지 않게 한다. */
     val uploadedAtMillis: Long = 0,
+    /** 오래 올리지 못했다고 이미 알렸다(같은 사진으로 다시 알리지 않는다). */
+    val warned: Boolean = false,
 ) {
     enum class State {
-        /** 아직 올리지 않았다(실패했으면 nextAttemptAt 뒤에 다시). */
+        /** 아직 올리지 않았다(실패했으면 nextAttemptAt 뒤에 다시). 네트워크·서버 문제로는 버리지 않는다. */
         WAITING,
         /** 올렸고 인식이 끝나기를 기다린다. */
         UPLOADED,
@@ -26,6 +28,7 @@ data class QueueItem(
  * 올리기 대기열. 안드로이드 API와 떨어진 순수 코드이고, 기기에는 [serialize]한 글자로 저장한다.
  *
  * 같은 사진(MediaStore id)은 한 번만 넣는다. 한 번 처리한 사진은 [seen]에 남겨 다시 넣지 않는다.
+ * 네트워크·서버 문제(다시 시도)로는 사진을 버리지 않는다. 오래 실패하면 상한 간격(6시간)으로 계속 시도하고 한 번 알린다.
  */
 class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptySet()) {
     private val items = LinkedHashMap<Long, QueueItem>().apply { items.forEach { put(it.mediaId, it) } }
@@ -62,14 +65,30 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
             Outcome.DROP -> finish(mediaId)
             Outcome.RETRY -> {
                 val attempts = item.attempts + 1
-                if (RetryPolicy.gaveUp(attempts)) {
-                    finish(mediaId)
-                } else {
-                    items[mediaId] = item.copy(attempts = attempts, nextAttemptAtMillis = nowMillis + RetryPolicy.delayMillis(attempts))
-                }
+                items[mediaId] = item.copy(attempts = attempts, nextAttemptAtMillis = nowMillis + RetryPolicy.delayMillis(attempts))
             }
             // 연결이 끊기면 대기열은 그대로 두고 멈춘다(다시 연결하면 이어서 올린다).
             Outcome.STOP -> Unit
+        }
+    }
+
+    /** 오래 올리지 못한 사진 수([RetryPolicy.WARN_AFTER_ATTEMPTS]번 넘게 실패한 것). */
+    fun stalledCount(): Int = items.values.count { it.state == QueueItem.State.WAITING && RetryPolicy.shouldWarn(it.attempts) }
+
+    /** 오래 올리지 못했는데 아직 알리지 않은 사진. */
+    fun needsWarning(): List<QueueItem> =
+        items.values.filter { it.state == QueueItem.State.WAITING && RetryPolicy.shouldWarn(it.attempts) && !it.warned }
+
+    fun markWarned(list: List<QueueItem>) {
+        list.forEach { item -> items[item.mediaId]?.let { items[item.mediaId] = it.copy(warned = true) } }
+    }
+
+    /** 기다리던 사진을 지금 바로 올리게 한다(실패 횟수는 그대로라, 또 실패하면 간격은 이어서 늘어난다). except는 건드리지 않는다. */
+    fun wake(nowMillis: Long, except: Set<Long> = emptySet()) {
+        for ((id, item) in items) {
+            if (item.state == QueueItem.State.WAITING && id !in except && item.nextAttemptAtMillis > nowMillis) {
+                items[id] = item.copy(nextAttemptAtMillis = nowMillis)
+            }
         }
     }
 
@@ -80,7 +99,7 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
         return expired
     }
 
-    /** 처리가 끝난 사진(인식 결과를 알렸거나, 버렸거나, 포기한 것). 다시 넣지 않도록 기억한다. */
+    /** 처리가 끝난 사진(인식 결과를 알렸거나, 이미 있던 사진이거나, 서버가 받지 않는 파일). 다시 넣지 않도록 기억한다. */
     fun finish(mediaId: Long) {
         items.remove(mediaId)
         seen.add(mediaId)
@@ -94,7 +113,7 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
                 mapOf(
                     "media_id" to it.mediaId, "name" to it.displayName, "path" to it.relativePath, "added" to it.dateAddedMillis,
                     "state" to it.state.name, "attempts" to it.attempts, "next" to it.nextAttemptAtMillis,
-                    "asset_id" to it.assetId, "uploaded" to it.uploadedAtMillis,
+                    "asset_id" to it.assetId, "uploaded" to it.uploadedAtMillis, "warned" to it.warned,
                 )
             },
             "seen" to seen.toList(),
@@ -121,6 +140,7 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
                         nextAttemptAtMillis = item.long("next") ?: 0,
                         assetId = item.string("asset_id"),
                         uploadedAtMillis = item.long("uploaded") ?: 0,
+                        warned = item["warned"] == true,
                     )
                 }
                 val seen = root.list("seen").mapNotNull { (it as? Number)?.toLong() }.toSet()

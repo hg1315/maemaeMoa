@@ -4,7 +4,7 @@ package com.maemaemoa.app.core
 enum class Outcome {
     /** 올렸다(새 사진이든 이미 있던 사진이든). */
     DONE,
-    /** 나중에 다시 시도한다(네트워크 오류, 서버 5xx, 429). */
+    /** 나중에 다시 시도한다(네트워크 오류, 서버 5xx, 429 등). 버리지 않고 상한 간격으로 계속 시도한다. */
     RETRY,
     /** 연결이 끊겼다(토큰 폐기·해제). 모든 올리기를 멈추고 사용자에게 알린다. */
     STOP,
@@ -16,7 +16,9 @@ enum class Outcome {
 object RetryPolicy {
     const val FIRST_DELAY_MILLIS = 30_000L
     const val MAX_DELAY_MILLIS = 6 * 60 * 60 * 1000L
-    const val MAX_ATTEMPTS = 12
+
+    /** 이만큼 실패하면(약 14.5시간) 사용자에게 한 번 알린다. 그 뒤에도 6시간마다 계속 시도한다. */
+    const val WARN_AFTER_ATTEMPTS = 12
 
     /** attempts번 실패한 뒤 다음 시도까지 기다릴 시간: 30초에서 시작해 두 배씩, 최대 6시간. */
     fun delayMillis(attempts: Int): Long {
@@ -40,5 +42,5 @@ object RetryPolicy {
         else -> Outcome.RETRY
     }
 
-    fun gaveUp(attempts: Int): Boolean = attempts >= MAX_ATTEMPTS
+    fun shouldWarn(attempts: Int): Boolean = attempts >= WARN_AFTER_ATTEMPTS
 }

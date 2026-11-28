@@ -89,7 +89,7 @@ class PermissionAndLayoutTest : RoboTestBase() {
         controller.pause().resume()
         assertEquals("올릴 앱을 고르세요", main.text(R.id.status))
 
-        AppSettings(app).selectedApps = setOf("M-STOCK")
+        pick("M-STOCK")
         controller.pause().resume()
         assertEquals("자동 올리기 켜짐", main.text(R.id.status))
 

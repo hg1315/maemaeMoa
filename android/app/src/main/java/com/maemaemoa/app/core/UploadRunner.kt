@@ -14,8 +14,8 @@ interface UploadServer {
 
 /** 기기의 사진 저장소 쪽(실제로는 MediaStore). */
 interface Gallery {
-    /** sinceSeconds(DATE_ADDED, 초) 이후에 저장된 스크린샷 폴더 후보, 오래된 것부터. */
-    fun screenshotsSince(sinceSeconds: Long): List<ScreenshotCandidate>
+    /** 스크린샷 폴더 후보를 (DATE_ADDED, id) 순으로 after 다음부터 최대 limit장. */
+    fun screenshotsAfter(after: ScanPosition, limit: Int): List<ScreenshotCandidate>
 
     /** 사진을 연다. 지워졌으면 FileNotFoundException. */
     fun open(item: QueueItem): InputStream
@@ -26,6 +26,9 @@ interface Gallery {
 interface RunEvents {
     fun analysisFinished(assetId: String, text: String)
     fun disconnected()
+
+    /** 오래 올리지 못한 사진 수가 바뀌었다(0이면 다 올라갔다). 새로 오래된 사진이 생길 때와 0이 될 때만 부른다. */
+    fun stalled(count: Int)
 }
 
 data class UploadReport(
@@ -48,28 +51,31 @@ class UploadRunner(
     private val clock: () -> Long,
     private val zone: ZoneId,
 ) {
+    private val scanner = ScreenshotScan(gallery)
+
     /**
      * 새 스크린샷을 찾아 대기열에 넣고, 다음에 살펴볼 시작점(초)을 돌려준다.
-     * 자동 올리기가 꺼졌거나 고른 앱이 없어도 시작점은 앞으로 간다. 그동안 찍은 스샷은 나중에 켜도 자동으로 올리지 않는다
-     * (지난 스샷 올리기로만 올린다).
+     * 무엇을 넣을지는 [UploadPolicy.shouldUpload]가 연결·켬·고름 시각으로 정하므로, 스캔이 늦게 돌아도 답이 같다.
      */
-    fun scan(queue: UploadQueue, settings: UploadSettings, scannedUntilSeconds: Long): Long {
-        val start = maxOf(scannedUntilSeconds, settings.pairedAtMillis / 1000) - SCAN_SLACK_SECONDS
-        val found = gallery.screenshotsSince(start.coerceAtLeast(0))
-        found.filter { UploadPolicy.shouldUpload(it, settings) }.forEach { queue.add(it) }
-        val newest = found.maxOfOrNull { it.dateAddedMillis / 1000 } ?: return scannedUntilSeconds
-        return maxOf(scannedUntilSeconds, newest)
-    }
+    fun scan(queue: UploadQueue, settings: UploadSettings, scannedUntilSeconds: Long): Long =
+        scanner.addNew(queue, settings, scannedUntilSeconds)
 
-    /** "지난 스샷도 올리기": 연결 전 것까지 고른 앱의 스크린샷을 넣는다. 넣은 장수를 돌려준다. */
+    /** "지난 스샷도 올리기": 고른 앱의 스크린샷을 시각과 상관없이 넣는다. 넣은 장수를 돌려준다(확인 창이 센 수와 같다). */
     fun addOlder(queue: UploadQueue, settings: UploadSettings): Int =
-        gallery.screenshotsSince(0).count { UploadPolicy.shouldUpload(it, settings, includeOlder = true) && queue.add(it) }
+        scanner.olderScreenshots(queue, settings).count { queue.add(it) }
 
-    /** 때가 된 사진을 올린다. 401을 받으면 그 자리에서 멈추고 [RunEvents.disconnected]를 부른다. */
+    /**
+     * 때가 된 사진을 올린다. 401을 받으면 그 자리에서 멈추고 [RunEvents.disconnected]를 부른다.
+     * 한 장이라도 올라가면 서버가 다시 응답하는 것이므로, 다시 시도를 기다리던 사진도 이번에 함께 올린다.
+     * 끝나면 오래 올리지 못한 사진이 새로 생겼는지 보고 [RunEvents.stalled]로 알린다(포기하지 않는다).
+     */
     fun uploadDue(queue: UploadQueue, isStopped: () -> Boolean, save: () -> Unit): UploadReport {
         var report = UploadReport()
-        for (item in queue.due(clock())) {
-            if (isStopped()) break
+        val hadStalled = queue.stalledCount() > 0
+        val tried = HashSet<Long>()
+        while (!isStopped()) {
+            val item = queue.due(clock()).firstOrNull { it.mediaId !in tried } ?: break
+            tried += item.mediaId
             val outcome: Outcome
             var assetId: String? = null
             try {
@@ -109,7 +115,16 @@ class UploadRunner(
                 continue
             }
             queue.record(item.mediaId, outcome, clock(), assetId)
+            queue.wake(clock(), except = tried)
             save()
+        }
+        val newlyStalled = queue.needsWarning()
+        if (newlyStalled.isNotEmpty()) {
+            queue.markWarned(newlyStalled)
+            events.stalled(queue.stalledCount())
+            save()
+        } else if (hadStalled && queue.stalledCount() == 0) {
+            events.stalled(0)
         }
         return report
     }
@@ -149,8 +164,4 @@ class UploadRunner(
         return true
     }
 
-    companion object {
-        /** DATE_ADDED는 초 단위이고, 저장 중이던 사진은 늦게 보인다. 시작점보다 조금 앞부터 다시 본다(중복은 대기열이 거른다). */
-        const val SCAN_SLACK_SECONDS = 120L
-    }
 }

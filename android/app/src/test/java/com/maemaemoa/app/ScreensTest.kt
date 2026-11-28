@@ -203,7 +203,7 @@ class ScreensTest : RoboTestBase() {
     fun olderScreenshotsAreUploadedOnlyAfterConfirming() {
         connect(FakeMoaServer.closedOrigin())
         grant(Manifest.permission.READ_MEDIA_IMAGES)
-        AppSettings(app).selectedApps = setOf("M-STOCK")
+        pick("M-STOCK")
         val store = mediaStore()
         val t = PAIRED_AT / SECOND
         store.add(1, "Screenshot_20261120_091500_M-STOCK.jpg", "DCIM/Screenshots/", t - 86_400, png(1), folder.root)
@@ -231,5 +231,37 @@ class ScreensTest : RoboTestBase() {
         assertFalse(AppSettings(app).autoUpload)
         assertTrue(AppSettings(app).wifiOnly)
         assertNotNull(activeWorks("moa-periodic").singleOrNull())
+    }
+
+    @Test
+    fun stalledPhotosAreShownWithAWayToRetryNow() {
+        connect(FakeMoaServer.closedOrigin())
+        val queue = com.maemaemoa.app.core.UploadQueue().apply {
+            add(com.maemaemoa.app.core.ScreenshotCandidate(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", PAIRED_AT + 60_000))
+            repeat(12) { record(1, com.maemaemoa.app.core.Outcome.RETRY, nowMillis = System.currentTimeMillis()) }
+        }
+        AppSettings(app).saveQueue(queue)
+        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        assertTrue(settings.text(R.id.queue_status).contains("그중 1장은 오래 올리지 못하고 있습니다"))
+        settings.findViewById<Button>(R.id.upload_now).performClick()
+        assertTrue("기다리던 사진도 바로 올리라는 요청", AppSettings(app).takeRetryNowRequest())
+        assertEquals(1, activeWorks("moa-now").size)
+    }
+
+    @Test
+    fun pickingAnAppRemembersWhenItWasPicked() {
+        connect(FakeMoaServer.closedOrigin())
+        grant(Manifest.permission.READ_MEDIA_IMAGES)
+        val store = mediaStore()
+        store.add(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", PAIRED_AT / SECOND + 10, png(1), folder.root)
+        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        val list = settings.findViewById<LinearLayout>(R.id.app_list)
+        idleUntil("앱 목록") { list.childCount > 0 }
+        val before = System.currentTimeMillis()
+        (list.getChildAt(0) as CheckBox).performClick()
+        val pickedAt = AppSettings(app).selection().getValue("M-STOCK")
+        assertTrue(pickedAt >= before)
+        (list.getChildAt(0) as CheckBox).performClick()
+        assertTrue(AppSettings(app).selection().isEmpty())
     }
 }

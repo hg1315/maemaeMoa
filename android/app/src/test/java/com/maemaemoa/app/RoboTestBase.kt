@@ -63,6 +63,9 @@ abstract class RoboTestBase {
         return connection
     }
 
+    /** 올릴 앱을 고른다(연결한 때 고른 것으로). */
+    protected fun pick(vararg apps: String, atMillis: Long = PAIRED_AT) = apps.forEach { AppSettings(app).setAppSelected(it, true, atMillis) }
+
     protected fun grant(vararg permissions: String) = shadowOf(app).grantPermissions(*permissions)
 
     protected fun deny(vararg permissions: String) = shadowOf(app).denyPermissions(*permissions)

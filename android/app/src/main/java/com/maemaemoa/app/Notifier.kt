@@ -19,6 +19,7 @@ object Notifier {
     private const val RESULTS = "results"
     private const val CONNECTION = "connection"
     private const val DISCONNECTED_ID = 1
+    private const val STALLED_ID = 2
 
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -55,6 +56,19 @@ object Notifier {
         post(
             context, DISCONNECTED_ID, CONNECTION, Notices.DISCONNECTED,
             PendingIntent.getActivity(context, DISCONNECTED_ID, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
+        )
+    }
+
+    /** 오래 올리지 못한 사진이 있다. 누르면 "지금 올리기"가 있는 설정 화면으로 간다. 0이면 알림을 거둔다. */
+    fun stalled(context: Context, count: Int) {
+        if (count <= 0) {
+            NotificationManagerCompat.from(context).cancel(STALLED_ID)
+            return
+        }
+        val intent = Intent(context, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        post(
+            context, STALLED_ID, CONNECTION, Notices.stalled(count),
+            PendingIntent.getActivity(context, STALLED_ID, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
         )
     }
 

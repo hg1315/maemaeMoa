@@ -29,9 +29,11 @@ class RetryPolicyTest {
     }
 
     @Test
-    fun givesUpAfterTwelveTries() {
-        assertFalse(RetryPolicy.gaveUp(11))
-        assertTrue(RetryPolicy.gaveUp(12))
+    fun warnsAfterTwelveFailuresWhichIsAboutFourteenHours() {
+        assertFalse(RetryPolicy.shouldWarn(11))
+        assertTrue(RetryPolicy.shouldWarn(12))
+        // 12번째 실패까지 기다린 시간: 30초·60초·…·6시간(상한) 11번 = 52290초 ≈ 14.5시간(리뷰 AND-4의 계산과 같다).
+        assertEquals(52_290_000L, (1..11).sumOf { RetryPolicy.delayMillis(it) })
     }
 }
 
@@ -93,12 +95,35 @@ class UploadQueueTest {
     }
 
     @Test
-    fun givesUpAfterTooManyFailures() {
+    fun neverDropsAPhotoForNetworkTroubleAndWarnsOnce() {
+        // AND-4: 예전에는 12번 실패하면 말없이 버리고 "본 것"으로 기억해 되살릴 길이 없었다.
         val queue = UploadQueue()
         queue.add(shot(1))
-        repeat(RetryPolicy.MAX_ATTEMPTS) { queue.record(1, Outcome.RETRY, nowMillis = 0) }
-        assertEquals(0, queue.size)
-        assertNull(queue.nextWakeMillis())
+        repeat(11) { queue.record(1, Outcome.RETRY, nowMillis = 0) }
+        assertTrue(queue.needsWarning().isEmpty())
+        queue.record(1, Outcome.RETRY, nowMillis = 0)
+        assertEquals(1, queue.needsWarning().size)
+        repeat(30) { queue.record(1, Outcome.RETRY, nowMillis = 0) }
+        assertEquals("버리지 않는다", 1, queue.size)
+        assertEquals("상한 간격으로 계속 시도한다", RetryPolicy.MAX_DELAY_MILLIS, queue.nextWakeMillis())
+        assertFalse("본 것으로 기억하지 않는다", queue.all().single().state != QueueItem.State.WAITING)
+        assertEquals(1, queue.stalledCount())
+        queue.markWarned(queue.needsWarning())
+        assertTrue("한 번 알린 사진은 다시 알리지 않는다", queue.needsWarning().isEmpty())
+        val loaded = UploadQueue.deserialize(queue.serialize())
+        assertTrue(loaded.all().single().warned)
+        assertTrue(loaded.needsWarning().isEmpty())
+    }
+
+    @Test
+    fun wakeMakesWaitingPhotosDueExceptTheGivenOnes() {
+        val queue = UploadQueue()
+        (1L..3L).forEach { queue.add(shot(it)) }
+        (1L..3L).forEach { queue.record(it, Outcome.RETRY, nowMillis = 1_000) }
+        assertTrue(queue.due(2_000).isEmpty())
+        queue.wake(2_000, except = setOf(2L))
+        assertEquals(listOf(1L, 3L), queue.due(2_000).map { it.mediaId })
+        assertEquals("실패 횟수는 그대로라 또 실패하면 간격이 이어서 늘어난다", listOf(1, 1, 1), queue.all().map { it.attempts })
     }
 
     @Test

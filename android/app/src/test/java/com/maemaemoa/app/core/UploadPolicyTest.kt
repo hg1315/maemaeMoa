@@ -10,14 +10,14 @@ import java.time.ZoneId
 class UploadPolicyTest {
     private val paired = 1_800_000_000_000L
     private val after = paired + 60_000
-    private val settings = UploadSettings(enabled = true, selectedApps = setOf("M-STOCK"), pairedAtMillis = paired)
+    private val settings = UploadSettings(enabled = true, selectedApps = mapOf("M-STOCK" to 0L), pairedAtMillis = paired)
 
     private fun shot(name: String, path: String = "DCIM/Screenshots/", added: Long = after, id: Long = 1) =
         ScreenshotCandidate(id, name, path, added)
 
     @Test
     fun nothingIsUploadedBeforeTheUserPicksAnApp() {
-        val fresh = UploadSettings(enabled = true, selectedApps = emptySet(), pairedAtMillis = paired)
+        val fresh = UploadSettings(enabled = true, selectedApps = emptyMap(), pairedAtMillis = paired)
         assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_M-STOCK.jpg"), fresh))
         assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500.jpg"), fresh))
         assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_M-STOCK.jpg"), fresh, includeOlder = true))
@@ -35,7 +35,7 @@ class UploadPolicyTest {
 
     @Test
     fun filesWithoutAppNameArePickedAsOneGroup() {
-        val noName = settings.copy(selectedApps = setOf(UploadPolicy.NO_APP))
+        val noName = settings.copy(selectedApps = mapOf(UploadPolicy.NO_APP to 0L))
         assertTrue(UploadPolicy.shouldUpload(shot("Screenshot_2026-11-28-02-15-00.png"), noName))
         assertTrue(UploadPolicy.shouldUpload(shot("Screenshot_20261128-021500.png"), noName))
         assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_M-STOCK.jpg"), noName))
@@ -50,6 +50,36 @@ class UploadPolicyTest {
     }
 
     @Test
+    fun screenshotsTakenBeforePickingTheAppAreLeft() {
+        // AND-1: 판정이 연결 시각만 보던 때는, 앱을 고르기 전에 찍은 스샷도 스캔이 늦게 돌면 올라갔다.
+        val pickedAt = paired + 3_600_000
+        val picked = settings.copy(selectedApps = mapOf("M-STOCK" to pickedAt))
+        val name = "Screenshot_20261128_021500_M-STOCK.jpg"
+        assertFalse(UploadPolicy.shouldUpload(shot(name, added = pickedAt - 1_000), picked))
+        assertTrue(UploadPolicy.shouldUpload(shot(name, added = pickedAt), picked))
+        assertTrue("같은 초에 찍은 것은 올린다(DATE_ADDED는 초 단위)", UploadPolicy.shouldUpload(shot(name, added = pickedAt - pickedAt % 1000), picked))
+        assertTrue("지난 스샷 올리기는 시각을 보지 않는다", UploadPolicy.shouldUpload(shot(name, added = pickedAt - 1_000), picked, includeOlder = true))
+    }
+
+    @Test
+    fun screenshotsTakenWhileAutoUploadWasOffAreLeft() {
+        val onAgain = paired + 7_200_000
+        val turnedOn = settings.copy(enabledSinceMillis = onAgain)
+        val name = "Screenshot_20261128_021500_M-STOCK.jpg"
+        assertFalse(UploadPolicy.shouldUpload(shot(name, added = onAgain - 60_000), turnedOn))
+        assertTrue(UploadPolicy.shouldUpload(shot(name, added = onAgain + 60_000), turnedOn))
+    }
+
+    @Test
+    fun eachAppStartsWhenItWasPicked() {
+        val both = settings.copy(selectedApps = mapOf("M-STOCK" to paired, "키움 영웅문_S" to paired + 3_600_000))
+        val halfHourIn = paired + 1_800_000
+        assertTrue(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_M-STOCK.jpg", added = halfHourIn), both))
+        assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_키움 영웅문_S.jpg", added = halfHourIn), both))
+        assertEquals(paired + 3_600_000, UploadPolicy.startOf(both, paired + 3_600_000))
+    }
+
+    @Test
     fun turnedOffUploadsNothing() {
         assertFalse(UploadPolicy.shouldUpload(shot("Screenshot_20261128_021500_M-STOCK.jpg"), settings.copy(enabled = false)))
     }
@@ -57,7 +87,7 @@ class UploadPolicyTest {
     @Test
     fun picturesOutsideScreenshotFoldersNeverPass() {
         val name = "Screenshot_20261128_021500_M-STOCK.jpg"
-        val everything = settings.copy(selectedApps = setOf("M-STOCK", UploadPolicy.NO_APP))
+        val everything = settings.copy(selectedApps = mapOf("M-STOCK" to 0L, UploadPolicy.NO_APP to 0L))
         for (path in listOf("DCIM/Camera/", "Download/", "Pictures/", "Download/Screenshots/", "Pictures/KakaoTalk/", "DCIM/", "", "Screenshots/")) {
             assertFalse(path, UploadPolicy.shouldUpload(shot(name, path), everything))
             assertFalse(path, UploadPolicy.shouldUpload(shot(name, path), everything, includeOlder = true))

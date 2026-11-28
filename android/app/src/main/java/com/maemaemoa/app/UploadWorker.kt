@@ -3,15 +3,10 @@ package com.maemaemoa.app
 import android.content.Context
 import androidx.work.Worker
 import androidx.work.WorkerParameters
-import com.maemaemoa.app.core.Gallery
 import com.maemaemoa.app.core.MoaApi
 import com.maemaemoa.app.core.PhotoAccess
-import com.maemaemoa.app.core.QueueItem
 import com.maemaemoa.app.core.RunEvents
-import com.maemaemoa.app.core.ScreenshotCandidate
 import com.maemaemoa.app.core.UploadRunner
-import java.io.FileNotFoundException
-import java.io.InputStream
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -54,6 +49,11 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
             if (settings.takeBacklogRequest()) runner.addOlder(queue, upload)
             save()
         }
+        // "지금 올리기": 다시 시도를 기다리던 사진도 지금 올린다.
+        if (settings.takeRetryNowRequest()) {
+            queue.wake(System.currentTimeMillis())
+            save()
+        }
 
         val report = runner.uploadDue(queue, { isStopped }, save)
         if (report.stopped) {
@@ -90,24 +90,14 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
         Scheduler.cancelAll(context)
     }
 
-    private class DeviceGallery(private val context: Context) : Gallery {
-        override fun screenshotsSince(sinceSeconds: Long): List<ScreenshotCandidate> =
-            MediaScanner.screenshots(context, sinceSeconds, limit = SCAN_LIMIT, newestFirst = false)
-
-        override fun open(item: QueueItem): InputStream =
-            context.contentResolver.openInputStream(MediaScanner.contentUri(item.mediaId)) ?: throw FileNotFoundException()
-
-        override fun mimeType(item: QueueItem): String = MediaScanner.mimeType(context, item.mediaId, item.displayName)
-    }
-
     private class DeviceEvents(private val context: Context) : RunEvents {
         override fun analysisFinished(assetId: String, text: String) = Notifier.analysisResult(context, assetId, text)
         override fun disconnected() = Notifier.disconnected(context)
+        override fun stalled(count: Int) = Notifier.stalled(context, count)
     }
 
     private companion object {
         val LOCK = ReentrantLock()
-        const val SCAN_LIMIT = 500
         const val ANALYSIS_WAIT_MILLIS = 90_000L
         const val ANALYSIS_POLL_MILLIS = 5_000L
         const val ANALYSIS_FOLLOW_UP_MILLIS = 2 * 60_000L

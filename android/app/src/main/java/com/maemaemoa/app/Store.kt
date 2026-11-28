@@ -110,19 +110,42 @@ class ConnectionStore(context: Context) {
 class AppSettings(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("moa_settings", Context.MODE_PRIVATE)
 
+    /** 자동 올리기 켜기. 꺼져 있다가 켜면 그 시각을 남긴다(켜기 전에 찍은 스샷은 자동으로 올리지 않는다). */
     var autoUpload: Boolean
         get() = prefs.getBoolean("auto_upload", true)
-        set(value) = prefs.edit().putBoolean("auto_upload", value).apply()
+        set(value) = setAutoUpload(value, System.currentTimeMillis())
+
+    fun setAutoUpload(enabled: Boolean, nowMillis: Long) {
+        val editor = prefs.edit().putBoolean("auto_upload", enabled)
+        if (enabled && !autoUpload) editor.putLong("auto_upload_since", nowMillis)
+        editor.commit()
+    }
+
+    /** 자동 올리기를 마지막으로 켠 시각(처음부터 켜져 있었으면 0). */
+    val autoUploadSinceMillis: Long get() = prefs.getLong("auto_upload_since", 0)
 
     var wifiOnly: Boolean
         get() = prefs.getBoolean("wifi_only", false)
         set(value) = prefs.edit().putBoolean("wifi_only", value).apply()
 
     /** 고른 앱. 처음에는 비어 있다(아무것도 올리지 않는다). */
-    var selectedApps: Set<String>
-        get() = runCatching { MiniJson.parse(prefs.getString("selected_apps", "[]") ?: "[]") as List<*> }
-            .getOrDefault(emptyList<Any>()).filterIsInstance<String>().toSet()
-        set(value) = prefs.edit().putString("selected_apps", MiniJson.write(value.sorted())).apply()
+    val selectedApps: Set<String> get() = selection().keys
+
+    /**
+     * 고른 앱 → 고른 시각(밀리초). 그 앱의 스크린샷은 고른 뒤에 찍은 것만 자동으로 올린다.
+     * 예전 형식(앱 이름 목록)은 고른 시각 0(연결한 때부터)으로 읽는다.
+     */
+    fun selection(): Map<String, Long> = when (val raw = runCatching { MiniJson.parse(prefs.getString("selected_apps", "{}") ?: "{}") }.getOrNull()) {
+        is Map<*, *> -> raw.entries.mapNotNull { (key, value) -> (key as? String)?.let { it to ((value as? Number)?.toLong() ?: 0L) } }.toMap()
+        is List<*> -> raw.filterIsInstance<String>().associateWith { 0L }
+        else -> emptyMap()
+    }
+
+    fun setAppSelected(app: String, selected: Boolean, nowMillis: Long) {
+        val current = selection().toMutableMap()
+        if (selected) current.putIfAbsent(app, nowMillis) else current.remove(app)
+        prefs.edit().putString("selected_apps", MiniJson.write(current.toSortedMap())).commit()
+    }
 
     /** 401을 받아 멈춘 상태. 다시 연결하면 풀린다. */
     var disconnected: Boolean
@@ -145,9 +168,18 @@ class AppSettings(context: Context) {
         prefs.edit().putBoolean("backlog", true).commit()
     }
 
-    fun takeBacklogRequest(): Boolean {
-        if (!prefs.getBoolean("backlog", false)) return false
-        prefs.edit().putBoolean("backlog", false).commit()
+    fun takeBacklogRequest(): Boolean = takeFlag("backlog")
+
+    /** 설정 화면에서 "지금 올리기"를 눌렀다: 다시 시도를 기다리던 사진도 바로 올린다. */
+    fun requestRetryNow() {
+        prefs.edit().putBoolean("retry_now", true).commit()
+    }
+
+    fun takeRetryNowRequest(): Boolean = takeFlag("retry_now")
+
+    private fun takeFlag(key: String): Boolean {
+        if (!prefs.getBoolean(key, false)) return false
+        prefs.edit().putBoolean(key, false).commit()
         return true
     }
 
@@ -157,8 +189,12 @@ class AppSettings(context: Context) {
         prefs.edit().putString("queue", queue.serialize()).commit()
     }
 
-    fun uploadSettings(connection: Connection): UploadSettings =
-        UploadSettings(enabled = autoUpload, selectedApps = selectedApps, pairedAtMillis = connection.pairedAtMillis)
+    fun uploadSettings(connection: Connection): UploadSettings = UploadSettings(
+        enabled = autoUpload,
+        selectedApps = selection(),
+        pairedAtMillis = connection.pairedAtMillis,
+        enabledSinceMillis = autoUploadSinceMillis,
+    )
 
     /** 새로 연결할 때: 대기열과 멈춤 상태를 지우고, 연결한 시각부터 살핀다. 고른 앱과 켜기·Wi-Fi 설정은 남긴다. */
     fun startFresh(pairedAtMillis: Long) {

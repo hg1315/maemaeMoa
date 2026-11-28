@@ -16,10 +16,15 @@ data class ScreenshotCandidate(
 /** 자동 올리기 설정 중 "무엇을 올릴지"에 관한 것. */
 data class UploadSettings(
     val enabled: Boolean,
-    /** 사용자가 고른 앱 이름. 앱 이름 없는 파일은 [UploadPolicy.NO_APP] 키로 고른다. 처음에는 비어 있다(아무것도 안 올림). */
-    val selectedApps: Set<String>,
+    /**
+     * 사용자가 고른 앱 → 고른 시각(밀리초). 앱 이름 없는 파일은 [UploadPolicy.NO_APP] 키로 고른다.
+     * 처음에는 비어 있다(아무것도 안 올림). 고르기 전에 저장된 그 앱의 스크린샷은 자동으로 올리지 않는다.
+     */
+    val selectedApps: Map<String, Long>,
     /** 기기를 연결한 시각. 이보다 먼저 저장된 스크린샷은 자동으로 올리지 않는다. */
     val pairedAtMillis: Long,
+    /** 자동 올리기를 마지막으로 켠 시각(0이면 처음부터 켜져 있었다). 켜기 전에 저장된 스크린샷은 자동으로 올리지 않는다. */
+    val enabledSinceMillis: Long = 0,
 )
 
 /**
@@ -28,7 +33,9 @@ data class UploadSettings(
  * 1. 스크린샷 폴더(`DCIM/Screenshots`, `Pictures/Screenshots`와 그 하위)의 이미지만. 카메라·다운로드 등은 어떤 설정에서도
  *    올리지 않는다. `Download/Screenshots`처럼 다운로드 아래에 같은 이름의 폴더가 있어도 올리지 않는다.
  * 2. 사용자가 고른 앱의 스크린샷만. 고른 앱이 없으면 아무것도 올리지 않는다.
- * 3. 연결한 시점 이후에 저장된 것만(지난 스샷 올리기를 누른 경우 [includeOlder]만 예외).
+ * 3. 연결한 시각, 자동 올리기를 켠 시각, 그 앱을 고른 시각 가운데 가장 늦은 것 이후에 저장된 것만.
+ *    스캔이 언제 돌았는지와 상관없이 이 시각들로만 판정한다(네트워크 조건 때문에 스캔이 늦게 돌아도 같은 답).
+ *    "지난 스샷도 올리기"를 누른 경우([includeOlder])만 시각을 보지 않는다. 시각은 초 단위로 비교한다(DATE_ADDED가 초 단위).
  */
 object UploadPolicy {
     /** 앱 이름을 읽지 못한 스크린샷을 고를 때의 키. 실제 앱 이름은 비어 있지 않으므로 겹치지 않는다. */
@@ -47,10 +54,14 @@ object UploadPolicy {
         if (!settings.enabled || settings.selectedApps.isEmpty()) return false
         if (!isScreenshotFolder(candidate.relativePath)) return false
         if (!ScreenshotName.isImage(candidate.displayName)) return false
-        if (appKey(candidate.displayName) !in settings.selectedApps) return false
-        if (!includeOlder && candidate.dateAddedMillis < settings.pairedAtMillis) return false
-        return true
+        val selectedAt = settings.selectedApps[appKey(candidate.displayName)] ?: return false
+        if (includeOlder) return true
+        return candidate.dateAddedMillis / 1000 >= startOf(settings, selectedAt) / 1000
     }
+
+    /** 그 앱의 스크린샷을 자동으로 올리기 시작하는 시각: 연결·켬·고름 가운데 가장 늦은 것. */
+    fun startOf(settings: UploadSettings, selectedAtMillis: Long): Long =
+        maxOf(settings.pairedAtMillis, settings.enabledSinceMillis, selectedAtMillis)
 
     /** 올릴 때 함께 보내는 origin: {app, captured_at, path}. captured_at은 파일 이름의 시각(기기 시간대), 없으면 저장 시각. */
     fun origin(candidate: ScreenshotCandidate, zone: ZoneId): Map<String, String> {
