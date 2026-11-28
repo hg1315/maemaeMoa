@@ -937,3 +937,42 @@ Lead 결정(main `81485a2`): C-10은 시각이 같으면 기존 값 유지, L7-1
 ### 15.6 계약 문구 오류(Lead)
 
 - C-12: `81485a2`에서 `analysis.suggested.matched_rows`의 정의 줄이 지워지고, 그 화면 문구("이미 있는 거래 N건과 같습니다")가 `updated_trades` 줄 끝에 붙었다. 구현과 화면(`web/analysis.js:133`)은 `matched_rows`를 쓰고 테스트도 그대로 본다. 정의 줄을 되살려 주세요.
+
+## 16. F9 사전 검증 (2026-11-28, codex-reviewer)
+
+기준: `main` `785352c`를 `work/codex-review`에 fast-forward 병합. 계약 "사진을 보며 종목 간편 입력"만을 새 기능의 판정 기준으로 삼았다. 대상은 사진 `instruments` 지정·수정이며 거래 자동 생성은 범위 밖이다. F9 구현은 진행 중이고 기존 Claude F8 `f17b1ef`는 가져오지 않았다.
+
+### 16.1 실제 실행: 기존 Python 테스트 15개 통과
+
+기존 테스트만 메서드 이름으로 선별하여 `unittest -v`로 두 묶음을 순서대로 실행했다. 새 테스트를 추가하거나 기대값을 변경하지 않았다. 공용 `moa_testkit`은 앱 import 전에 기본 데이터 경로를 세션 임시 폴더로 돌리고, 각 테스트는 별도 임시 폴더와 프로세스 내부 TestClient를 사용한다. 이미지는 Pillow 합성이며 인식은 주입한 가짜 OCR이다. 사용자 데이터·실제 서버·외부 OCR은 사용하지 않았다.
+
+| 순서 | 기존 검사 | 결과 | 확인한 범위 |
+|---|---|---|---|
+| 1 | `test_metadata.NameNormalizationTests` 아래 나열한 9개 | 9 통과 | NFC, 공백 정리, 빈 이름 제거, 대소문자·공백 중복 제거, 기존 표기 유지, 30/31개와 60/61자 경계 및 거절 후 원래 Asset 보존 |
+| 1 | `test_metadata.PatchRulesTests` 아래 나열한 3개 | 3 통과 | 저장 응답·재조회 일치, 생략한 다른 필드와 확인 상태 보존, 배열 전체 교체·비우기 |
+| 2 | `test_analysis.ApplyRuleTests` 아래 나열한 3개 | 3 통과 | 이미 지정한 종목 보존, 종목 PATCH 뒤 `applied` 해제, 사용자 값과 자동 반영 값의 재인식 처리 구분 |
+
+첫 묶음: **12개, 5.943초, 실패 0·오류 0·건너뜀 0**. 두 번째 묶음: **3개, 1.724초, 실패 0·오류 0·건너뜀 0**. Starlette TestClient의 httpx 사용 중단 예정 경고가 있었으나 테스트 실패는 없다. 전체 테스트·Gradle·브라우저·실제 Tesseract는 실행하지 않았다.
+
+실행한 메서드(공통 접두사는 위 클래스명):
+
+- `NameNormalizationTests`: `test_names_are_trimmed_and_inner_spaces_collapsed`, `test_names_are_nfc_normalized`, `test_empty_names_are_dropped`, `test_case_variants_link_to_the_first_stored_spelling`, `test_variants_inside_one_request_become_one_name`, `test_space_variants_inside_one_request_become_one_name`, `test_space_variants_link_to_the_first_stored_spelling`, `test_thirty_names_are_allowed_and_thirty_one_are_not`, `test_name_of_sixty_chars_is_allowed_and_sixty_one_is_not`.
+- `PatchRulesTests`: `test_patch_returns_the_updated_asset`, `test_omitted_fields_are_kept`, `test_arrays_are_replaced_as_a_whole`.
+- `ApplyRuleTests`: `test_only_unset_fields_are_filled`, `test_patch_removes_field_from_applied`, `test_reanalysis_keeps_user_values_and_replaces_auto_values`.
+
+재실행 방법: 저장소 루트에서 `PYTHONPATH`를 `tests/`의 절대 경로로 설정하고, `.venv/Scripts/python.exe -m unittest -v <위 모듈.클래스.메서드>`에 같은 두 묶음을 순서대로 지정한다.
+
+### 16.2 독립 검증 계획과 미확인 범위
+
+위 결과는 기존 서버 계약의 사전 회귀 확인이며 F9 화면의 통과 판정이 아니다. 특히 `test_only_unset_fields_are_filled`는 업로드 시 이미 지정한 종목을 검사하고, 재인식 테스트가 보호하는 사용자 수정 필드는 날짜다. **OCR 실행 도중의 종목 PATCH 경합과 화면 미저장 종목 초안 보존은 위 15개로 직접 확인하지 못했다.** 다른 필드 보존 테스트도 거래 불변까지 검사하지는 않는다.
+
+구현 완료 후 별도 배정에 따라 다음을 계약과 대조한다.
+
+1. 사진 상세·거래 확인의 사진 아래·원본 확대의 입력/수정 진입점과 인식 종목 칩이 같은 사진 편집으로 이어진다. 인식 실패·건너뜀·미완료에도 진입할 수 있고 확대 기능이 유지된다.
+2. 미리보기·현재 목록·OCR/기존 종목의 로컬 후보를 확인한다. 후보와 직접 입력의 정규화·중복 제거, 추가·제거를 확인한다. 임의 종목 추측과 외부 조회는 없어야 한다.
+3. 저장 전 서버 무변경, 저장 요청은 해당 사진에 `instruments`만 PATCH, 응답 종목 반영과 원래 사진·확인 위치 복귀를 확인한다. 다른 메타데이터·확인 상태·거래는 전후 비교한다.
+4. 취소·닫기·뒤로 가기와 변경 폐기 확인의 취소는 무저장이어야 한다. 기존 메타폼의 다른 초안과 종목 초안 충돌도 보존하거나 해당 입력으로 안내해야 한다.
+5. 저장 오류는 한국어 이유·재시도와 초안을 유지한다. 저장 중 연속 클릭·Enter로 중복 요청이 발생하지 않아야 한다. 인식 결과 갱신·서버 오류도 작성 중 종목을 덮어쓰지 않아야 한다.
+6. 360px·390px, 밝게/어둡게, 44px 조작 영역·16px 입력·가로 넘침·키보드 조작·닫은 뒤 초점 복귀·동작 줄이기를 확인한다.
+
+이번 단계에서는 F9 구현 코드 정적 검토나 UI 검사를 수행하지 않았다. 후속 UI 검사 스크립트는 계약 문구·접근성 역할을 기준으로 작성하고, 별도 실행 지시와 backend fixture 전달 전까지 브라우저를 실행하지 않는다.
