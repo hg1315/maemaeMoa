@@ -937,3 +937,95 @@ Lead 결정(main `81485a2`): C-10은 시각이 같으면 기존 값 유지, L7-1
 ### 15.6 계약 문구 오류(Lead)
 
 - C-12: `81485a2`에서 `analysis.suggested.matched_rows`의 정의 줄이 지워지고, 그 화면 문구("이미 있는 거래 N건과 같습니다")가 `updated_trades` 줄 끝에 붙었다. 구현과 화면(`web/analysis.js:133`)은 `matched_rows`를 쓰고 테스트도 그대로 본다. 정의 줄을 되살려 주세요.
+
+## 16. F9 사전 검증 (2026-11-28, codex-reviewer)
+
+기준: `main` `785352c`를 `work/codex-review`에 fast-forward 병합. 계약 "사진을 보며 종목 간편 입력"만을 새 기능의 판정 기준으로 삼았다. 대상은 사진 `instruments` 지정·수정이며 거래 자동 생성은 범위 밖이다. F9 구현은 진행 중이고 기존 Claude F8 `f17b1ef`는 가져오지 않았다.
+
+### 16.1 실제 실행: 기존 Python 테스트 15개 통과
+
+기존 테스트만 메서드 이름으로 선별하여 `unittest -v`로 두 묶음을 순서대로 실행했다. 새 테스트를 추가하거나 기대값을 변경하지 않았다. 공용 `moa_testkit`은 앱 import 전에 기본 데이터 경로를 세션 임시 폴더로 돌리고, 각 테스트는 별도 임시 폴더와 프로세스 내부 TestClient를 사용한다. 이미지는 Pillow 합성이며 인식은 주입한 가짜 OCR이다. 사용자 데이터·실제 서버·외부 OCR은 사용하지 않았다.
+
+| 순서 | 기존 검사 | 결과 | 확인한 범위 |
+|---|---|---|---|
+| 1 | `test_metadata.NameNormalizationTests` 아래 나열한 9개 | 9 통과 | NFC, 공백 정리, 빈 이름 제거, 대소문자·공백 중복 제거, 기존 표기 유지, 30/31개와 60/61자 경계 및 거절 후 원래 Asset 보존 |
+| 1 | `test_metadata.PatchRulesTests` 아래 나열한 3개 | 3 통과 | 저장 응답·재조회 일치, 생략한 다른 필드와 확인 상태 보존, 배열 전체 교체·비우기 |
+| 2 | `test_analysis.ApplyRuleTests` 아래 나열한 3개 | 3 통과 | 이미 지정한 종목 보존, 종목 PATCH 뒤 `applied` 해제, 사용자 값과 자동 반영 값의 재인식 처리 구분 |
+
+첫 묶음: **12개, 5.943초, 실패 0·오류 0·건너뜀 0**. 두 번째 묶음: **3개, 1.724초, 실패 0·오류 0·건너뜀 0**. Starlette TestClient의 httpx 사용 중단 예정 경고가 있었으나 테스트 실패는 없다. 전체 테스트·Gradle·브라우저·실제 Tesseract는 실행하지 않았다.
+
+실행한 메서드(공통 접두사는 위 클래스명):
+
+- `NameNormalizationTests`: `test_names_are_trimmed_and_inner_spaces_collapsed`, `test_names_are_nfc_normalized`, `test_empty_names_are_dropped`, `test_case_variants_link_to_the_first_stored_spelling`, `test_variants_inside_one_request_become_one_name`, `test_space_variants_inside_one_request_become_one_name`, `test_space_variants_link_to_the_first_stored_spelling`, `test_thirty_names_are_allowed_and_thirty_one_are_not`, `test_name_of_sixty_chars_is_allowed_and_sixty_one_is_not`.
+- `PatchRulesTests`: `test_patch_returns_the_updated_asset`, `test_omitted_fields_are_kept`, `test_arrays_are_replaced_as_a_whole`.
+- `ApplyRuleTests`: `test_only_unset_fields_are_filled`, `test_patch_removes_field_from_applied`, `test_reanalysis_keeps_user_values_and_replaces_auto_values`.
+
+재실행 방법: 저장소 루트에서 `PYTHONPATH`를 `tests/`의 절대 경로로 설정하고, `.venv/Scripts/python.exe -m unittest -v <위 모듈.클래스.메서드>`에 같은 두 묶음을 순서대로 지정한다.
+
+### 16.2 독립 검증 계획과 미확인 범위
+
+위 결과는 기존 서버 계약의 사전 회귀 확인이며 F9 화면의 통과 판정이 아니다. 특히 `test_only_unset_fields_are_filled`는 업로드 시 이미 지정한 종목을 검사하고, 재인식 테스트가 보호하는 사용자 수정 필드는 날짜다. **OCR 실행 도중의 종목 PATCH 경합과 화면 미저장 종목 초안 보존은 위 15개로 직접 확인하지 못했다.** 다른 필드 보존 테스트도 거래 불변까지 검사하지는 않는다.
+
+구현 완료 후 별도 배정에 따라 다음을 계약과 대조한다.
+
+1. 사진 상세·거래 확인의 사진 아래·원본 확대의 입력/수정 진입점과 인식 종목 칩이 같은 사진 편집으로 이어진다. 인식 실패·건너뜀·미완료에도 진입할 수 있고 확대 기능이 유지된다.
+2. 미리보기·현재 목록·OCR/기존 종목의 로컬 후보를 확인한다. 후보와 직접 입력의 정규화·중복 제거, 추가·제거를 확인한다. 임의 종목 추측과 외부 조회는 없어야 한다.
+3. 저장 전 서버 무변경, 저장 요청은 해당 사진에 `instruments`만 PATCH, 응답 종목 반영과 원래 사진·확인 위치 복귀를 확인한다. 다른 메타데이터·확인 상태·거래는 전후 비교한다.
+4. 취소·닫기·뒤로 가기와 변경 폐기 확인의 취소는 무저장이어야 한다. 기존 메타폼의 다른 초안과 종목 초안 충돌도 보존하거나 해당 입력으로 안내해야 한다.
+5. 저장 오류는 한국어 이유·재시도와 초안을 유지한다. 저장 중 연속 클릭·Enter로 중복 요청이 발생하지 않아야 한다. 인식 결과 갱신·서버 오류도 작성 중 종목을 덮어쓰지 않아야 한다.
+6. 360px·390px, 밝게/어둡게, 44px 조작 영역·16px 입력·가로 넘침·키보드 조작·닫은 뒤 초점 복귀·동작 줄이기를 확인한다.
+
+이번 단계에서는 F9 구현 코드 정적 검토나 UI 검사를 수행하지 않았다. 후속 UI 검사 스크립트는 계약 문구·접근성 역할을 기준으로 작성하고, 별도 실행 지시와 backend fixture 전달 전까지 브라우저를 실행하지 않는다.
+
+## 17. F9 구현 정적 검토·독립 UI 검증 (2026-11-29, codex-reviewer)
+
+대상: F9 `6030867`, 병합본 `main` `02d00ec`. 계약은 `785352c`의 "사진을 보며 종목 간편 입력"이다. 검증 브랜치에 main을 병합했으며 기존 Claude F8 `f17b1ef`는 가져오지 않았다. 앱 소스는 수정하지 않았다.
+
+### 17.1 방법과 시험 데이터
+
+- `tests/check_instrument_entry.mjs`를 추가했다. Node 내장 WebSocket/CDP로 접근성 역할·이름을 찾고 실제 포인터 클릭을 보낸다. 키보드 Enter·Tab 검사는 별도 시나리오로 분리했다. 구현 내부 함수나 CSS 클래스에 맞춰 기대값을 정하지 않았다. 거래 확인 진입에는 기존 공개 주소 `#/review?ids=...`를 사용한다.
+- 총괄이 실행한 **시험 서버 `http://127.0.0.1:8774`**와 backend가 준비한 가짜 시험 계정·합성 사진만 사용했다. 서버 생성·재시작·종료, 사용자 서버 8765·데모 8780·실제 데이터 접근은 하지 않았다.
+- fixture: `C:\Users\hg131\AppData\Local\Temp\moa-f9-6w0fci0m\seeded-assets.json`. `ocr-two`, `ocr-none`, `ocr-failed`, `user-metadata` 4건이다. 이전 실행으로 바뀐 `user-metadata`의 종목 6개를 **시험 데이터임을 제목·메모·태그로 확인한 뒤** fixture의 최초 종목 1개로 복원했다. 메모·태그는 유지했고, 나머지 fixture도 초기값 검사를 통과했다. 새 데이터를 만들었다고 주장하지 않는다.
+- 저장 전·취소 후·합성 실패 후에는 Asset과 거래 목록을 전후 비교했다. 성공 후에는 종목과 기존 OCR 계약에 따른 `analysis.applied`의 종목 출처 해제만 허용했다. 다른 사진 필드·확인 상태·거래 목록은 동일해야 한다.
+- CDP Fetch로 첫 저장은 한국어 500 응답을 합성하고, 재시도 요청은 잠시 보류해 연속 클릭·Enter의 중복 제출을 검사했다. 서버나 앱의 장애 설정을 변경하지 않았다. UI 쓰기 요청은 지정한 합성 사진에 대한 `instruments` 단독 PATCH만 허용하고 나머지는 차단·실패 처리한다.
+- Edge는 동적 CDP 포트와 실행마다 새 임시 프로필을 사용한다. 자신이 시작한 Edge에만 종료를 요청하고 해당 임시 프로필을 정리했다. 최종 보고서의 정리 오류는 없고 실행 종료 후 `moa-f9-edge-*` 임시 폴더가 남지 않은 것도 확인했다. 결과·PNG는 별도 임시 폴더에 보존했다.
+
+### 17.2 실제 최종 결과
+
+**12개 시나리오 통과, 실패 0, 준비 부족 0, 실행 오류 0, 허용 범위 밖 요청 0, 프로세스 종료 코드 0.** 화면 조합별 크기 측정 4건은 시나리오 수와 별개이며 모두 기준을 충족했다. `node --check tests/check_instrument_entry.mjs`도 통과했다. Python 15개 통과는 16절의 사전 검증 결과이며 이번 UI 실행에서 다시 돌리지 않았다. 전체 계약 테스트·Gradle은 실행하지 않았다.
+
+| 시나리오 | 실제 확인 |
+|---|---|
+| `fixture-preflight` | 네 fixture의 인식 상태·초기 종목과 지정된 메모·태그 확인 |
+| `core-detail` | 사진 상세에서 저장 전 무변경·취소 무저장·실패 시 초안 유지·재시도·중복 제출 방지·원래 사진 복귀 |
+| `core-expanded` | 원본 확대에서 위와 같은 핵심 저장·취소·실패 재시도 흐름과 원래 사진 복귀 |
+| `core-review` | 거래 확인에서 위와 같은 핵심 흐름, 같은 사진·확인 URL 및 초점 복귀 |
+| `recognized-chip-entry` | 인식 종목 칩을 실제 클릭해 시트 진입, 선택 종목 이름 표시, 무저장 취소 후 해당 칩으로 초점 복귀 |
+| `metadata-note-draft-kept` | 기존 메타폼에 미저장 메모를 적고 종목을 저장해도 메모 초안 유지, 서버 메모는 변경 없음 |
+| `keyboard-entry-and-tab` | Enter로 진입, Tab 초점이 시트 안에 있음, 닫은 뒤 진입점 초점 복귀 및 서버 무변경 |
+| `sheet-360-light`, `sheet-360-dark` | 종목 없는 사진 입력 시트의 밝게/어둡게 화면, 가로 넘침 없음·44px 조작 대상·16px 입력 |
+| `sheet-390-light`, `sheet-390-dark` | 복수 종목 사진 수정 시트에서 같은 화면·크기 기준 확인 |
+| `failed-ocr-direct-entry` | 인식 실패 사진에서도 직접 입력 가능, 변경을 버리면 서버 무변경 |
+
+세 core 경로 모두 `NAV` 검색 후 로컬 후보 `NAVER`를 선택하고 직접 입력한 종목을 추가했다. 최종 서버 종목 목록에 **접두어 `NAV`는 없고** 선택·직접 입력한 이름만 있었으며 중복 이름도 없었다. UI가 보낸 PATCH 7건 중 3건은 CDP의 합성 실패로 서버에 전달되지 않았고, 성공 4건은 각 core 재시도 3건과 메모 초안 보존 검사 1건이다. 각 core 재시도에서는 요청을 보류한 상태에서 연속 제출을 시도했지만 PATCH는 1건뿐이었다. 취소와 저장 전에는 PATCH가 없었다.
+
+화면 측정은 360px에서 `scrollWidth=360`, 390px에서 `scrollWidth=390`이며 44px 미만 조작 대상·16px 미만 입력은 네 조합 모두 0개였다. PNG 4장을 직접 열어 사진 미리보기·입력/수정·후보·취소/저장 버튼과 밝게/어둡게 차이를 확인했다.
+
+### 17.3 정적 검토와 이전 도구 실패 구분
+
+- `web/asset-instruments.js`의 시트 내부 초안·로컬 후보·저장 중 재진입 차단·`instruments` 단독 PATCH·실패 시 초안 유지 경로를 계약과 대조했다. `web/view-asset.js`, `web/view-review.js`, `web/analysis.js`의 세 진입점·칩·서버 반환값 반영 및 `web/components.js`의 다른 메타폼 초안 보존 연결도 읽었다. 검토 범위에서 앱 결함을 발견하지 못했으며 앱 소스는 고치지 않았다.
+- 최초 실행은 API 로그인 후 SPA를 다시 읽지 않아 로그인 화면에 머물렀고, 초기 Enter 합성도 불완전했다. 도구에서 로그인 후 재로드와 CDP Enter 문자 전송을 보완했다.
+- **`j57d7B`의 core 실패는 앱의 저장 실패가 아니었다.** 당시 PNG에 저장 성공·원래 사진이 보였고 각 경로의 PATCH도 합성 실패 1건+재시도 1건이었다. 기존 `editor(false)`는 닫힘 대기 중에도 열린 dialog 안의 textbox를 필수 조회해 저장 중 비활성 입력/닫힘 경합에서 예외를 냈다. 닫힘 대기는 `instrumentDialog(false)`로 dialog 존재만 검사하고, 실제 입력할 때만 textbox를 찾도록 분리했다. 저장값·무저장·초안 유지·중복 요청 검사는 그대로 유지했다.
+- 포인터 검사로 바꾸면서 화면 전환 중 아직 가려진 요소를 너무 일찍 누르는 도구 문제도 확인했다. 실제 클릭 대상이 포인터 위치에 노출될 때까지 기다리고 SPA 전환 직후 이전 사진을 새 화면으로 오인하지 않도록 대기를 보완했다. 실패하면 즉시 중단·정리하도록 했다. **앱 변경 없이** 최종 `2D9yeT` 실행이 전부 통과했다.
+
+### 17.4 보존한 결과와 미확인 범위
+
+최종 결과 폴더: `C:\Users\hg131\AppData\Local\Temp\moa-f9-ui-results-2D9yeT`.
+
+- 결과: `report.json`
+- 360px: `sheet-360-light.png`, `sheet-360-dark.png`
+- 390px: `sheet-390-light.png`, `sheet-390-dark.png`
+
+재실행 명령은 저장소 루트의 `node tests/check_instrument_entry.mjs <fixture JSON 절대 경로>`다. 검사는 fixture 초기값을 엄격히 확인하며 저장 결과를 남기므로, 다시 실행하려면 backend의 새 합성 fixture를 받거나 승인된 시험 fixture만 초기화해야 한다. 최종 통과 후에는 총괄 지시에 따라 브라우저를 다시 실행하지 않았다.
+
+미확인: 실제 갤럭시·소프트 키보드·화면 낭독기, OCR 미완료 중 결과 갱신과 미저장 입력의 경합, 별도 메타폼에서 이미 편집 중인 종목 초안 및 태그 초안, 항목 제거·계속 편집 선택·기기 뒤로 가기, 일반 움직임 설정의 애니메이션·확대 제스처·스크롤 복원. 네 화면 조합은 `prefers-reduced-motion: reduce`를 켜고 검사했으며 실제 기기 검증이나 전체 접근성 감사로 확대 해석하지 않는다.
