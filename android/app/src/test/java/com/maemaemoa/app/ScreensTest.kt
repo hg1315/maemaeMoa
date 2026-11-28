@@ -135,11 +135,11 @@ class ScreensTest : RoboTestBase() {
         connect(FakeMoaServer.closedOrigin())
         deny(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.POST_NOTIFICATIONS)
         val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
-        idleUntil("앱 목록 안내") { settings.visible(R.id.app_empty) }
         assertEquals(app.getString(R.string.photo_none), settings.text(R.id.photo_status))
         assertTrue(settings.visible(R.id.photo_button))
         assertEquals(app.getString(R.string.photo_allow), settings.text(R.id.photo_button))
-        assertEquals(app.getString(R.string.apps_need_permission), settings.text(R.id.app_empty))
+        assertEquals(app.getString(R.string.apps_selected_count, 0), settings.text(R.id.app_selection_count))
+        assertTrue(settings.visible(R.id.select_apps))
         assertTrue(settings.visible(R.id.notify_section))
         assertEquals(app.getString(R.string.notify_off), settings.text(R.id.notify_status))
         assertTrue(settings.visible(R.id.notify_button))
@@ -166,10 +166,9 @@ class ScreensTest : RoboTestBase() {
         grant(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.POST_NOTIFICATIONS)
         mediaStore()
         val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
-        idleUntil("앱 목록 안내") { settings.visible(R.id.app_empty) }
         assertEquals(app.getString(R.string.photo_full), settings.text(R.id.photo_status))
         assertFalse(settings.visible(R.id.photo_button))
-        assertEquals(app.getString(R.string.apps_empty), settings.text(R.id.app_empty))
+        assertEquals(app.getString(R.string.apps_selected_count, 0), settings.text(R.id.app_selection_count))
         assertEquals(app.getString(R.string.notify_on), settings.text(R.id.notify_status))
     }
 
@@ -184,16 +183,17 @@ class ScreensTest : RoboTestBase() {
         store.add(3, "Screenshot_20261128_091700_카카오톡.jpg", "DCIM/Screenshots/", t + 30, png(3), folder.root)
         store.add(4, "Screenshot_2026-11-28-09-18-00.png", "Pictures/Screenshots/", t + 40, png(4), folder.root)
         store.add(5, "IMG_20261128_091900.jpg", "DCIM/Camera/", t + 50, png(5), folder.root)
-        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        val settings = Robolectric.buildActivity(AppSelectionActivity::class.java).setup().get()
         val list = settings.findViewById<LinearLayout>(R.id.app_list)
         idleUntil("앱 목록") { list.childCount > 0 }
         val boxes = (0 until list.childCount).map { list.getChildAt(it) as CheckBox }
         assertEquals(listOf("M-STOCK · 최근 2장", "카카오톡 · 최근 1장", "앱 이름 없음 · 최근 1장"), boxes.map { it.text.toString() })
         assertTrue("처음에는 아무 앱도 고르지 않았다", boxes.none { it.isChecked })
         boxes[0].performClick()
-        assertEquals(setOf("M-STOCK"), AppSettings(app).selectedApps)
+        assertTrue("적용 전에는 저장하지 않는다", AppSettings(app).selectedApps.isEmpty())
         boxes[2].performClick()
         boxes[0].performClick()
+        settings.findViewById<Button>(R.id.app_apply).performClick()
         assertEquals(setOf(""), AppSettings(app).selectedApps)
     }
 
@@ -252,14 +252,19 @@ class ScreensTest : RoboTestBase() {
         grant(Manifest.permission.READ_MEDIA_IMAGES)
         val store = mediaStore()
         store.add(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", PAIRED_AT / SECOND + 10, png(1), folder.root)
-        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        val settings = Robolectric.buildActivity(AppSelectionActivity::class.java).setup().get()
         val list = settings.findViewById<LinearLayout>(R.id.app_list)
         idleUntil("앱 목록") { list.childCount > 0 }
         val before = System.currentTimeMillis()
         (list.getChildAt(0) as CheckBox).performClick()
+        settings.findViewById<Button>(R.id.app_apply).performClick()
         val pickedAt = AppSettings(app).selection().getValue("M-STOCK")
         assertTrue(pickedAt >= before)
-        (list.getChildAt(0) as CheckBox).performClick()
+        val again = Robolectric.buildActivity(AppSelectionActivity::class.java).setup().get()
+        val againList = again.findViewById<LinearLayout>(R.id.app_list)
+        idleUntil("앱 목록 다시 열기") { againList.childCount > 0 }
+        (againList.getChildAt(0) as CheckBox).performClick()
+        again.findViewById<Button>(R.id.app_apply).performClick()
         assertTrue(AppSettings(app).selection().isEmpty())
     }
 }

@@ -79,6 +79,7 @@ class SettingsActivity : ComponentActivity() {
             }
         }
         findViewById<Button>(R.id.photo_button).setOnClickListener { askPhotoAccess() }
+        findViewById<Button>(R.id.select_apps).setOnClickListener { startActivity(Intent(this, AppSelectionActivity::class.java)) }
         findViewById<Button>(R.id.notify_button).setOnClickListener { askNotificationAccess() }
         findViewById<Button>(R.id.upload_now).setOnClickListener {
             // 다시 시도를 기다리던 사진도 지금 올린다(대기열은 작업만 고치므로 요청만 남긴다).
@@ -250,33 +251,7 @@ class SettingsActivity : ComponentActivity() {
 
     /** 최근 스크린샷에서 앱 이름을 모아 고르게 한다. */
     private fun loadApps() {
-        val list = findViewById<LinearLayout>(R.id.app_list)
-        val empty = findViewById<TextView>(R.id.app_empty)
-        val access = MediaScanner.access(this)
-        val selected = settings.selectedApps
-        executor.execute {
-            val recent = if (access == PhotoAccess.FULL) MediaScanner.recentScreenshots(this, RECENT_LIMIT) else emptyList()
-            val choices = AppChoices.from(recent, selected)
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                list.removeAllViews()
-                choices.forEach { list.addView(choiceView(it)) }
-                empty.setText(if (access == PhotoAccess.FULL) R.string.apps_empty else R.string.apps_need_permission)
-                empty.visibility = if (choices.isEmpty()) View.VISIBLE else View.GONE
-            }
-        }
-    }
-
-    private fun choiceView(choice: AppChoice): View = CheckBox(this).apply {
-        val name = if (choice.key == UploadPolicy.NO_APP) getString(R.string.apps_no_name) else choice.key
-        text = if (choice.count > 0) getString(R.string.apps_choice, name, choice.count) else name
-        isChecked = choice.selected
-        minHeight = resources.getDimensionPixelSize(R.dimen.touch_target)
-        setOnCheckedChangeListener { _, checked ->
-            // 고른 시각을 남긴다: 고르기 전에 찍은 그 앱의 스샷은 자동으로 올리지 않는다(지난 스샷 올리기로만).
-            settings.setAppSelected(choice.key, checked, System.currentTimeMillis())
-            refreshDiagnostics()
-        }
+        findViewById<TextView>(R.id.app_selection_count).text = getString(R.string.apps_selected_count, settings.selectedApps.size)
     }
 
     private fun confirmBacklog() {

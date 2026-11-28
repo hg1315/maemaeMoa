@@ -56,6 +56,12 @@
     <string name="wifi_only">Wi-Fi에서만 올리기</string>
 
     <string name="section_apps">올릴 앱</string>
+    <string name="apps_select">올릴 앱 선택</string>
+    <string name="apps_selected_count">선택한 앱 %1$d개</string>
+    <string name="apps_search">앱 이름 검색</string>
+    <string name="apps_search_empty">검색한 앱이 없습니다.</string>
+    <string name="apps_apply">적용</string>
+    <string name="apps_save_failed">선택을 저장하지 못했습니다. 다시 시도해 주세요.</string>
     <string name="apps_help">고른 앱에서 찍은 스크린샷만 올립니다. 처음에는 아무것도 고르지 않아 아무것도 올리지 않습니다. 카메라·다운로드 사진은 어떤 경우에도 올리지 않습니다.</string>
     <string name="apps_empty">최근 스크린샷이 없습니다. 증권 앱 화면을 한 번 찍으면 여기에 앱 이름이 보입니다.</string>
     <string name="apps_need_permission">사진 권한을 허용하면 최근 스크린샷에서 찾은 앱 이름이 보입니다.</string>
