@@ -159,6 +159,23 @@ def _looks_like_row(rest: list[str], side_found: bool) -> bool:
     return side_found or sum(1 for token in rest if any(ch.isdigit() for ch in token)) >= 2
 
 
+def _first_row(lines: list[str]) -> tuple[int | None, tuple[str, ...] | None]:
+    """(거래 행을 읽기 시작할 줄, 열 순서).
+
+    날짜로 시작하는 줄 가운데, 그 앞에서 열 머리글(단가·수량·금액)을 찾을 수 있는 첫 줄부터 읽는다.
+    휴대폰 원본 스크린샷에는 머리글 위에 조회기간("2025.11.28 ~ 2026.11.28")처럼 날짜로 시작하는 줄이 있어,
+    그 줄을 첫 행으로 잡으면 머리글을 못 찾아 모든 행을 버리게 된다. 머리글이 어디에도 없으면 예전처럼
+    첫 날짜 줄부터 읽고 열 순서는 None이다(행은 만들지 않고 skipped로 센다)."""
+    starts = [index for index, line in enumerate(lines) if _ROW_DATE.match(line)]
+    if not starts:
+        return None, None
+    for index in starts:
+        order = _column_order(lines[:index])
+        if order is not None:
+            return index, order
+    return starts[0], None
+
+
 def read_trades(
     text: str,
     upload_date: date,
@@ -169,10 +186,9 @@ def read_trades(
 ) -> ReadRows:
     """거래 후보와 만들지 못한 행 수. 각 후보의 row_key는 같은 사진을 다시 읽어도 같은 행을 가리키는 키다."""
     lines = [line.strip() for line in text.split("\n") if line.strip()]
-    first_row = next((i for i, line in enumerate(lines) if _ROW_DATE.match(line)), None)
+    first_row, order = _first_row(lines)
     if first_row is None:
         return ReadRows([], 0)
-    order = _column_order(lines[:first_row])
     # 화면에 종목이 하나만 보이면(종목별 체결 화면) 그 종목, 여럿이거나 없으면 행 안에서 찾고 없으면 null.
     screen_instrument = screen_instruments[0] if len(screen_instruments) == 1 else None
 
