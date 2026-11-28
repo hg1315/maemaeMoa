@@ -16,6 +16,7 @@ TRADE_KEYS = {
     "id", "asset_id", "date", "instrument", "side", "quantity", "price", "amount", "realized_pnl",
     "status", "source", "note", "created_at", "updated_at",
 }
+SAME_TRADE_KEYS = {"asset_ids", "conflict_with"}
 DASHBOARD_KEYS = {"range", "totals", "by_month", "by_date", "by_instrument", "recent", "assets"}
 TOTALS_KEYS = {
     "trades", "buy_count", "sell_count", "instruments", "buy_amount", "sell_amount", "realized_pnl",
@@ -26,6 +27,11 @@ INSTRUMENT_KEYS = {
     "name", "trades", "buy_quantity", "buy_amount", "sell_quantity", "sell_amount", "realized_pnl", "last_date",
 }
 LIMIT = 10**13  # 각 숫자의 절댓값은 이보다 작아야 한다
+
+
+def totals_of(expected):
+    """기대 totals. 같은 거래 기능이 들어오면 conflicts(conflict_with가 있는 거래 수)가 붙는다. 여기 거래는 모두 0이다."""
+    return {**expected, "conflicts": 0} if has_feature("same_trade") else expected
 
 
 class LedgerCase(MoaTestCase):
@@ -55,11 +61,24 @@ class LedgerCase(MoaTestCase):
     def assert_trade_shape(self, trade):
         # "통계·보유·내보내기 › Trade 추가 필드": tags. 그 기능이 들어오면 모든 Trade에 있어야 한다.
         expected = TRADE_KEYS | {"tags"} if has_feature("trade_tags") else TRADE_KEYS
+        # "같은 거래를 두 번 세지 않기": 읽기 전용 asset_ids(근거 캡처 전부, 첫 번째가 asset_id)와 conflict_with
+        if has_feature("same_trade"):
+            expected = expected | SAME_TRADE_KEYS
         self.assertEqual(set(trade), expected)
         if "tags" in expected:
             self.assertIsInstance(trade["tags"], list)
             for tag in trade["tags"]:
                 self.assertIsInstance(tag, str)
+        if "asset_ids" in expected:
+            evidence = trade["asset_ids"]
+            self.assertIsInstance(evidence, list)
+            for asset_id in evidence:
+                uuid.UUID(asset_id)
+            self.assertEqual(len(evidence), len(set(evidence)), "근거 캡처가 겹칩니다")
+            self.assertEqual(trade["asset_id"], evidence[0] if evidence else None, "asset_id는 asset_ids의 첫 번째")
+            if trade["conflict_with"] is not None:
+                uuid.UUID(trade["conflict_with"])
+                self.assertNotEqual(trade["conflict_with"], trade["id"])
         uuid.UUID(trade["id"])
         self.assertRegex(trade["date"], r"^\d{4}-\d{2}-\d{2}$")
         self.assertIn(trade["side"], ("buy", "sell"))
@@ -75,7 +94,11 @@ class LedgerCase(MoaTestCase):
     def assert_dashboard_shape(self, body):
         self.assertEqual(set(body), DASHBOARD_KEYS)
         self.assertEqual(set(body["range"]), {"from", "to", "first_date", "last_date"})
-        self.assertEqual(set(body["totals"]), TOTALS_KEYS)
+        totals_keys = TOTALS_KEYS | {"conflicts"} if has_feature("same_trade") else TOTALS_KEYS
+        self.assertEqual(set(body["totals"]), totals_keys)
+        if "conflicts" in totals_keys:
+            self.assertIs(type(body["totals"]["conflicts"]), int)
+            self.assertGreaterEqual(body["totals"]["conflicts"], 0)
         for row in body["by_month"]:
             self.assertEqual(set(row), PERIOD_KEYS | {"month"})
         for row in body["by_date"]:
@@ -404,8 +427,8 @@ class DashboardEmptyTests(LedgerCase):
         self.assertEqual(body["range"], {"from": None, "to": None, "first_date": None, "last_date": None})
         self.assertEqual(
             body["totals"],
-            {"trades": 0, "buy_count": 0, "sell_count": 0, "instruments": 0, "buy_amount": None,
-             "sell_amount": None, "realized_pnl": None, "unconfirmed": 0, "missing_amount": 0, "missing_pnl": 0},
+            totals_of({"trades": 0, "buy_count": 0, "sell_count": 0, "instruments": 0, "buy_amount": None,
+             "sell_amount": None, "realized_pnl": None, "unconfirmed": 0, "missing_amount": 0, "missing_pnl": 0}),
         )
         for key in ("by_month", "by_date", "by_instrument", "recent"):
             self.assertEqual(body[key], [], key)
@@ -450,8 +473,8 @@ class DashboardTests(LedgerCase):
         self.assertEqual(body["range"], {"from": None, "to": None, "first_date": "2026-01-31", "last_date": "2026-03-01"})
         self.assertEqual(
             body["totals"],
-            {"trades": 6, "buy_count": 3, "sell_count": 3, "instruments": 2, "buy_amount": 200, "sell_amount": 670,
-             "realized_pnl": 20, "unconfirmed": 1, "missing_amount": 1, "missing_pnl": 1},
+            totals_of({"trades": 6, "buy_count": 3, "sell_count": 3, "instruments": 2, "buy_amount": 200, "sell_amount": 670,
+             "realized_pnl": 20, "unconfirmed": 1, "missing_amount": 1, "missing_pnl": 1}),
         )
 
     def test_by_month_and_by_date(self):
@@ -491,8 +514,8 @@ class DashboardTests(LedgerCase):
         totals = body["totals"]
         self.assertEqual(
             totals,
-            {"trades": 5, "buy_count": 2, "sell_count": 3, "instruments": 2, "buy_amount": 200, "sell_amount": 670,
-             "realized_pnl": 20, "unconfirmed": 1, "missing_amount": 0, "missing_pnl": 1},
+            totals_of({"trades": 5, "buy_count": 2, "sell_count": 3, "instruments": 2, "buy_amount": 200, "sell_amount": 670,
+             "realized_pnl": 20, "unconfirmed": 1, "missing_amount": 0, "missing_pnl": 1}),
         )
         self.assertEqual(body["by_month"][1],
                          {"month": "2026-02", "trades": 2, "buy_amount": None, "sell_amount": 650, "realized_pnl": 20})
@@ -505,8 +528,8 @@ class DashboardTests(LedgerCase):
                          {"from": "2026-02-01", "to": "2026-02-15", "first_date": "2026-01-31", "last_date": "2026-03-01"})
         self.assertEqual(
             body["totals"],
-            {"trades": 3, "buy_count": 1, "sell_count": 2, "instruments": 2, "buy_amount": None, "sell_amount": 650,
-             "realized_pnl": 20, "unconfirmed": 1, "missing_amount": 1, "missing_pnl": 0},
+            totals_of({"trades": 3, "buy_count": 1, "sell_count": 2, "instruments": 2, "buy_amount": None, "sell_amount": 650,
+             "realized_pnl": 20, "unconfirmed": 1, "missing_amount": 1, "missing_pnl": 0}),
         )
         self.assertEqual([row["date"] for row in body["by_date"]], ["2026-02-01", "2026-02-15"])
         self.assertEqual([t["id"] for t in body["recent"]], [t["id"] for t in (self.t4, self.t3, self.t2)])

@@ -73,6 +73,8 @@ AUTO_FIELDS = ("dates", "instruments", "kind", "side", "text")
 SUGGESTED_KEYS = {"kind", "side", "dates", "date_candidates", "instruments", "text"}
 # "자동 인식으로 거래 만들기"(B4)가 들어오면 suggested에 trades가, applied에 "trades"가 더해진다.
 TRADE_SUGGESTION_KEY = "trades"
+# 구현(L7)이 내는데 계약에 없는 제안값 키. 계약에 들어오거나 구현에서 빠지면 지운다(review.md 14절 C-9).
+UNDECIDED_SUGGESTED_KEYS = ("updated_trades",)
 EDITABLE_KEYS = ("title", "dates", "instruments", "tags", "kind", "side", "status", "note", "text")
 KINDS = ("trade", "holdings", "profit", "memo", "other")
 SIDES = ("buy", "sell", "both", "none")
@@ -434,6 +436,7 @@ FEATURES = {
     "collection_edit": "내 모음 이름 바꾸기·지우기(B6)가 main에 없다: POST /api/collections/rename·delete",
     "trade_rows": "체결 내역 거래 행 인식(B4)이 main에 없다",
     "auto_trade_tombstone": "사용자가 지운 자동 거래를 다시 만들지 않는 규칙(계약 68037aa)이 main에 아직 없다",
+    "same_trade": "같은 거래를 두 번 세지 않기(L7)가 main에 없다: Trade.asset_ids·conflict_with, POST /api/trades/{id}/merge",
 }
 
 # 체결 내역 화면처럼 보이는 인식 글자(지어낸 숫자). 단가 × 수량 = 금액, 매도 수익률 = 50 ÷ (400 − 50) = 14.29%.
@@ -507,6 +510,11 @@ def _probe_features():
             trade = client.post("/api/trades", json={"date": "2026-01-02", "side": "buy"})
             if trade.status_code == 200 and "tags" in trade.json():
                 found.add("trade_tags")
+            # 같은 거래를 두 번 세지 않기: Trade의 읽기 전용 asset_ids와 합치기 경로가 함께 있어야 한다.
+            merge_route = any(method == "POST" and re.fullmatch(r"/api/trades/\{\w+\}/merge", path or "")
+                              for method, path in routes)
+            if trade.status_code == 200 and "asset_ids" in trade.json() and merge_route:
+                found.add("same_trade")
             invalid = client.post("/api/trades", json={"date": "2026-01-02", "side": "buy", "quantity": 0})
             if invalid.status_code == 422 and "field" in invalid.json():
                 found.add("trade_error_field")
@@ -573,12 +581,20 @@ def detected_features():
 _TRADE_PATH = re.compile(r"/api/trades(/[0-9A-Za-z-]+)?")
 
 
+_TRADE_MERGE_PATH = re.compile(r"/api/trades/[0-9A-Za-z-]+/merge")
+
+
 def _is_trade_validation(response):
-    """POST /api/trades·PATCH /api/trades/{id}의 422(일괄 확인·통계·태그·가져오기는 아니다)."""
+    """POST /api/trades·PATCH /api/trades/{id}·POST /api/trades/{id}/merge의 422(일괄 확인·통계·태그·가져오기는 아니다).
+
+    합치기의 422(into 검증)도 거래 검증 오류로 본다(A79: 계약은 "거래 검증 오류(422)"에 field를 둔다).
+    """
     request = response.request
     path = request.url.path
     if response.status_code != 422 or request.method not in ("POST", "PATCH"):
         return False
+    if request.method == "POST" and _TRADE_MERGE_PATH.fullmatch(path):
+        return True
     if not _TRADE_PATH.fullmatch(path) or path.rsplit("/", 1)[-1] in ("confirm", "stats", "tags"):
         return False
     return (request.method == "POST") == (path == "/api/trades")
@@ -901,10 +917,20 @@ class MoaTestCase(unittest.TestCase):
         suggested = analysis["suggested"]
         if suggested is not None:
             self.assertIsInstance(suggested, dict)
-            extra = {TRADE_SUGGESTION_KEY, "skipped_rows"}
-            self.assertEqual(set(suggested) - extra, SUGGESTED_KEYS, "제안값에 계약에 없는 항목(수량·금액 등)")
+            extra = {TRADE_SUGGESTION_KEY, "skipped_rows", "matched_rows"}
+            # 계약 밖의 키로 Lead 결정을 기다리는 것. 모든 모양 검사가 줄줄이 깨지지 않게 여기서는 빼고,
+            # 계약에 있는 키만 오는지는 전용 테스트(test_same_trade.SuggestedKeyTests)가 따로 실패로 남긴다.
+            undecided = set(UNDECIDED_SUGGESTED_KEYS)
+            self.assertEqual(set(suggested) - extra - undecided, SUGGESTED_KEYS, "제안값에 계약에 없는 항목(수량·금액 등)")
             if TRADE_SUGGESTION_KEY in suggested:
                 self.assertIsInstance(suggested[TRADE_SUGGESTION_KEY], list, "suggested.trades는 배열")
+            if has_feature("same_trade"):
+                # 계약 "같은 거래를 두 번 세지 않기": 이미 있는 거래와 같아서 새로 만들지 않은 행 수(정수)
+                self.assertIn("matched_rows", suggested)
+                self.assertIs(type(suggested["matched_rows"]), int)
+                self.assertGreaterEqual(suggested["matched_rows"], 0)
+            else:
+                self.assertNotIn("matched_rows", suggested)
             if has_feature("skipped_rows"):
                 # 계약 68037aa: 만들지 못한 행 수, 정수, 없으면 0
                 self.assertIn("skipped_rows", suggested)
