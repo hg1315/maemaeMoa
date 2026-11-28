@@ -4,7 +4,7 @@
 
 ## 역할과 소유
 
-- 프런트 `codex-frontend`, `work/codex-mobile`: `web/`. 파일 메타데이터 전달, 전체 인식 칩, 종목/태그에서 거래 입력, 일·월·년 종합과 월 초록 음영, 날짜 카드 통일, 최근 검색어 5개, 시작/종료일 잘림 수정, Android 단일 헤더 연결을 구현한다.
+- 프런트 `codex-frontend`, `work/codex-mobile`: `web/`. 파일 메타데이터 전달, 전체 인식 칩, 종목/태그에서 거래 입력, 기존 종목 드롭다운, 일·월·년 종합과 월 초록 음영, 날짜 카드 통일, 최근 검색어 5개, 시작/종료일 잘림 수정, Android 단일 헤더 연결을 구현한다.
 - 백엔드 `codex-backend`, `work/codex-server`: `app/` 중 원장 파일 제외, `android/`. 사진 날짜 기본값·사용자 수정 보호, 서버 주소 미리 채우기, 단일 네이티브 제목줄, 사진 권한 확인, 올릴 앱 별도 페이지를 구현한다. 새 의존성은 필요 없다. `zeroconf`·NSD·자동 서버 검색은 구현하지 않는다.
 - 원장 `codex-ledger`, `work/codex-ledger`: `app/ledger.py`, 신규 `app/ledger_calendar.py`. 기록 있는 달 API와 일·월·년 종합을 위한 `/api/calendar/overview`를 등록한다. 일반 `app/main.py`·`library.py`는 수정하지 않는다.
 - 검증 `codex-reviewer`, `work/codex-review`: `tests/`, `docs/review.md`. 구현을 보지 않고 계약 테스트를 준비하고 변경된 기존 기대값을 계약에 맞춘다. 브라우저·전체 테스트는 총괄이 별도 배정한다.
