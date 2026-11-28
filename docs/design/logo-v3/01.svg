@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="매매모아">
+  <!-- 01 그릇: 고리가 오른쪽 아래로 갈수록 두꺼워져 그릇 바닥처럼 무게가 모인다. 고리가 네모 위 -->
+  <rect width="512" height="512" rx="116" fill="#2b5cf6"/>
+  <mask id="gap"><rect width="512" height="512" fill="#fff"/><path fill="#000" fill-rule="evenodd" d="M117,256a139,139 0 1,0 278,0a139,139 0 1,0 -278,0zM172.858,241.858a69,69 0 1,0 138,0a69,69 0 1,0 -138,0z"/></mask>
+  <g fill="#ffffff" mask="url(#gap)"><rect x="96" y="96" width="130" height="130" rx="26"/><rect x="286" y="96" width="130" height="130" rx="26"/><rect x="96" y="286" width="130" height="130" rx="26"/></g>
+  <path fill="#ffc83d" fill-rule="evenodd" d="M128,256a128,128 0 1,0 256,0a128,128 0 1,0 -256,0zM161.858,241.858a80,80 0 1,0 160,0a80,80 0 1,0 -160,0z"/>
+</svg>

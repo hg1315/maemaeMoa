@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="매매모아">
+  <!-- 05 바구니 모서리: 고리의 오른쪽 아래가 둥근 네모 모서리가 되어 빈 칸이 바구니 바닥처럼 받는다. 고리가 네모 위 -->
+  <rect width="512" height="512" rx="116" fill="#2b5cf6"/>
+  <mask id="gap"><rect width="512" height="512" fill="#fff"/><path d="M368,256L368,322A46,46 0 0,1 322,368L256,368A112,112 0 1,1 368,256Z" fill="none" stroke="#000" stroke-width="54" stroke-linejoin="round"/></mask>
+  <g fill="#ffffff" mask="url(#gap)"><rect x="96" y="96" width="130" height="130" rx="26"/><rect x="286" y="96" width="130" height="130" rx="26"/><rect x="96" y="286" width="130" height="130" rx="26"/></g>
+  <path d="M368,256L368,322A46,46 0 0,1 322,368L256,368A112,112 0 1,1 368,256Z" fill="none" stroke="#ffc83d" stroke-width="32" stroke-linejoin="round"/>
+</svg>
