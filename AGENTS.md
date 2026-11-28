@@ -76,6 +76,23 @@ $env:JAVA_HOME = "$env:USERPROFILE\.jdks\jbr-21.0.11"
 
 담당마다 저장소 옆의 `<저장소이름>-worktrees/` 폴더 아래 자기 worktree(`mobile`, `server`, `review`, `ledger`, `nas`)에서 일한다. worktree의 `.venv`는 메인 저장소 가상환경으로 연결돼 있다.
 
+### Codex 팀 (2026-11-28 사용자 지시)
+
+Herdr의 `매매모아 codex` 탭에 아래 담당을 새로 구성했다. 총괄은 현재 대화를 이어가는 `codex-lead`다. 위 표는 기존 Claude 팀의 브랜치이며, 새 담당은 아래 브랜치와 작업 폴더를 사용한다. 파일 소유와 계약·검증 규칙은 위와 같다.
+
+| 이름 | 역할 | 브랜치 | 작업 폴더(저장소 옆 `maemae-moa-codex-worktrees/` 아래) |
+|---|---|---|---|
+| `codex-frontend` | 프런트 | `work/codex-mobile` | `mobile/` |
+| `codex-backend` | 백엔드·갤럭시 앱 | `work/codex-server` | `server/` |
+| `codex-reviewer` | 독립 검증 | `work/codex-review` | `review/` |
+| `codex-ledger` | 원장·통계·디자인 | `work/codex-ledger` | `ledger/` |
+
+- 기존 Claude 프런트의 진행 중인 작업은 마무리하도록 두고, 총괄이 완료 커밋을 확인한 후 Codex 팀에 인계한다. 기존 worktree의 미커밋 변경을 덮어쓰거나 같은 작업을 중복 구현하지 않는다.
+- 새 담당은 읽기 전용 인수인계를 마쳤으며 총괄의 다음 지시까지 대기한다. NAS 담당은 설계까지만 유지한다.
+- Team Graph는 `tools/team_graph.ps1 -Team Auto`로 실행한다. `.team/codex-graph-handoff.json`이 `pending`이면 기존 프런트가 새 커밋을 만들고 작업 폴더가 깨끗해지며 에이전트가 대기·완료 상태가 된 뒤 새 담당으로 전환한다.
+- 기존 `.team/graph_worktime.json`의 누적 시간과 역할별 활동 이력을 그대로 이어 쓴다. 전환 전 백업은 `.team/*before-codex.json`이다. 진행 단계·기존 커밋 이력도 유지한다.
+- 패널·세션 연결 정보와 초기 지시는 Git 밖의 `.team/codex-team.json`, `.team/codex-team.md`에 있다. 새 담당의 무거운 검증 작업도 총괄이 순서를 배정한다.
+
 ## 일하는 순서
 
 1. **계약**: 총괄이 `docs/api-contract.md`를 먼저 고친다(사용자 결정은 계약에 날짜와 함께 적는다).

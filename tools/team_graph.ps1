@@ -1,4 +1,4 @@
-# Live team graph for the Maemae Moa Claude team. Run inside a Herdr pane.
+# Live team graph for the Maemae Moa team. Run inside a Herdr pane.
 # Source is ASCII-only on purpose: Windows PowerShell 5.1 misreads UTF-8 files without a BOM.
 # Display text lives in team_graph.labels.json (UTF-8); without that file the English defaults below are used.
 param(
@@ -9,6 +9,8 @@ param(
     [int]$HistoryMinutes = 30,
     [int]$Width = 0,
     [int]$Height = 0,
+    [ValidateSet('Auto', 'Claude', 'Codex')]
+    [string]$Team = 'Auto',
     [switch]$Once,
     [switch]$Plain
 )
@@ -16,6 +18,10 @@ param(
 $ErrorActionPreference = 'Continue'
 $repoDir = Split-Path -Parent $PSScriptRoot
 $worktreeDir = Join-Path (Split-Path -Parent $repoDir) ((Split-Path -Leaf $repoDir) + '-worktrees')
+$claudeWorktreeDir = $worktreeDir
+$codexWorktreeDir = Join-Path (Split-Path -Parent $repoDir) (((Split-Path -Leaf $repoDir) -replace '-claude$', '') + '-codex-worktrees')
+$handoffFile = Join-Path $repoDir '.team\codex-graph-handoff.json'
+$script:ActiveTeam = 'Claude'
 $progressFile = Join-Path $repoDir '.team\progress.json'
 $labelFile = Join-Path $PSScriptRoot 'team_graph.labels.json'
 $historyFile = Join-Path $repoDir '.team\graph_history.json'
@@ -58,11 +64,16 @@ $roles = @(
     @{ Key = 'REVIEW'; Name = 'claude-reviewer'; Dir = 'review'; Branch = 'work/review'; Metric = 'tests'; Color = $col.Review }
     @{ Key = 'LEDGER'; Name = 'claude-ledger';   Dir = 'ledger'; Branch = 'work/ledger'; Metric = 'ledger'; Color = $col.Nas }
 )
+foreach ($role in $roles) {
+    # Keep the same history row across the handoff; only the live agent name changes.
+    $role.HistoryKey = $role.Name
+    $role.Suffix = $role.Name -replace '^claude-', ''
+}
 
 # ---------- labels ----------
 
 $L = @{
-    title = 'MAEMAE MOA'; team = 'CLAUDE TEAM'; lead = 'LEAD'
+    title = 'MAEMAE MOA'; team = 'CLAUDE TEAM'; codexTeam = 'CODEX TEAM'; lead = 'LEAD'
     roles = @{ FRONT = 'FRONT'; BACK = 'BACK'; REVIEW = 'REVIEW'; NAS = 'NAS'; LEDGER = 'LEDGER' }
     refs = @{ main = 'main'; mobile = 'mobile'; server = 'server'; review = 'review'; nas = 'nas'; ledger = 'ledger' }
     status = @{ working = 'working'; idle = 'idle'; done = 'done'; blocked = 'BLOCKED'; offline = 'offline'; unknown = 'unknown' }
@@ -345,6 +356,49 @@ function Update-WorkTime {
 
 # ---------- data ----------
 
+function Update-TeamSelection($agents) {
+    $selected = $Team
+    if ($selected -eq 'Auto') {
+        $selected = 'Claude'
+        if (Test-Path -LiteralPath $handoffFile) {
+            try {
+                $handoff = Get-Content -LiteralPath $handoffFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($handoff.state -eq 'codex') { $selected = 'Codex' }
+                elseif ($handoff.state -eq 'pending') {
+                    $previous = @($agents | Where-Object { $_.name -eq 'claude-frontend' })
+                    $next = @($agents | Where-Object { $_.name -in @('codex-frontend', 'codex-backend', 'codex-reviewer', 'codex-ledger') })
+                    if ($previous.Count -eq 1 -and $previous[0].agent_status -in @('idle', 'done') -and $next.Count -eq 4) {
+                        $previousDir = Join-Path $claudeWorktreeDir 'mobile'
+                        $head = & git -C $previousDir rev-parse HEAD 2>$null
+                        $headOk = ($LASTEXITCODE -eq 0 -and $head -and $head -ne $handoff.frontendBaseline)
+                        $dirty = @(& git -C $previousDir status --porcelain --untracked-files=all 2>$null)
+                        $clean = ($LASTEXITCODE -eq 0 -and $dirty.Count -eq 0)
+                        if ($headOk -and $clean) {
+                            $selected = 'Codex'
+                            if ($live) {
+                                $handoff.state = 'codex'
+                                $handoff | Add-Member -NotePropertyName completedAt -NotePropertyValue (Get-Date).ToString('s') -Force
+                                $handoff | Add-Member -NotePropertyName frontendCommit -NotePropertyValue ([string]$head) -Force
+                                [IO.File]::WriteAllText($handoffFile, ($handoff | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding $false))
+                                Save-WorkTime
+                                Save-ActivityLog
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+    }
+    if ($selected -eq $script:ActiveTeam) { return }
+    $script:ActiveTeam = $selected
+    if ($selected -eq 'Codex') {
+        $L.team = $L.codexTeam
+        $script:worktreeDir = $codexWorktreeDir
+        foreach ($role in $roles) { $role.Name = 'codex-' + $role.Suffix; $role.Branch = 'work/codex-' + $role.Dir }
+    }
+}
+
 function Update-Agents {
     $list = $null
     try {
@@ -353,6 +407,7 @@ function Update-Agents {
         $script:HerdrOk = $true
     }
     catch { $script:HerdrOk = $false; return }
+    Update-TeamSelection $list
     $map = @{}
     foreach ($a in $list) {
         if ($a.name) { $map[[string]$a.name] = $a }
@@ -415,10 +470,10 @@ function Read-ActivityLog {
 function Update-History {
     $minute = Get-NowMinute
     foreach ($role in $roles) {
-        $k = $role.Name
+        $k = $role.HistoryKey
         if (-not $script:History.ContainsKey($k)) { $script:History[$k] = @{} }
         $log = $script:History[$k]
-        $st = Get-StatusOf $k
+        $st = Get-StatusOf $role.Name
         if (-not $log.ContainsKey($minute) -or (Get-StatusRank $st) -gt (Get-StatusRank ([string]$log[$minute]))) { $log[$minute] = $st }
         foreach ($old in @($log.Keys | Where-Object { $_ -le ($minute - $HistoryMinutes) })) { $log.Remove($old) }
     }
@@ -488,7 +543,7 @@ function Update-Git {
     foreach ($line in $log) {
         $parts = ([string]$line).Split([char]9, 4)
         if ($parts.Count -lt 4) { continue }
-        $ref = $parts[2] -replace '^refs/heads/', '' -replace '^work/', ''
+        $ref = $parts[2] -replace '^refs/heads/', '' -replace '^work/', '' -replace '^codex-', ''
         if ($onMain.ContainsKey($parts[0])) { $ref = 'main' }
         $rows.Add(@{ Hash = $parts[0].Substring(0, 7); Time = [long]$parts[1]; Ref = $ref; Subject = $parts[3] })
     }
@@ -557,7 +612,9 @@ function Draw-Scene {
     $leadStyle = Get-StatusStyle $leadStatus
     Put-Box 3 $lx $lw 4 $col.Lead
     Put 4 ($lx + 2) $L.lead ($Bold + $col.Lead)
-    Put 4 ($lx + 3 + (Get-TextWidth $L.lead)) 'claude' $col.Gray
+    $leadAgent = 'codex'
+    if ($script:Agents.ContainsKey('__lead')) { $leadAgent = [string]$script:Agents['__lead'].agent }
+    Put 4 ($lx + 3 + (Get-TextWidth $L.lead)) $leadAgent $col.Gray
     PutRight 4 ($lx + $lw - 3) $LeadPane $col.Dim
     Put 5 ($lx + 2) $leadStyle.Icon $leadStyle.Color
     Put 5 ($lx + 4) $leadStyle.Word $leadStyle.Color
@@ -648,7 +705,7 @@ function Draw-Scene {
         $ry = $ty + 1 + $i
         Put $ry 1 (Fit $role.Label $labelW) ($Bold + $role.Color)
         $log = $null
-        if ($script:History.ContainsKey($role.Name)) { $log = $script:History[$role.Name] }
+        if ($script:History.ContainsKey($role.HistoryKey)) { $log = $script:History[$role.HistoryKey] }
         $worked = 0
         for ($k = 0; $k -lt $cells; $k++) {
             [long]$mk = $nowMinute - ($cells - 1) + $k

@@ -1,6 +1,7 @@
 {
   "title": "매매모아",
   "team": "Claude 팀",
+  "codexTeam": "Codex 팀",
   "lead": "총괄",
   "roles": {
     "FRONT": "프런트",
