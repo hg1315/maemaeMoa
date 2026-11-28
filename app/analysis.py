@@ -335,7 +335,12 @@ class Analyzer:
             suggested["trades"] = [{key: value for key, value in row.items() if key != "row_key"} for row in rows]
             # 거래 행으로 보이는데 숫자가 서로 맞지 않아 만들지 못한 행 수. 화면이 직접 입력을 권한다.
             suggested["skipped_rows"] = read.skipped
-            if auto_trades.apply(connection, job.seq, job.asset_id, rows):
+            # 같은 거래를 두 번 세지 않는다(계약): 이미 있는 거래와 같아 새로 만들지 않은 행 수와,
+            # 더 나중 캡처라 값을 바꾼 거래(무엇에서 무엇으로). 금액은 응답에만 있고 로그에 남기지 않는다.
+            outcome = auto_trades.apply(connection, job.seq, job.asset_id, rows)
+            suggested["matched_rows"] = outcome.matched
+            suggested["updated_trades"] = outcome.updated
+            if outcome.applied:
                 applied.append("trades")
             connection.execute(
                 "UPDATE asset_analysis SET state = 'done', engine = ?, analyzed_at = ?, error = NULL, "
