@@ -113,7 +113,7 @@ class ScreensTest : RoboTestBase() {
         pair.findViewById<EditText>(R.id.password).setText("wrong passphrase")
         pair.findViewById<Button>(R.id.connect).performClick()
         idleUntil("오류 표시") { pair.visible(R.id.error) }
-        assertEquals("아이디 또는 비밀번호가 올바르지 않습니다.", pair.text(R.id.error))
+        assertEquals(com.maemaemoa.app.core.PairErrors.WRONG_LOGIN, pair.text(R.id.error).lines().first())
         assertEquals("", pair.text(R.id.password))
         assertTrue(pair.findViewById<Button>(R.id.connect).isEnabled)
         assertNull(ConnectionStore(app).load())
@@ -127,7 +127,7 @@ class ScreensTest : RoboTestBase() {
         pair.findViewById<EditText>(R.id.password).setText("passphrase")
         pair.findViewById<Button>(R.id.connect).performClick()
         idleUntil("오류 표시") { pair.visible(R.id.error) }
-        assertEquals(app.getString(R.string.error_network), pair.text(R.id.error))
+        assertEquals(com.maemaemoa.app.core.PairErrors.UNREACHABLE, pair.text(R.id.error).lines().first())
     }
 
     @Test

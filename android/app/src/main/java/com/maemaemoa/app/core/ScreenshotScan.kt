@@ -11,6 +11,9 @@ data class ScanPosition(val addedSeconds: Long, val mediaId: Long) {
     }
 }
 
+/** 스캔 결과: 다음 시작점(초)과 본 것의 집계. */
+data class ScanResult(val scannedUntilSeconds: Long, val stats: ScanStats)
+
 /**
  * 스크린샷 폴더 후보를 쪽(page) 단위로 끝까지 훑는다. 안드로이드 API와 떨어진 순수 코드다.
  *
@@ -42,14 +45,51 @@ class ScreenshotScan(
      * 새 스크린샷을 대기열에 넣고 다음 시작점(초)을 돌려준다. 시작점보다 [SLACK_SECONDS] 앞부터 다시 본다
      * (저장 중이던 사진은 늦게 보인다. 이미 넣었거나 처리한 사진은 대기열이 거른다).
      */
-    fun addNew(queue: UploadQueue, settings: UploadSettings, scannedUntilSeconds: Long): Long {
+    fun addNew(queue: UploadQueue, settings: UploadSettings, scannedUntilSeconds: Long): Long =
+        scanNew(queue, settings, scannedUntilSeconds, nowMillis = 0).scannedUntilSeconds
+
+    /** [addNew]과 같고, 본 것을 이유별로 센 [ScanStats]도 돌려준다(진단 화면의 "마지막 스캔"). */
+    fun scanNew(queue: UploadQueue, settings: UploadSettings, scannedUntilSeconds: Long, nowMillis: Long): ScanResult {
         var newest = scannedUntilSeconds
+        val tally = Tally()
         val start = maxOf(scannedUntilSeconds, settings.pairedAtMillis / 1000) - SLACK_SECONDS
         forEach(start) { candidate ->
-            if (UploadPolicy.shouldUpload(candidate, settings)) queue.add(candidate)
+            val decision = UploadPolicy.decide(candidate, settings)
+            tally.add(decision, added = decision == Decision.UPLOAD && queue.add(candidate))
             newest = maxOf(newest, candidate.dateAddedMillis / 1000)
         }
-        return newest
+        return ScanResult(newest, tally.stats(nowMillis, manual = false))
+    }
+
+    /**
+     * "지금 스캔": 연결한 뒤 저장된 스크린샷을 모두 보고 이유별로 센다. 대기열은 바꾸지 않는다
+     * (대기열은 작업만 고친다. 실제로 넣고 올리는 것은 뒤따르는 작업이 한다).
+     */
+    fun preview(queue: UploadQueue, settings: UploadSettings, nowMillis: Long): ScanStats {
+        val tally = Tally()
+        forEach(settings.pairedAtMillis / 1000) { candidate ->
+            val decision = UploadPolicy.decide(candidate, settings)
+            tally.add(decision, added = decision == Decision.UPLOAD && !queue.hasSeen(candidate.mediaId))
+        }
+        return tally.stats(nowMillis, manual = true)
+    }
+
+    private class Tally {
+        var found = 0
+        var toUpload = 0
+        var already = 0
+        val excluded = LinkedHashMap<Decision, Int>()
+
+        fun add(decision: Decision, added: Boolean) {
+            found++
+            when {
+                decision != Decision.UPLOAD -> excluded[decision] = (excluded[decision] ?: 0) + 1
+                added -> toUpload++
+                else -> already++
+            }
+        }
+
+        fun stats(nowMillis: Long, manual: Boolean) = ScanStats(nowMillis, manual, false, found, toUpload, already, excluded.toMap())
     }
 
     /** "지난 스샷도 올리기"로 넣을 사진: 고른 앱의 스크린샷 가운데 아직 대기열에 없고 처리하지 않은 것 전부. */

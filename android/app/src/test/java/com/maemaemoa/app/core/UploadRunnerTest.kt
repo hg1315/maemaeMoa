@@ -181,7 +181,7 @@ class UploadRunnerTest {
         val gallery = FakeGallery().apply { missing += 5 }
         val queue = UploadQueue().apply { (1L..5L).forEach { add(shot(it)) } }
         val report = runner(server, gallery, Events()).uploadDue(queue, { false }) {}
-        assertEquals(UploadReport(duplicates = 1, dropped = 2, retrying = 2), report)
+        assertEquals("마지막 실패는 마지막에 처리한 사진(지워진 5)", UploadReport(duplicates = 1, dropped = 2, retrying = 2, lastFailure = "사진 파일 없음(지워짐)"), report)
         assertEquals(listOf(1L, 2L), queue.all().map { it.mediaId })
         assertTrue(queue.due(now).isEmpty())
         assertEquals(now + RetryPolicy.delayMillis(1), queue.nextWakeMillis())
@@ -344,7 +344,7 @@ class UploadRunnerTest {
             add(shot(2))
         }
         val report = runner(server, FakeGallery(), Events()).uploadDue(queue, { false }) {}
-        assertEquals(UploadReport(uploaded = 1, retrying = 1), report)
+        assertEquals(UploadReport(uploaded = 1, retrying = 1, lastFailure = "연결 안 됨"), report)
         assertEquals("1은 한 번만 시도한다", 2, server.uploads.size)
         assertEquals("이번에 실패한 것은 간격을 지킨다", now + RetryPolicy.delayMillis(1), queue.nextWakeMillis())
     }

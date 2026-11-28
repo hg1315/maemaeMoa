@@ -203,7 +203,7 @@ class MainActivity : ComponentActivity() {
         progress.visibility = View.VISIBLE
         val origin = connection.origin
         val cookie = CookieManager.getInstance().getCookie(origin)
-        val api = MoaApi(origin, connection.token)
+        val api = MoaApi(origin, connection.token, AppSettings(this).serverObserver())
         executor.execute {
             val outcome: Result<String?> = runCatching {
                 api.me()

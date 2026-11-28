@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import com.maemaemoa.app.core.MoaApi
 import com.maemaemoa.app.core.PhotoAccess
 import com.maemaemoa.app.core.RunEvents
+import com.maemaemoa.app.core.ScanStats
 import com.maemaemoa.app.core.UploadRunner
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -39,15 +40,20 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
         val connection = ConnectionStore(context).load() ?: return
         val settings = AppSettings(context)
         if (settings.disconnected) return
-        val runner = UploadRunner(MoaApi(connection.origin, connection.token), DeviceGallery(context), DeviceEvents(context), System::currentTimeMillis, ZoneId.systemDefault())
+        val api = MoaApi(connection.origin, connection.token, settings.serverObserver())
+        val runner = UploadRunner(api, DeviceGallery(context), DeviceEvents(context), System::currentTimeMillis, ZoneId.systemDefault())
         val queue = settings.loadQueue()
         val save = { settings.saveQueue(queue) }
         val upload = settings.uploadSettings(connection)
 
         if (MediaScanner.access(context) == PhotoAccess.FULL) {
-            settings.scannedUntilSeconds = runner.scan(queue, upload, settings.scannedUntilSeconds)
+            val scanned = runner.scanWithStats(queue, upload, settings.scannedUntilSeconds)
+            settings.scannedUntilSeconds = scanned.scannedUntilSeconds
+            settings.recordScan(scanned.stats)
             if (settings.takeBacklogRequest()) runner.addOlder(queue, upload)
             save()
+        } else {
+            settings.recordScan(ScanStats.permissionMissing(System.currentTimeMillis(), manual = false))
         }
         // "지금 올리기": 다시 시도를 기다리던 사진도 지금 올린다.
         if (settings.takeRetryNowRequest()) {
@@ -56,6 +62,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
         }
 
         val report = runner.uploadDue(queue, { isStopped }, save)
+        report.lastFailure?.let { settings.recordFailure(it, System.currentTimeMillis()) }
         if (report.stopped) {
             stop(context, settings)
             return

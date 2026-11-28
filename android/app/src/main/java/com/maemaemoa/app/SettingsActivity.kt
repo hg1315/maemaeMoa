@@ -2,6 +2,8 @@ package com.maemaemoa.app
 
 import android.Manifest
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -23,12 +25,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import com.maemaemoa.app.core.AppChoice
 import com.maemaemoa.app.core.AppChoices
+import com.maemaemoa.app.core.DiagSnapshot
+import com.maemaemoa.app.core.DiagnosticsReport
 import com.maemaemoa.app.core.MoaApi
 import com.maemaemoa.app.core.PhotoAccess
 import com.maemaemoa.app.core.QueueItem
+import com.maemaemoa.app.core.ScanStats
 import com.maemaemoa.app.core.ScreenshotScan
 import com.maemaemoa.app.core.UploadPolicy
 import java.net.URI
+import java.time.ZoneId
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -90,6 +96,8 @@ class SettingsActivity : ComponentActivity() {
             open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
         findViewById<Button>(R.id.unpair).setOnClickListener { confirmUnpair() }
+        findViewById<Button>(R.id.diag_scan).setOnClickListener { scanNow() }
+        findViewById<Button>(R.id.diag_copy).setOnClickListener { copyDiagnostics() }
     }
 
     override fun onResume() {
@@ -97,6 +105,86 @@ class SettingsActivity : ComponentActivity() {
         if (!::connection.isInitialized) return
         refresh()
         loadApps()
+    }
+
+    // ── 진단 ──
+
+    /** 화면에 보이는 진단 글. "진단 내용 복사"는 이 글을 그대로 복사한다. */
+    private var diagnostics: String = ""
+
+    private fun refreshDiagnostics() {
+        val view = findViewById<TextView>(R.id.diag_text)
+        val current = connection
+        executor.execute {
+            val text = DiagnosticsReport.render(snapshot(current), ZoneId.systemDefault())
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                diagnostics = text
+                view.text = text
+            }
+        }
+    }
+
+    /** 진단에 쓸 것만 모은다(백그라운드 스레드). 토큰은 넣지 않는다. */
+    private fun snapshot(current: Connection): DiagSnapshot {
+        val access = MediaScanner.access(this)
+        val queue = settings.loadQueue()
+        return DiagSnapshot(
+            nowMillis = System.currentTimeMillis(),
+            appVersion = BuildConfig.VERSION_NAME,
+            androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+            device = "${Build.MANUFACTURER} ${Build.MODEL}",
+            server = current.origin,
+            deviceName = current.deviceName,
+            disconnected = settings.disconnected,
+            lastServer = settings.lastServer(),
+            photoAccess = access,
+            notificationsAllowed = if (Build.VERSION.SDK_INT >= 33) Notifier.canNotify(this) else null,
+            autoUpload = settings.autoUpload,
+            wifiOnly = settings.wifiOnly,
+            selectedApps = settings.selection().keys.sorted(),
+            batteryExempt = getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true,
+            autoScan = settings.lastScan(manual = false),
+            manualScan = settings.lastScan(manual = true),
+            waiting = queue.all().count { it.state == QueueItem.State.WAITING },
+            awaitingAnalysis = queue.awaitingAnalysis().size,
+            stalled = queue.stalledCount(),
+            lastFailure = settings.lastFailure(),
+            recent = if (access == PhotoAccess.FULL) DiagnosticsReport.recent(MediaScanner.recentScreenshots(this, RECENT_SHOWN)) else emptyList(),
+        )
+    }
+
+    /**
+     * "지금 스캔": 연결한 뒤 저장된 스크린샷을 이유별로 세고(대기열은 바꾸지 않는다), 서버에 연결을 확인하고,
+     * 실제로 넣고 올리는 작업을 바로 돌린다.
+     */
+    private fun scanNow() {
+        val button = findViewById<Button>(R.id.diag_scan)
+        button.isEnabled = false
+        val current = connection
+        executor.execute {
+            val now = System.currentTimeMillis()
+            val stats = if (MediaScanner.access(this) == PhotoAccess.FULL) {
+                ScreenshotScan(DeviceGallery(this)).preview(settings.loadQueue(), settings.uploadSettings(current), now)
+            } else {
+                ScanStats.permissionMissing(now, manual = true)
+            }
+            settings.recordScan(stats)
+            runCatching { MoaApi(current.origin, current.token, settings.serverObserver()).me() }
+            Scheduler.runNow(this)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                button.isEnabled = true
+                refresh()
+                Toast.makeText(this, R.string.diag_scanned, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun copyDiagnostics() {
+        val text = diagnostics.ifEmpty { return }
+        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(getString(R.string.section_diagnostics), text))
+        Toast.makeText(this, R.string.diag_copied, Toast.LENGTH_SHORT).show()
     }
 
     override fun onDestroy() {
@@ -147,6 +235,8 @@ class SettingsActivity : ComponentActivity() {
 
         val ignoring = getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
         findViewById<TextView>(R.id.battery_status).setText(if (ignoring) R.string.battery_ignored else R.string.battery_optimized)
+        // 권한·켜기·대기열이 바뀌면 진단 글도 다시 만든다.
+        refreshDiagnostics()
     }
 
     private fun askPhotoAccess() {
@@ -189,6 +279,7 @@ class SettingsActivity : ComponentActivity() {
         setOnCheckedChangeListener { _, checked ->
             // 고른 시각을 남긴다: 고르기 전에 찍은 그 앱의 스샷은 자동으로 올리지 않는다(지난 스샷 올리기로만).
             settings.setAppSelected(choice.key, checked, System.currentTimeMillis())
+            refreshDiagnostics()
         }
     }
 
@@ -261,5 +352,6 @@ class SettingsActivity : ComponentActivity() {
 
     private companion object {
         const val RECENT_LIMIT = 300
+        const val RECENT_SHOWN = 5
     }
 }

@@ -38,6 +38,8 @@ data class UploadReport(
     val retrying: Int = 0,
     /** 401을 받아 멈췄다. 대기열은 그대로 남는다. */
     val stopped: Boolean = false,
+    /** 이번에 마지막으로 실패한 까닭 한 줄("HTTP 503", "연결 안 됨", "사진 파일 없음" 같은 분류만). */
+    val lastFailure: String? = null,
 )
 
 /**
@@ -59,6 +61,10 @@ class UploadRunner(
      */
     fun scan(queue: UploadQueue, settings: UploadSettings, scannedUntilSeconds: Long): Long =
         scanner.addNew(queue, settings, scannedUntilSeconds)
+
+    /** [scan]과 같고, 본 것을 이유별로 센 집계도 돌려준다. */
+    fun scanWithStats(queue: UploadQueue, settings: UploadSettings, scannedUntilSeconds: Long): ScanResult =
+        scanner.scanNew(queue, settings, scannedUntilSeconds, clock())
 
     /** "지난 스샷도 올리기": 고른 앱의 스크린샷을 시각과 상관없이 넣는다. 넣은 장수를 돌려준다(확인 창이 센 수와 같다). */
     fun addOlder(queue: UploadQueue, settings: UploadSettings): Int =
@@ -89,28 +95,35 @@ class UploadRunner(
             } catch (_: FileNotFoundException) {
                 // 올리기 전에 지운 사진.
                 queue.record(item.mediaId, Outcome.DROP, clock())
-                report = report.copy(dropped = report.dropped + 1)
+                report = report.copy(dropped = report.dropped + 1, lastFailure = "사진 파일 없음(지워짐)")
                 save()
                 continue
             } catch (error: ApiException) {
                 val classified = RetryPolicy.classify(error.status)
                 if (classified == Outcome.STOP) {
                     events.disconnected()
-                    return report.copy(stopped = true)
+                    return report.copy(stopped = true, lastFailure = Failures.short(error))
                 }
                 queue.record(item.mediaId, classified, clock())
                 report = if (classified == Outcome.DROP) report.copy(dropped = report.dropped + 1) else report.copy(retrying = report.retrying + 1)
+                report = report.copy(lastFailure = Failures.short(error))
                 save()
                 continue
-            } catch (_: IOException) {
+            } catch (error: IOException) {
                 queue.record(item.mediaId, Outcome.RETRY, clock())
-                report = report.copy(retrying = report.retrying + 1)
+                report = report.copy(retrying = report.retrying + 1, lastFailure = Failures.short(error))
+                save()
+                continue
+            } catch (_: MiniJson.ParseError) {
+                // 200으로 답했지만 매매모아의 응답이 아니다(Wi-Fi 로그인 페이지, 다른 서버). 작업이 죽지 않게 다시 시도로 다룬다.
+                queue.record(item.mediaId, Outcome.RETRY, clock())
+                report = report.copy(retrying = report.retrying + 1, lastFailure = Failures.label(Failure.NOT_MOA))
                 save()
                 continue
             } catch (_: SecurityException) {
                 // 사진 권한이 그사이 거두어졌다. 권한이 돌아오면 다시 시도한다.
                 queue.record(item.mediaId, Outcome.RETRY, clock())
-                report = report.copy(retrying = report.retrying + 1)
+                report = report.copy(retrying = report.retrying + 1, lastFailure = "사진 권한 없음")
                 save()
                 continue
             }
@@ -157,6 +170,8 @@ class UploadRunner(
                     else -> return true
                 }
             } catch (_: IOException) {
+                return true
+            } catch (_: MiniJson.ParseError) {
                 return true
             }
         }

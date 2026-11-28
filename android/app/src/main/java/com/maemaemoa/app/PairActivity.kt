@@ -13,14 +13,13 @@ import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import com.maemaemoa.app.core.ApiException
+import com.maemaemoa.app.core.MiniJson
 import com.maemaemoa.app.core.MoaApi
+import com.maemaemoa.app.core.PairErrors
 import com.maemaemoa.app.core.PairResult
 import com.maemaemoa.app.core.ServerAddress
-import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import javax.net.ssl.SSLException
 
 /**
  * 연결 화면: 서버 주소·사용자 이름·비밀번호·기기 이름으로 기기 토큰을 받는다.
@@ -97,7 +96,7 @@ class PairActivity : ComponentActivity() {
         error.visibility = View.GONE
         val origin = when (val check = ServerAddress.check(server.text.toString())) {
             is ServerAddress.Result.Ok -> check.origin
-            is ServerAddress.Result.Rejected -> return showError(check.reason)
+            is ServerAddress.Result.Rejected -> return showError(PairErrors.address(check).toString())
         }
         val user = username.text.toString().trim()
         if (user.isEmpty()) return showError(getString(R.string.pair_need_username))
@@ -116,8 +115,9 @@ class PairActivity : ComponentActivity() {
     private fun finishPairing(origin: String, result: Result<PairResult>) {
         if (isFinishing || isDestroyed) return
         setBusy(false)
-        val paired = result.getOrElse { return showError(describe(it)) }
-        if (paired.token.isEmpty()) return showError(getString(R.string.error_not_moa))
+        // 실패 이유는 분류(사용자가 그대로 읽어 줄 짧은 말)와 해 볼 일로 나눠 보여 준다.
+        val paired = result.getOrElse { return showError(PairErrors.describe(it).toString()) }
+        if (paired.token.isEmpty()) return showError(PairErrors.describe(MiniJson.ParseError("토큰 없음")).toString())
         val now = System.currentTimeMillis()
         ConnectionStore(this).save(Connection(origin, paired.token, paired.deviceId, paired.deviceName, now))
         AppSettings(this).startFresh(now)
@@ -132,13 +132,6 @@ class PairActivity : ComponentActivity() {
             ),
         )
         finish()
-    }
-
-    private fun describe(failure: Throwable): String = when (failure) {
-        is ApiException -> if (failure.status in 300..399) getString(R.string.error_redirect) else failure.detail
-        is SSLException -> getString(R.string.error_tls)
-        is IOException -> getString(R.string.error_network)
-        else -> getString(R.string.error_not_moa)
     }
 
     private fun showError(message: String) {

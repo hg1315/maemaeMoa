@@ -14,7 +14,8 @@ import java.net.URI
 object ServerAddress {
     sealed class Result {
         data class Ok(val origin: String, val warning: String?) : Result()
-        data class Rejected(val reason: String) : Result()
+        /** httpNotAllowed: 모양은 맞지만 공인 주소의 http라 거절했다(연결 화면의 "http가 허용되지 않는 주소"). */
+        data class Rejected(val reason: String, val httpNotAllowed: Boolean = false) : Result()
     }
 
     fun check(input: String): Result {
@@ -40,7 +41,7 @@ object ServerAddress {
         return if (isPrivate(host)) {
             Result.Ok(origin, "암호화되지 않은 http 주소입니다. 집 안 네트워크에서만 쓰고, 밖에서는 https 주소를 쓰세요.")
         } else {
-            Result.Rejected("http 주소는 집 안의 사설 주소(192.168.x.x 등)일 때만 쓸 수 있습니다. https 주소를 입력해 주세요.")
+            Result.Rejected("http 주소는 집 안의 사설 주소(192.168.x.x 등)일 때만 쓸 수 있습니다. https 주소를 입력해 주세요.", httpNotAllowed = true)
         }
     }
 

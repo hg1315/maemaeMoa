@@ -6,8 +6,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 
-/** 서버가 오류로 답했을 때. detail은 서버의 한국어 문장(화면에 그대로 보여 줄 수 있다). */
-class ApiException(val status: Int, val detail: String) : IOException("HTTP $status")
+/**
+ * 서버가 오류로 답했을 때. detail은 서버의 한국어 문장(화면에 그대로 보여 줄 수 있다).
+ * fromServer: 응답이 매매모아의 오류 꼴({"detail": "..."})이었는지. 아니면 detail은 앱이 지은 일반 문장이다.
+ */
+class ApiException(val status: Int, val detail: String, val fromServer: Boolean = false) : IOException("HTTP $status")
 
 data class PairResult(val token: String, val deviceId: String, val deviceName: String)
 
@@ -19,7 +22,15 @@ data class UploadResult(val assetId: String?, val duplicate: Boolean)
  *
  * 토큰·비밀번호는 로그에 남기지 않는다. 비밀번호는 [pair]에서 한 번 보내고 이 객체에 보관하지 않는다.
  */
-class MoaApi(private val origin: String, private val token: String? = null) : UploadServer {
+/**
+ * observer: 요청마다 결과를 알린다(응답 코드, 또는 닿지 못했으면 그 분류). 진단 화면의 "마지막 확인"에 쓴다.
+ * 본문·토큰은 넘기지 않는다.
+ */
+class MoaApi(
+    private val origin: String,
+    private val token: String? = null,
+    private val observer: ((status: Int?, failure: Failure?) -> Unit)? = null,
+) : UploadServer {
     private val connectTimeoutMillis = 15_000
     private val readTimeoutMillis = 60_000
 
@@ -73,7 +84,10 @@ class MoaApi(private val origin: String, private val token: String? = null) : Up
     }
 
     /** 사진 한 장을 올린다. 파일은 조각으로 흘려보낸다(메모리에 통째로 올리지 않는다). */
-    override fun upload(fileName: String, mimeType: String, input: InputStream, origin: Map<String, String>?): UploadResult {
+    override fun upload(fileName: String, mimeType: String, input: InputStream, origin: Map<String, String>?): UploadResult =
+        observed { uploadOnce(fileName, mimeType, input, origin) }
+
+    private fun uploadOnce(fileName: String, mimeType: String, input: InputStream, origin: Map<String, String>?): UploadResult {
         val boundary = "moa-" + UUID.randomUUID().toString().replace("-", "")
         val connection = open("POST", "/api/assets", auth = true)
         connection.doOutput = true
@@ -107,7 +121,18 @@ class MoaApi(private val origin: String, private val token: String? = null) : Up
 
     private class Response(val body: String, val setCookie: String?)
 
-    private fun request(method: String, path: String, body: String? = null, auth: Boolean = true, cookie: String? = null): Response {
+    /** 닿지 못한 실패(응답 코드가 없는 것)를 observer에 알리고 그대로 던진다. 응답 코드는 [read]가 알린다. */
+    private fun <T> observed(block: () -> T): T = try {
+        block()
+    } catch (error: IOException) {
+        if (error !is ApiException) observer?.invoke(null, Failures.kind(error))
+        throw error
+    }
+
+    private fun request(method: String, path: String, body: String? = null, auth: Boolean = true, cookie: String? = null): Response =
+        observed { requestOnce(method, path, body, auth, cookie) }
+
+    private fun requestOnce(method: String, path: String, body: String?, auth: Boolean, cookie: String?): Response {
         val connection = open(method, path, auth)
         if (cookie != null) connection.setRequestProperty("Cookie", cookie)
         try {
@@ -138,11 +163,12 @@ class MoaApi(private val origin: String, private val token: String? = null) : Up
 
     private fun read(connection: HttpURLConnection): Response {
         val status = connection.responseCode
+        observer?.invoke(status, null)
         val stream = if (status in 200..299) connection.inputStream else connection.errorStream
         val text = stream?.use { input -> String(input.readNBytesCompat(4 * 1024 * 1024), Charsets.UTF_8) } ?: ""
         if (status !in 200..299) {
             val detail = runCatching { MiniJson.parseObject(text).string("detail") }.getOrNull()
-            throw ApiException(status, detail ?: "서버가 요청을 처리하지 못했습니다(HTTP $status).")
+            throw ApiException(status, detail ?: "서버가 요청을 처리하지 못했습니다(HTTP $status).", fromServer = detail != null)
         }
         val cookie = connection.headerFields.entries
             .firstOrNull { it.key.equals("Set-Cookie", ignoreCase = true) }
