@@ -879,3 +879,61 @@ D2 고친 것 확인(main `d862610` 이후, 실행해서 확인): 실제 `start.
 - A80: `matched_rows`는 인식이 끝난 사진의 `suggested`에 늘 있다(계약 "(정수)"). 장중→마감으로 값을 바꾼 행을 `matched_rows`에 세는지는 계약 문구("같아서")로 정해지지 않아, 그 경우는 1 이상만 본다(구현은 센다).
 - A81: 둘 다 두기의 응답 본문은 보지 않는다(계약에 없음). 합치기 응답은 계약대로 남는 거래(Trade).
 - 확인하지 않은 것: 사용자가 지운 거래와 같은 행을 **다른 새 캡처**가 보여 줄 때 되살릴지(계약은 같은 사진의 다시 인식만 말한다. 구현은 되살리지 않는다), 같은 캡처 안에 완전히 같은 두 행이 있을 때. 화면(F8-1)의 "이미 있는 거래 N건과 같습니다"·합치기 화면은 이번에 보지 않았다. 실제 캡처로는 확인하지 않았다.
+
+Lead 결정(main `81485a2`): C-10은 시각이 같으면 기존 값 유지, L7-1은 404, C-9는 계약에 추가(`{trade_id, changes: {필드: {from, to}}}`), C-11은 붙은 순서 유지. Ledger가 고친다.
+
+## 15. B10·AND 수정 확인과 계약 81485a2 반영
+
+대상: main `81485a2`(B10·F8-2·3·AND 수정·계약 81485a2 병합).
+
+### 15.1 병합 직후 전체 테스트
+
+병합 직후(테스트를 고치기 전): **492개 중 490개 통과, 실패 2, 건너뜀 0**. 실패 둘은 ① 합치기의 없는 `into`가 아직 422(Ledger 수정 전) ② `updated_trades`가 계약에 들어왔는데 테스트가 아직 계약 밖 키로 보던 것(테스트 오류). B10·F8-2·3·AND 수정으로 깨진 테스트는 없다.
+
+### 15.2 계약 81485a2 반영 (테스트)
+
+- `updated_trades`는 이제 계약 키다. 같은 거래 기능이 있으면 `suggested`에 늘 배열로 있어야 하고(없으면 `[]`), 항목은 `{trade_id, changes: {필드: {from, to}}}`, 필드는 `quantity·price·amount·realized_pnl` 가운데 바뀐 것만, `from ≠ to`.
+- 아래는 Ledger 수정이 들어오면 켜진다(기능 판정 `same_trade_rules`: 합치기의 없는 `into`가 404인지로 판정. 수정이 한 묶음이라 하나로 본다. 일부만 들어오면 켜진 테스트가 실패로 알린다).
+  - 같은 시각(찍은 시각이 같은 두 캡처): 기존 값을 그대로 두고 근거만 붙는다, `updated_trades` `[]`.
+  - 근거 순서: 다시 인식해도 `asset_ids` 순서가 그대로(전에는 내용만 비교).
+  - `updated_trades` 내용: 장중 3주 → 마감 5주면 `[{trade_id, changes: {quantity: {from: 3, to: 5}, amount: {from: 300, to: 500}}}]`, 값이 안 바뀐 캡처는 `[]`.
+  - 없는 `into` → 404.
+- 지금 main에서 `MOA_TEST_FEATURES=same_trade_rules`로 억지로 켜 보면 정확히 이 4개가 실패한다(updated_trades 모양 2, 같은 시각 1, 404 1). 수정이 오면 저절로 켜져 확인한다.
+- `FakeOcr`에 그림 크기별 글자(`by_size`)를 더했다. 한 요청에 여러 장을 올리는 시험용.
+
+### 15.3 B10 계약 테스트 (`test_trade_rows.FullScreenTests`, 5개)
+
+갤럭시 전체 화면 캡처처럼 열 머리글 위에 조회기간 줄이 있는 가짜 인식 글자(지어낸 숫자). 맞는 체결 행 두 개가 그대로 거래가 되고, 조회기간 줄은 거래도 "읽지 못한 행"(`skipped_rows`)도 되지 않는지 본다.
+
+| 경우 | 수정 전 코드(`e04d261~1`) | 지금 |
+|---|---|---|
+| `2025.11.28 ~ 2026.11.28` | 실패(거래 0) | 통과 |
+| `2025.11.28~2026.11.28`(띄어쓰기 없음) | 실패 | 통과 |
+| `조회기간 2025.11.28 ~ 2026.11.28`(이름표 있음, 날짜로 시작하지 않음) | 통과 | 통과 |
+| 조회기간 끝이 체결일과 같음(`2025.12.29 ~ 2026.01.29`) | 실패 | 통과 |
+| 상태 표시줄·앱 머리줄·탭·하단 탭·내비게이션 막대까지 | 실패 | 통과 |
+
+수정 전 코드는 임시 worktree(분리, 끝나고 지움)에 `app/trade_rows.py`만 예전 것으로 바꿔 돌렸다. 내 브랜치의 `app/`은 건드리지 않았다.
+
+### 15.4 AND-1~4 다시 점검 (코드, `a2231cb`)
+
+| # | 결과 | 근거 |
+|---|---|---|
+| AND-1 | **고쳐짐** | 판정이 스캔 시점이 아니라 시각으로만 정한다: 연결·자동 올리기를 켠 시각·그 앱을 고른 시각 가운데 가장 늦은 것 이후(`UploadPolicy.kt` `startOf`, `shouldUpload`). 켬은 꺼졌다 켤 때만 시각을 남기고(`Store.kt` `setAutoUpload`), 고름은 앱마다 시각을 남긴다(`setAppSelected`, `SettingsActivity.kt` 체크 상자). 예전 형식(앱 이름 목록)은 고른 시각 0으로 읽어 연결 시각부터 |
+| AND-2 | **고쳐짐** | `core/ScreenshotScan.kt`가 (DATE_ADDED, _ID) 쌍을 자리로 500장씩 끝까지 넘긴다(`MediaScanner.screenshotsAfter`의 `added > ? OR (added = ? AND id > ?)`). 같은 쪽이 되풀이되면 멈추고, 한 번에 최대 400쪽 |
+| AND-3 | **고쳐짐** | 확인 창(`SettingsActivity` `confirmBacklog`)과 작업(`UploadRunner.addOlder`)이 같은 `olderScreenshots`를 쓰고 한도가 없다 |
+| AND-4 | **고쳐짐** | 네트워크·서버 문제로는 버리지 않고(`UploadQueue.record`의 RETRY) 최대 6시간 간격으로 계속 시도, 12번 넘게 실패하면 한 번 알림(`needsWarning`·`markWarned`, 문구에 금액 없음), 한 장이라도 올라가면 기다리던 사진도 바로(`wake`), "지금 올리기"도 바로(`requestRetryNow`) |
+
+새로 본 것(낮음, 고치는 것은 Backend):
+- AND-5(낮음): 사진 권한을 거두면 올리기가 `SecurityException`으로 RETRY를 계속 받고(`UploadRunner.kt:110`), 12번 뒤 알림이 "서버가 켜져 있는지 확인해 주세요"라고 해서 원인을 잘못 알린다. 감지 작업은 권한이 없으면 스캔만 건너뛰고 올리기는 그대로 돈다(`UploadWorker.kt:47-58`). 권한이 없으면 올리기를 쉬고 권한 안내를 하는 편이 맞다.
+- AND-6(낮음, R8에서 놓침): 자동 올리기를 끄거나 앱 고르기를 풀어도 **이미 대기열에 든 사진은 그대로 올라간다**. `UploadWorker.runOnce`는 `upload.enabled`나 고른 앱을 보지 않고 `uploadDue`를 부르고(`UploadWorker.kt:58`), `Scheduler.active()`도 켜기 여부를 보지 않는다. 계약은 설정에 "자동 올리기 켜기/끄기"를 둔다. 끄면 대기 중인 것도 멈추거나, 끌 때 "대기 중 N장도 올리지 않을까요"를 묻는 편이 맞다.
+
+### 15.5 새 APK
+
+`dist/maemae-moa-0.7.0-debug.apk`(2.84MiB, 11:44 빌드, 읽기만). `tests/check_android.py` 실행: 권한·내보낸 구성 요소·백업·서명은 13절과 같다. 새 `BootReceiver`(A2)는 내보내지 않음. APK의 dex에 `core/ScreenshotScan`·`auto_upload_since`·`retry_now`·`WARN_AFTER_ATTEMPTS`와 새 알림 문구가 있고 예전 `screenshotsSince`는 없다 → AND 수정이 든 빌드다. "사설 주소 하드코딩"은 연결 화면 도움말의 예시 주소(`http://192.168.0.10:8765`)다.
+
+안드로이드 단위 테스트는 직접 돌리지 않았다(Gradle 금지). Backend가 돌린 결과 파일(`work/server`, 11:45): 125개, 실패 0.
+
+### 15.6 계약 문구 오류(Lead)
+
+- C-12: `81485a2`에서 `analysis.suggested.matched_rows`의 정의 줄이 지워지고, 그 화면 문구("이미 있는 거래 N건과 같습니다")가 `updated_trades` 줄 끝에 붙었다. 구현과 화면(`web/analysis.js:133`)은 `matched_rows`를 쓰고 테스트도 그대로 본다. 정의 줄을 되살려 주세요.

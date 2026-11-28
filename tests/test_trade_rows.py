@@ -120,6 +120,50 @@ class TradeRowTests(TradeRowCase):
         self.assertEqual([values(t) for t in self.asset_trades(asset["id"])], [SELL], "두 번째 재인식에서 되살아났습니다.")
 
 
+# 갤럭시 전체 화면 캡처에서 함께 읽히는 줄들(지어낸 값). 체결 내역 화면에는 열 머리글 위에
+# "2025.11.28 ~ 2026.11.28" 같은 조회기간 줄이 있다. 날짜로 시작하지만 거래 행이 아니다(B10).
+STATUS_BAR = ["12:01 LTE 85%", "< 체결내역"]
+TABS = ["주문 체결 잔고"]
+BOTTOM = ["홈 관심 현재가 주문 잔고 메뉴", "||| O <"]
+HEADERS = TRADE_SCREEN_TEXT.split("\n")[2:4]
+ROWS = TRADE_SCREEN_TEXT.split("\n")[4:]
+
+
+def full_screen(period, top=(), bottom=()):
+    return "\n".join([*top, "체결 내역", "기아", *TABS, period, *HEADERS, *ROWS, *bottom])
+
+
+class FullScreenTests(TradeRowCase):
+    """계약 "자동 인식으로 거래 만들기": 날짜·매수/매도가 읽히고 단가·수량·금액이 맞는 행은 거래가 된다.
+    화면의 다른 줄(조회기간·상태 표시줄·탭)이 있다고 맞는 행을 버리면 안 되고, 그 줄이 거래나 '읽지 못한 행'이 되어도 안 된다.
+    """
+
+    def assert_rows_read(self, text):
+        asset = self.analyzed(text)
+        trades = self.asset_trades(asset["id"])
+        self.assertCountEqual([values(t) for t in trades], [BUY, SELL], f"맞는 체결 행을 버렸거나 다른 줄을 거래로 만들었습니다:\n{text}")
+        if has_feature("skipped_rows"):
+            self.assertEqual(asset["analysis"]["suggested"]["skipped_rows"], 0, "조회기간 줄을 읽지 못한 거래 행으로 셌습니다.")
+        return asset
+
+    def test_period_line_above_headers(self):
+        self.assert_rows_read(full_screen("2025.11.28 ~ 2026.11.28"))
+
+    def test_period_line_without_spaces(self):
+        self.assert_rows_read(full_screen("2025.11.28~2026.11.28"))
+
+    def test_period_line_with_label(self):
+        self.assert_rows_read(full_screen("조회기간 2025.11.28 ~ 2026.11.28"))
+
+    def test_period_ending_on_a_trade_date(self):
+        """조회기간 끝 날짜가 체결일과 같아도 그 줄은 거래가 아니다."""
+        self.assert_rows_read(full_screen("2025.12.29 ~ 2026.01.29"))
+
+    def test_whole_galaxy_screen(self):
+        """상태 표시줄(시각·배터리)·앱 머리줄·탭·하단 탭·내비게이션 막대까지 읽힌 전체 화면."""
+        self.assert_rows_read(full_screen("2025.11.28 ~ 2026.11.28", top=STATUS_BAR, bottom=BOTTOM))
+
+
 if __name__ == "__main__":
     import unittest
 

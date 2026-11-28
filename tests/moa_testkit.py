@@ -73,8 +73,9 @@ AUTO_FIELDS = ("dates", "instruments", "kind", "side", "text")
 SUGGESTED_KEYS = {"kind", "side", "dates", "date_candidates", "instruments", "text"}
 # "자동 인식으로 거래 만들기"(B4)가 들어오면 suggested에 trades가, applied에 "trades"가 더해진다.
 TRADE_SUGGESTION_KEY = "trades"
-# 구현(L7)이 내는데 계약에 없는 제안값 키. 계약에 들어오거나 구현에서 빠지면 지운다(review.md 14절 C-9).
-UNDECIDED_SUGGESTED_KEYS = ("updated_trades",)
+# 계약 81485a2(C-9 결정): suggested.updated_trades = [{trade_id, changes: {필드: {from, to}}}], 없으면 [].
+# 같은 거래는 종목·날짜·매수/매도가 같으므로 바뀔 수 있는 필드는 값 넷뿐이다.
+UPDATED_TRADE_FIELDS = ("quantity", "price", "amount", "realized_pnl")
 EDITABLE_KEYS = ("title", "dates", "instruments", "tags", "kind", "side", "status", "note", "text")
 KINDS = ("trade", "holdings", "profit", "memo", "other")
 SIDES = ("buy", "sell", "both", "none")
@@ -437,6 +438,8 @@ FEATURES = {
     "trade_rows": "체결 내역 거래 행 인식(B4)이 main에 없다",
     "auto_trade_tombstone": "사용자가 지운 자동 거래를 다시 만들지 않는 규칙(계약 68037aa)이 main에 아직 없다",
     "same_trade": "같은 거래를 두 번 세지 않기(L7)가 main에 없다: Trade.asset_ids·conflict_with, POST /api/trades/{id}/merge",
+    "same_trade_rules": "같은 거래 판정 세부(계약 81485a2: 같은 시각은 기존 값 유지, 근거 순서 유지, updated_trades 모양, "
+                        "없는 into는 404)의 Ledger 수정이 main에 없다. 판정은 합치기의 없는 into가 404인지로 한다",
 }
 
 # 체결 내역 화면처럼 보이는 인식 글자(지어낸 숫자). 단가 × 수량 = 금액, 매도 수익률 = 50 ÷ (400 − 50) = 14.29%.
@@ -515,6 +518,11 @@ def _probe_features():
                               for method, path in routes)
             if trade.status_code == 200 and "asset_ids" in trade.json() and merge_route:
                 found.add("same_trade")
+                # 계약 81485a2의 Ledger 수정은 한 묶음으로 온다. 겉으로 가장 싸게 보이는 것(없는 into → 404)으로 판정한다.
+                # 묶음 중 일부만 들어왔다면 켜진 테스트가 실패로 알려 준다.
+                missing = client.post(f"/api/trades/{trade.json()['id']}/merge", json={"into": str(uuid.uuid4())})
+                if missing.status_code == 404:
+                    found.add("same_trade_rules")
             invalid = client.post("/api/trades", json={"date": "2026-01-02", "side": "buy", "quantity": 0})
             if invalid.status_code == 422 and "field" in invalid.json():
                 found.add("trade_error_field")
@@ -897,6 +905,20 @@ class MoaTestCase(unittest.TestCase):
         if "analysis" in expected_keys:
             self.assert_analysis_shape(asset["analysis"])
 
+    def assert_updated_trade_shape(self, change):
+        """계약 81485a2: {trade_id, changes: {필드: {from, to}}}. 바뀐 필드만, from과 to는 다르다."""
+        self.assertIsInstance(change, dict)
+        self.assertEqual(set(change), {"trade_id", "changes"}, f"updated_trades 항목 모양: {change}")
+        uuid.UUID(change["trade_id"])
+        self.assertIsInstance(change["changes"], dict)
+        self.assertTrue(change["changes"], "바뀐 필드가 없는 항목")
+        for name, pair in change["changes"].items():
+            self.assertIn(name, UPDATED_TRADE_FIELDS, f"바뀔 수 없는 필드: {name}")
+            self.assertEqual(set(pair), {"from", "to"}, f"{name}: {pair}")
+            self.assertNotEqual(pair["from"], pair["to"], name)
+            for value in pair.values():
+                self.assertTrue(value is None or type(value) is int, f"{name}: {pair}")
+
     def assert_analysis_shape(self, analysis):
         self.assertIsInstance(analysis, dict)
         self.assertEqual(set(analysis), ANALYSIS_KEYS)
@@ -917,11 +939,8 @@ class MoaTestCase(unittest.TestCase):
         suggested = analysis["suggested"]
         if suggested is not None:
             self.assertIsInstance(suggested, dict)
-            extra = {TRADE_SUGGESTION_KEY, "skipped_rows", "matched_rows"}
-            # 계약 밖의 키로 Lead 결정을 기다리는 것. 모든 모양 검사가 줄줄이 깨지지 않게 여기서는 빼고,
-            # 계약에 있는 키만 오는지는 전용 테스트(test_same_trade.SuggestedKeyTests)가 따로 실패로 남긴다.
-            undecided = set(UNDECIDED_SUGGESTED_KEYS)
-            self.assertEqual(set(suggested) - extra - undecided, SUGGESTED_KEYS, "제안값에 계약에 없는 항목(수량·금액 등)")
+            extra = {TRADE_SUGGESTION_KEY, "skipped_rows", "matched_rows", "updated_trades"}
+            self.assertEqual(set(suggested) - extra, SUGGESTED_KEYS, "제안값에 계약에 없는 항목(수량·금액 등)")
             if TRADE_SUGGESTION_KEY in suggested:
                 self.assertIsInstance(suggested[TRADE_SUGGESTION_KEY], list, "suggested.trades는 배열")
             if has_feature("same_trade"):
@@ -929,8 +948,14 @@ class MoaTestCase(unittest.TestCase):
                 self.assertIn("matched_rows", suggested)
                 self.assertIs(type(suggested["matched_rows"]), int)
                 self.assertGreaterEqual(suggested["matched_rows"], 0)
+                self.assertIn("updated_trades", suggested)
+                self.assertIsInstance(suggested["updated_trades"], list)
+                if has_feature("same_trade_rules"):
+                    for change in suggested["updated_trades"]:
+                        self.assert_updated_trade_shape(change)
             else:
                 self.assertNotIn("matched_rows", suggested)
+                self.assertNotIn("updated_trades", suggested)
             if has_feature("skipped_rows"):
                 # 계약 68037aa: 만들지 못한 행 수, 정수, 없으면 0
                 self.assertIn("skipped_rows", suggested)
