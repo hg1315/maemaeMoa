@@ -1674,45 +1674,264 @@ textarea.input {
 
 /* ================= 로그인 ================= */
 
-.auth {
-  display: grid;
-  place-items: center;
-  min-height: 100vh;
-  min-height: 100dvh;
-  padding: calc(var(--s6) + env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right))
-    calc(var(--s6) + env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+/* ================= 로그인·처음 설정 ================= */
+/* 첫인상: 위는 로고 파랑 띠(로고·워드마크·한 줄 소개), 아래는 흰 카드에 F6 입력 칸과 단추.
+   로고는 logo.svg를 그대로 쓴다(모양을 CSS로 다시 그리지 않는다). 그라데이션·장식 움직임은 쓰지 않는다. */
+:root {
+  --hero-bg: #2453e6;
+  --hero-ink: #ffffff;
+  --hero-sub: #e3e9ff;
+  --hero-pill-bg: #ffc83d;
+  --hero-pill-ink: #3d2c00;
 }
 
-.auth-card {
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --hero-bg: #1b3486;
+    --hero-sub: #d6dfff;
+  }
+}
+
+:root[data-theme="dark"] {
+  --hero-bg: #1b3486;
+  --hero-sub: #d6dfff;
+}
+
+.auth {
   display: grid;
-  gap: var(--s5);
-  width: 100%;
-  max-width: 400px;
-  padding: var(--s8) var(--s5);
-  border-radius: var(--r-lg);
-  background: var(--surface);
+  grid-template-rows: auto 1fr;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--bg);
+}
+
+.auth-hero {
+  display: grid;
+  justify-items: start;
+  gap: var(--s4);
+  padding: calc(var(--s8) + env(safe-area-inset-top)) max(var(--s6), env(safe-area-inset-right)) calc(var(--s8) + var(--s6))
+    max(var(--s6), env(safe-area-inset-left));
+  background: var(--hero-bg);
+  color: var(--hero-ink);
 }
 
 .auth-logo {
   display: block;
-  width: 72px;
-  height: 72px;
+  width: 88px;
+  height: 88px;
+  border-radius: 22px;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.6);
+}
+
+.auth-hero-text {
+  display: grid;
+  gap: var(--s2);
 }
 
 .auth-brand {
-  font-size: var(--fs-title);
+  color: var(--hero-ink);
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.auth-tagline {
+  color: var(--hero-ink);
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.auth-sub {
+  max-width: 34em;
+  color: var(--hero-sub);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+
+.auth-pill {
+  justify-self: start;
+  margin-top: var(--s2);
+  padding: var(--s1) var(--s3);
+  border-radius: var(--r-pill);
+  background: var(--hero-pill-bg);
+  color: var(--hero-pill-ink);
+  font-size: var(--fs-sm);
   font-weight: 700;
 }
 
+.auth-card {
+  --ctl-bg: var(--fill);
+  display: grid;
+  align-content: start;
+  gap: var(--s5);
+  width: 100%;
+  margin-top: calc(var(--s6) * -1);
+  padding: var(--s6) max(var(--s5), env(safe-area-inset-right)) calc(var(--s8) + env(safe-area-inset-bottom))
+    max(var(--s5), env(safe-area-inset-left));
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: var(--surface);
+}
+
+.auth-heading {
+  font-size: var(--fs-title);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
 .auth-lead {
-  margin-top: calc(var(--s3) * -1);
+  margin-top: calc(var(--s4) * -1);
   color: var(--muted);
+}
+
+.auth .form {
+  display: grid;
+  gap: var(--s4);
+  width: 100%;
+  max-width: 440px;
 }
 
 .auth .btn {
   min-height: var(--h-btn-lg);
 }
 
+.auth-submit {
+  margin-top: var(--s2);
+  font-size: var(--fs-lg);
+}
+
+/* 보내는 동안: 글자를 바꾸고(로그인하는 중…) 살짝 흐리게. 움직이는 장식은 쓰지 않는다. */
+.auth-submit.is-loading,
+.auth-submit.is-loading:disabled {
+  opacity: 0.8;
+  cursor: progress;
+}
+
+/* 비밀번호 보기 단추: 칸 오른쪽 안 */
+.pw-wrap {
+  position: relative;
+}
+
+.pw-wrap .input {
+  padding-right: 56px;
+}
+
+.pw-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  color: var(--text-2);
+  transform: translateY(-50%);
+}
+
+.pw-toggle:active:not(:disabled) {
+  transform: translateY(-50%) scale(0.92);
+}
+
+.pw-toggle[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+/* 칸 옆 오류 */
+.auth .field-msg:empty {
+  display: none;
+}
+
+.auth .input[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 2px var(--danger);
+}
+
+/* 자판이 올라와 있거나 화면이 낮으면: 소개를 한 줄(로고 + 워드마크)로 줄여 입력 칸과 단추가 보이게 */
+.auth.is-typing .auth-hero {
+  grid-auto-flow: column;
+  align-items: center;
+  justify-content: start;
+  gap: var(--s3);
+  padding-top: calc(var(--s3) + env(safe-area-inset-top));
+  padding-bottom: calc(var(--s3) + var(--s6));
+}
+
+.auth.is-typing .auth-logo {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.6);
+}
+
+.auth.is-typing .auth-brand {
+  font-size: var(--fs-xl);
+}
+
+.auth.is-typing .auth-tagline,
+.auth.is-typing .auth-sub,
+.auth.is-typing .auth-pill {
+  display: none;
+}
+
+@media (max-height: 640px) {
+  .auth-hero {
+    grid-auto-flow: column;
+    align-items: center;
+    justify-content: start;
+    gap: var(--s3);
+    padding-top: calc(var(--s4) + env(safe-area-inset-top));
+    padding-bottom: calc(var(--s4) + var(--s6));
+  }
+
+  .auth-logo {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+  }
+
+  .auth-brand {
+    font-size: var(--fs-xl);
+  }
+
+  .auth-sub,
+  .auth-pill {
+    display: none;
+  }
+
+  .auth-tagline {
+    font-size: var(--fs-sm);
+  }
+}
+
+/* 넓은 화면: 소개와 폼을 나란히 */
+@media (min-width: 900px) {
+  .auth {
+    grid-template-columns: minmax(0, 1fr) minmax(420px, 520px);
+    grid-template-rows: none;
+  }
+
+  .auth-hero {
+    align-content: center;
+    padding: var(--s8) clamp(var(--s8), 6vw, 96px);
+  }
+
+  .auth-logo {
+    width: 112px;
+    height: 112px;
+    border-radius: 28px;
+  }
+
+  .auth-brand {
+    font-size: 56px;
+  }
+
+  .auth-tagline {
+    font-size: var(--fs-xl);
+  }
+
+  .auth-card {
+    align-content: center;
+    margin-top: 0;
+    padding: var(--s8) var(--s8);
+    border-radius: 0;
+  }
+}
 /* ================= 홈(대시보드) ================= */
 
 .dash-body,

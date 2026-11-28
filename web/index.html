@@ -30,53 +30,80 @@
   </div>
 
   <main id="auth" class="auth" hidden>
+    <!-- 첫인상: 로고와 워드마크, 이 앱이 무엇인지 한 줄. 로고는 logo.svg를 그대로 불러 쓴다(모양을 다시 그리지 않는다). -->
+    <section class="auth-hero" aria-labelledby="auth-title">
+      <img class="auth-logo" src="/static/icons/logo.svg" alt="" width="88" height="88">
+      <div class="auth-hero-text">
+        <h1 class="auth-brand" id="auth-title">매매모아</h1>
+        <p class="auth-tagline">캡처만 올리면 거래가 채워집니다</p>
+        <p class="auth-sub">체결 화면을 찍어 올리면 날짜·종목·거래를 읽어 날짜별·종목별로 모아 줍니다.</p>
+        <p class="auth-pill">사진은 이 서버에서만 읽습니다</p>
+      </div>
+    </section>
+
     <div class="auth-card">
-      <img class="auth-logo" src="/static/icons/logo.svg" alt="" width="72" height="72">
-      <h1 class="auth-brand">매매모아</h1>
+      <h2 class="auth-heading" id="auth-heading">로그인</h2>
       <p id="auth-lead" class="auth-lead"></p>
 
-      <form id="login-form" class="form" novalidate hidden>
+      <form id="login-form" class="form" novalidate hidden aria-labelledby="auth-heading">
         <div class="field">
           <label class="field-label" for="login-username">사용자 이름</label>
           <input class="input" id="login-username" name="username" type="text" autocomplete="username"
-                 autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="40" required>
+                 autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="40" required
+                 enterkeyhint="next" aria-describedby="login-username-msg">
+          <p class="field-msg is-error" id="login-username-msg"></p>
         </div>
         <div class="field">
           <label class="field-label" for="login-password">비밀번호</label>
-          <input class="input" id="login-password" name="password" type="password"
-                 autocomplete="current-password" maxlength="200" required>
+          <div class="pw-wrap">
+            <input class="input" id="login-password" name="password" type="password"
+                   autocomplete="current-password" maxlength="200" required enterkeyhint="go"
+                   aria-describedby="login-password-msg">
+          </div>
+          <p class="field-msg is-error" id="login-password-msg"></p>
         </div>
         <p class="form-msg" role="alert"></p>
-        <button class="btn btn-primary btn-block" type="submit">로그인</button>
+        <button class="btn btn-primary btn-block auth-submit" type="submit">로그인</button>
       </form>
 
-      <form id="setup-form" class="form" novalidate hidden>
+      <form id="setup-form" class="form" novalidate hidden aria-labelledby="auth-heading">
         <div class="field" id="setup-code-field" hidden>
           <label class="field-label" for="setup-code">설정 코드</label>
           <input class="input input-code" id="setup-code" name="setup_code" type="text" inputmode="numeric"
-                 maxlength="10" autocomplete="one-time-code" autocapitalize="off"
-                 spellcheck="false" aria-describedby="setup-code-hint">
+                 maxlength="10" autocomplete="one-time-code" autocapitalize="off" enterkeyhint="next"
+                 spellcheck="false" aria-describedby="setup-code-msg setup-code-hint">
+          <p class="field-msg is-error" id="setup-code-msg"></p>
           <p class="field-hint" id="setup-code-hint">서버 로그에 찍힌 숫자 8자리입니다. 서버를 켠 PC에서 열면 필요 없습니다.</p>
         </div>
         <div class="field">
           <label class="field-label" for="setup-username">사용자 이름</label>
           <input class="input" id="setup-username" name="username" type="text" autocomplete="username"
-                 autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="40" required>
-          <p class="field-hint">2~40자</p>
+                 autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="40" required
+                 enterkeyhint="next" aria-describedby="setup-username-msg setup-username-hint">
+          <p class="field-msg is-error" id="setup-username-msg"></p>
+          <p class="field-hint" id="setup-username-hint">2~40자</p>
         </div>
         <div class="field">
           <label class="field-label" for="setup-password">비밀번호</label>
-          <input class="input" id="setup-password" name="password" type="password"
-                 autocomplete="new-password" maxlength="200" required>
-          <p class="field-hint">10자 이상</p>
+          <div class="pw-wrap">
+            <input class="input" id="setup-password" name="password" type="password"
+                   autocomplete="new-password" maxlength="200" required enterkeyhint="next"
+                   aria-describedby="setup-password-msg setup-password-hint">
+          </div>
+          <p class="field-msg is-error" id="setup-password-msg"></p>
+          <p class="field-hint" id="setup-password-hint">10자 이상</p>
         </div>
         <div class="field">
           <label class="field-label" for="setup-password2">비밀번호 다시 입력</label>
-          <input class="input" id="setup-password2" name="password2" type="password"
-                 autocomplete="new-password" maxlength="200" required>
+          <div class="pw-wrap">
+            <input class="input" id="setup-password2" name="password2" type="password"
+                   autocomplete="new-password" maxlength="200" required enterkeyhint="go"
+                   aria-describedby="setup-password2-msg">
+          </div>
+          <p class="field-msg is-error" id="setup-password2-msg"></p>
         </div>
         <p class="form-msg" role="alert"></p>
-        <button class="btn btn-primary btn-block" type="submit">계정 만들기</button>
+        <button class="btn btn-primary btn-block auth-submit" type="submit">계정 만들기</button>
       </form>
     </div>
   </main>

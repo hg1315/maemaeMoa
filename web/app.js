@@ -17,6 +17,7 @@ import {
 import {
   closeModals,
   confirmDialog,
+  hasCoarsePointer,
   hasSuspendedModals,
   historySettled,
   openModal,
@@ -828,23 +829,55 @@ function formMsg(form) {
   return form.querySelector('.form-msg');
 }
 
+const HEADING = { login: '로그인', setup: '계정 만들기' };
+const SUBMIT = { login: ['로그인', '로그인하는 중…'], setup: ['계정 만들기', '계정을 만드는 중…'] };
+
+/** 칸 옆(아래)에 오류를 쓴다. 칸에 aria-invalid를 달고 초점을 준다. text가 비면 지운다. */
+function fieldError(input, text, { focus = true } = {}) {
+  const msg = document.getElementById(`${input.id}-msg`);
+  if (msg) msg.textContent = text || '';
+  if (text) input.setAttribute('aria-invalid', 'true');
+  else input.removeAttribute('aria-invalid');
+  if (text && focus) {
+    input.focus();
+    if (input.select && input.type !== 'password') input.select();
+  }
+}
+
+function clearAuthErrors(form) {
+  formMsg(form).textContent = '';
+  for (const input of form.querySelectorAll('input')) fieldError(input, '', { focus: false });
+}
+
 function showAuth(mode, lead) {
   active = false;
   els.boot.hidden = true;
   els.app.hidden = true;
   els.auth.hidden = false;
+  els.auth.dataset.mode = mode;
+  els.auth.classList.remove('is-typing');
+  // 비밀번호는 다시 가린 채로 시작한다.
+  for (const btn of els.auth.querySelectorAll('.pw-toggle')) {
+    const input = document.getElementById(btn.getAttribute('aria-controls'));
+    if (input) input.type = 'password';
+    btn.setAttribute('aria-pressed', 'false');
+    btn.setAttribute('aria-label', '비밀번호 보기');
+    btn.replaceChildren(icon('eye', { size: 22 }));
+  }
   els.loginForm.hidden = mode !== 'login';
   els.setupForm.hidden = mode !== 'setup';
   if (mode === 'setup') syncSetupCode();
+  $('auth-heading').textContent = HEADING[mode];
   els.authLead.textContent = lead || (mode === 'setup' && setupCodeRequired ? LEAD.setupCode : LEAD[mode]);
   const form = mode === 'setup' ? els.setupForm : els.loginForm;
-  formMsg(form).textContent = '';
+  clearAuthErrors(form);
   if (mode === 'login' && session.username && !form.elements.username.value) {
     form.elements.username.value = session.username;
   }
   let first = form.elements.username.value ? form.elements.password : form.elements.username;
   if (mode === 'setup' && setupCodeRequired && !$('setup-code').value) first = $('setup-code');
-  first.focus();
+  // 휴대폰에서는 자판이 갑자기 화면을 덮지 않게 바로 초점을 주지 않는다(누르면 그때).
+  if (!hasCoarsePointer()) first.focus();
 }
 
 function enterApp(username) {
@@ -882,22 +915,95 @@ function enterApp(username) {
   }
 }
 
+/** 보내는 동안: 칸·단추를 막고 단추 글자를 바꾼다(aria-busy). */
 function setBusy(form, busy) {
   for (const control of form.querySelectorAll('input, button')) control.disabled = busy;
+  const submit = form.querySelector('.auth-submit');
+  const mode = form === els.setupForm ? 'setup' : 'login';
+  if (submit) {
+    submit.textContent = SUBMIT[mode][busy ? 1 : 0];
+    submit.classList.toggle('is-loading', busy);
+    if (busy) submit.setAttribute('aria-busy', 'true');
+    else submit.removeAttribute('aria-busy');
+  }
+}
+
+/** 비밀번호 칸 오른쪽의 보기/숨기기 단추. */
+function addPasswordToggles() {
+  for (const wrap of document.querySelectorAll('#auth .pw-wrap')) {
+    const input = wrap.querySelector('input');
+    const btn = h('button', { type: 'button', class: 'icon-btn pw-toggle', 'aria-label': '비밀번호 보기', 'aria-pressed': 'false', 'aria-controls': input.id }, icon('eye', { size: 22 }));
+    btn.addEventListener('click', () => {
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.setAttribute('aria-pressed', String(show));
+      btn.setAttribute('aria-label', show ? '비밀번호 숨기기' : '비밀번호 보기');
+      btn.replaceChildren(icon(show ? 'eyeOff' : 'eye', { size: 22 }));
+      // 커서를 끝에 둔 채 칸에 초점을 돌려준다.
+      input.focus();
+      const end = input.value.length;
+      try {
+        input.setSelectionRange(end, end);
+      } catch {
+        // 커서를 옮길 수 없으면 넘어간다.
+      }
+    });
+    wrap.append(btn);
+  }
+}
+
+/**
+ * 휴대폰에서 칸을 누르면(자판이 올라오면) 위쪽 소개를 한 줄로 줄여 입력 칸과 단추가 보이게 한다.
+ * 화면이 낮은 기기는 CSS(max-height)로도 줄인다.
+ */
+function wireAuthTyping() {
+  const auth = els.auth;
+  auth.addEventListener('focusin', (event) => {
+    if (!event.target.matches('input')) return;
+    if (hasCoarsePointer()) auth.classList.add('is-typing');
+    // 자판이 다 올라온 뒤: 누르는 단추가 보이게 내리고, 그래도 입력 중인 칸이 가려지지 않게 맞춘다.
+    setTimeout(() => {
+      const form = event.target.form;
+      const submit = form && form.querySelector('.auth-submit');
+      if (submit) submit.scrollIntoView({ block: 'nearest' });
+      event.target.scrollIntoView({ block: 'nearest' });
+    }, 250);
+  });
+  auth.addEventListener('focusout', () => {
+    setTimeout(() => {
+      if (!auth.contains(document.activeElement) || !document.activeElement.matches('input, .pw-toggle')) auth.classList.remove('is-typing');
+    }, 0);
+  });
 }
 
 function wireAuth() {
+  addPasswordToggles();
+  wireAuthTyping();
+  // 칸을 고치면 그 칸의 오류를 지운다.
+  for (const form of [els.loginForm, els.setupForm]) {
+    form.addEventListener('input', (event) => {
+      if (event.target.matches('input')) fieldError(event.target, '', { focus: false });
+      formMsg(form).textContent = '';
+    });
+  }
+
   els.loginForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = els.loginForm;
     const msg = formMsg(form);
-    const username = form.elements.username.value.trim();
-    const password = form.elements.password.value;
-    if (!username || !password) {
-      msg.textContent = '사용자 이름과 비밀번호를 입력하세요.';
+    const userIn = form.elements.username;
+    const pwIn = form.elements.password;
+    const username = userIn.value.trim();
+    const password = pwIn.value;
+    clearAuthErrors(form);
+    if (!username) {
+      fieldError(userIn, '사용자 이름을 입력하세요.');
       return;
     }
-    msg.textContent = '';
+    if (!password) {
+      fieldError(pwIn, '비밀번호를 입력하세요.');
+      return;
+    }
     setBusy(form, true);
     try {
       const res = await api.login(username, password);
@@ -905,8 +1011,12 @@ function wireAuth() {
       enterApp(typeof res.username === 'string' ? res.username : username);
     } catch (err) {
       setBusy(form, false);
-      msg.textContent = err.message;
-      form.elements.password.focus();
+      // 사용자 이름·비밀번호가 맞지 않음(401)은 비밀번호 칸 옆에, 그 밖(시도 제한·연결)은 단추 위에.
+      if (err.status === 401) fieldError(pwIn, err.message);
+      else {
+        msg.textContent = err.message;
+        pwIn.focus();
+      }
     }
   });
 
@@ -914,31 +1024,33 @@ function wireAuth() {
     event.preventDefault();
     const form = els.setupForm;
     const msg = formMsg(form);
-    const username = form.elements.username.value.trim();
-    const password = form.elements.password.value;
-    const again = form.elements.password2.value;
-    const nameLength = [...username].length;
-    if (nameLength < 2 || nameLength > 40) {
-      msg.textContent = '사용자 이름은 2~40자로 입력하세요.';
-      return;
-    }
-    if ([...password].length < 10) {
-      msg.textContent = '비밀번호는 10자 이상으로 입력하세요.';
-      return;
-    }
-    if (password !== again) {
-      msg.textContent = '비밀번호가 서로 다릅니다.';
-      return;
-    }
+    const userIn = form.elements.username;
+    const pwIn = form.elements.password;
+    const againIn = form.elements.password2;
     const codeInput = $('setup-code');
+    const username = userIn.value.trim();
+    const password = pwIn.value;
+    const again = againIn.value;
+    clearAuthErrors(form);
     // 붙여 넣은 '1234 5678'·'1234-5678'도 받는다.
     const code = codeInput.value.replace(/[\s-]+/g, '');
     if (setupCodeRequired && !/^\d{8}$/.test(code)) {
-      msg.textContent = '설정 코드 숫자 8자리를 넣으세요.';
-      codeInput.focus();
+      fieldError(codeInput, '설정 코드 숫자 8자리를 넣으세요.');
       return;
     }
-    msg.textContent = '';
+    const nameLength = [...username].length;
+    if (nameLength < 2 || nameLength > 40) {
+      fieldError(userIn, '사용자 이름은 2~40자로 입력하세요.');
+      return;
+    }
+    if ([...password].length < 10) {
+      fieldError(pwIn, '비밀번호는 10자 이상으로 입력하세요.');
+      return;
+    }
+    if (password !== again) {
+      fieldError(againIn, '비밀번호가 서로 다릅니다.');
+      return;
+    }
     setBusy(form, true);
     try {
       const res = await api.setup(username, password, setupCodeRequired ? code : null);
@@ -955,18 +1067,18 @@ function wireAuth() {
         setupCodeRequired = true;
         syncSetupCode();
         els.authLead.textContent = LEAD.setupCode;
-        msg.textContent = wasShown
-          ? '설정 코드가 맞지 않습니다. 서버 로그에 찍힌 숫자 8자리를 다시 확인하세요. 다섯 번 틀리면 새 코드가 로그에 찍힙니다.'
-          : '이 기기에서는 설정 코드가 필요합니다. 서버 로그에 찍힌 숫자 8자리를 넣으세요.';
-        codeInput.focus();
-        codeInput.select();
+        fieldError(
+          codeInput,
+          wasShown
+            ? '설정 코드가 맞지 않습니다. 서버 로그에 찍힌 숫자 8자리를 다시 확인하세요. 다섯 번 틀리면 새 코드가 로그에 찍힙니다.'
+            : '이 기기에서는 설정 코드가 필요합니다. 서버 로그에 찍힌 숫자 8자리를 넣으세요.',
+        );
       } else {
         msg.textContent = err.message;
       }
     }
   });
 }
-
 // ---------- 시작 ----------
 
 async function checkStatus() {
