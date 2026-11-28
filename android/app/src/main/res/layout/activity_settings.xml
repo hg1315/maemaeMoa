@@ -159,6 +159,43 @@
             style="@style/Moa.TextButton"
             android:text="@string/battery_open" />
 
+        <!-- 진단: 안 될 때 사용자가 그대로 읽어 줄 수 있게 한 덩어리 글로 보여 준다(복사되는 글과 같다). -->
+        <TextView
+            style="@style/Moa.Section"
+            android:text="@string/section_diagnostics" />
+
+        <TextView
+            style="@style/Moa.Muted"
+            android:text="@string/diag_help" />
+
+        <TextView
+            android:id="@+id/diag_text"
+            style="@style/Moa.Body"
+            android:layout_marginTop="8dp"
+            android:background="@color/moa_line"
+            android:fontFamily="monospace"
+            android:padding="12dp"
+            android:textIsSelectable="true"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/diag_scan"
+                style="@style/Moa.Button"
+                android:text="@string/diag_scan" />
+
+            <Button
+                android:id="@+id/diag_copy"
+                style="@style/Moa.TextButton"
+                android:layout_marginStart="8dp"
+                android:layout_marginTop="8dp"
+                android:text="@string/diag_copy" />
+        </LinearLayout>
+
         <!-- 연결 -->
         <TextView
             style="@style/Moa.Section"

@@ -13,6 +13,20 @@ data class ScreenshotCandidate(
     val dateAddedMillis: Long,
 )
 
+/** [UploadPolicy.decide]의 답. UPLOAD가 아니면 올리지 않는 까닭이다. */
+enum class Decision {
+    UPLOAD,
+    /** 자동 올리기가 꺼져 있다. */
+    AUTO_UPLOAD_OFF,
+    /** 경로에 Screenshots가 들었지만 DCIM/Screenshots·Pictures/Screenshots가 아니다(예: Download/Screenshots). */
+    OUTSIDE_FOLDER,
+    NOT_IMAGE,
+    /** 고르지 않은 앱(앱을 하나도 고르지 않았을 때 포함). */
+    APP_NOT_PICKED,
+    /** 연결·자동 올리기를 켬·그 앱을 고름 가운데 가장 늦은 시각보다 먼저 저장됐다. */
+    BEFORE_START,
+}
+
 /** 자동 올리기 설정 중 "무엇을 올릴지"에 관한 것. */
 data class UploadSettings(
     val enabled: Boolean,
@@ -50,13 +64,17 @@ object UploadPolicy {
 
     fun appKey(displayName: String): String = ScreenshotName.parse(displayName).app ?: NO_APP
 
-    fun shouldUpload(candidate: ScreenshotCandidate, settings: UploadSettings, includeOlder: Boolean = false): Boolean {
-        if (!settings.enabled || settings.selectedApps.isEmpty()) return false
-        if (!isScreenshotFolder(candidate.relativePath)) return false
-        if (!ScreenshotName.isImage(candidate.displayName)) return false
-        val selectedAt = settings.selectedApps[appKey(candidate.displayName)] ?: return false
-        if (includeOlder) return true
-        return candidate.dateAddedMillis / 1000 >= startOf(settings, selectedAt) / 1000
+    fun shouldUpload(candidate: ScreenshotCandidate, settings: UploadSettings, includeOlder: Boolean = false): Boolean =
+        decide(candidate, settings, includeOlder) == Decision.UPLOAD
+
+    /** 올릴지와, 올리지 않는다면 그 까닭(진단 화면의 "제외한 이유별 수"). 검사 순서가 곧 까닭의 우선순위다. */
+    fun decide(candidate: ScreenshotCandidate, settings: UploadSettings, includeOlder: Boolean = false): Decision {
+        if (!settings.enabled) return Decision.AUTO_UPLOAD_OFF
+        if (!isScreenshotFolder(candidate.relativePath)) return Decision.OUTSIDE_FOLDER
+        if (!ScreenshotName.isImage(candidate.displayName)) return Decision.NOT_IMAGE
+        val selectedAt = settings.selectedApps[appKey(candidate.displayName)] ?: return Decision.APP_NOT_PICKED
+        if (includeOlder) return Decision.UPLOAD
+        return if (candidate.dateAddedMillis / 1000 >= startOf(settings, selectedAt) / 1000) Decision.UPLOAD else Decision.BEFORE_START
     }
 
     /** 그 앱의 스크린샷을 자동으로 올리기 시작하는 시각: 연결·켬·고름 가운데 가장 늦은 것. */

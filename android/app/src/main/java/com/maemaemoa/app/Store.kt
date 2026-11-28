@@ -6,7 +6,11 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.maemaemoa.app.core.Failure
+import com.maemaemoa.app.core.FailureNote
 import com.maemaemoa.app.core.MiniJson
+import com.maemaemoa.app.core.ScanStats
+import com.maemaemoa.app.core.ServerCheck
 import com.maemaemoa.app.core.UploadQueue
 import com.maemaemoa.app.core.UploadSettings
 import com.maemaemoa.app.core.long
@@ -183,6 +187,36 @@ class AppSettings(context: Context) {
         return true
     }
 
+    // ── 진단(설정 화면의 "진단" 구획). 비밀이 아닌 분류·건수·시각만 둔다. ──
+
+    /** 서버에 물은 결과를 남긴다([MoaApi]의 observer로 넘긴다). */
+    fun serverObserver(): (Int?, Failure?) -> Unit = { status, failure -> recordServer(status, failure, System.currentTimeMillis()) }
+
+    fun recordServer(status: Int?, failure: Failure?, nowMillis: Long) {
+        prefs.edit().putString("last_server", MiniJson.write(mapOf("at" to nowMillis, "status" to status, "failure" to failure?.name))).apply()
+    }
+
+    fun lastServer(): ServerCheck? = runCatching {
+        val json = MiniJson.parseObject(prefs.getString("last_server", null) ?: return null)
+        ServerCheck(json.long("at") ?: return null, json.long("status")?.toInt(), json.string("failure")?.let { name -> Failure.entries.firstOrNull { it.name == name } })
+    }.getOrNull()
+
+    /** 작업의 스캔과 "지금 스캔"은 따로 남긴다(작업은 새 것만 보아 찾은 수가 자주 0이다). */
+    fun recordScan(stats: ScanStats) {
+        prefs.edit().putString(if (stats.manual) "last_scan_manual" else "last_scan_auto", stats.serialize()).apply()
+    }
+
+    fun lastScan(manual: Boolean): ScanStats? = ScanStats.deserialize(prefs.getString(if (manual) "last_scan_manual" else "last_scan_auto", null))
+
+    fun recordFailure(text: String, nowMillis: Long) {
+        prefs.edit().putString("last_failure", MiniJson.write(mapOf("at" to nowMillis, "text" to text))).apply()
+    }
+
+    fun lastFailure(): FailureNote? = runCatching {
+        val json = MiniJson.parseObject(prefs.getString("last_failure", null) ?: return null)
+        FailureNote(json.long("at") ?: return null, json.string("text") ?: return null)
+    }.getOrNull()
+
     fun loadQueue(): UploadQueue = UploadQueue.deserialize(prefs.getString("queue", null))
 
     fun saveQueue(queue: UploadQueue) {
@@ -203,6 +237,10 @@ class AppSettings(context: Context) {
             .putBoolean("disconnected", false)
             .putLong("scanned_until", pairedAtMillis / 1000)
             .putString("last_result", "")
+            .remove("last_server")
+            .remove("last_scan_auto")
+            .remove("last_scan_manual")
+            .remove("last_failure")
             .commit()
     }
 
