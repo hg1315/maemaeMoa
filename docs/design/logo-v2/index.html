@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>매매모아 로고 v2</title>
+<style>
+  @font-face { font-family: 'LaundryGothic'; src: url('../../../web/fonts/LaundryGothic-Bold.woff2') format('woff2'); font-weight: 700; }
+  @font-face { font-family: 'LaundryGothic'; src: url('../../../web/fonts/LaundryGothic-Regular.woff2') format('woff2'); font-weight: 400; }
+  body { margin: 0; font: 15px/1.5 'LaundryGothic', system-ui, sans-serif; background: #eef1f5; color: #1b2233; }
+  main { max-width: 820px; margin: 0 auto; padding: 24px 16px 40px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 0 0 2px; }
+  p { margin: 0 0 12px; color: #4a5568; }
+  .lead { margin-bottom: 18px; }
+  .card { background: #fff; border-radius: 18px; padding: 18px 20px; margin-bottom: 16px; }
+  .row { display: flex; gap: 22px; align-items: flex-end; flex-wrap: wrap; }
+  .big { display: block; }
+  figure { margin: 0; text-align: center; font-size: 12px; color: #4a5568; }
+  figure img { display: block; margin: 0 auto 6px; }
+  .px { image-rendering: pixelated; }
+  .bars { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 52px; padding: 0 14px; border-radius: 12px; }
+  .bar.light { background: #f2f3f5; color: #16181d; }
+  .bar.dark { background: #0e1013; color: #eceef1; }
+  .brand { display: inline-flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 700; }
+  .brand img { display: block; }
+  .tab { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; opacity: .7; }
+  @media (max-width: 560px) { .bars { grid-template-columns: 1fr; } }
+</style></head><body><main>
+  <h1>매매모아 로고 v2 — 스케치 배치</h1>
+  <p class="lead">둥근 파란 타일 안에 작은 네모 셋(왼쪽 위·오른쪽 위·왼쪽 아래)이 떨어져 있고, 큰 동그라미가 2×2 격자의 한가운데에서 세 네모의 안쪽 모서리를 덮는다. 오른쪽 아래 칸은 비어 동그라미의 호만 나온다. 다섯 안 모두 이 배치를 지킨다.</p>
+  <section class="card">
+    <h2>01 · 스케치 그대로</h2>
+    <p>네모 0.41·간격 0.19·반지름 0.39, 중심은 격자 정중앙. 겹친 자리를 가는 틈(타일 폭의 2.3%)으로 떼어 냈다.</p>
+    <div class="row">
+      <img class="big" src="01.svg" width="168" height="168" alt="01 큰 것">
+      <figure><img src="01.svg" width="48" height="48" alt=""><figcaption>48px</figcaption></figure>
+      <figure><img src="01.svg" width="16" height="16" alt=""><figcaption>16px</figcaption></figure>
+      <figure><img class="px" src="01-16.png" width="64" height="64" alt=""><figcaption>16px 확대</figcaption></figure>
+    </div>
+    <div class="bars">
+      <div class="bar light"><span class="brand"><img src="01.svg" width="28" height="28" alt="">매매모아</span><span class="tab">16px <img src="01.svg" width="16" height="16" alt=""></span></div>
+      <div class="bar dark"><span class="brand"><img src="01.svg" width="28" height="28" alt="">매매모아</span><span class="tab">16px <img src="01.svg" width="16" height="16" alt=""></span></div>
+    </div>
+  </section>
+  <section class="card">
+    <h2>02 · 굵은 틈</h2>
+    <p>동그라미를 작게(0.32), 틈을 굵게(5.5%), 네모 모서리를 아주 둥글게. 흰 네모가 더 많이 보이고 작은 크기에서 덜 뭉개진다.</p>
+    <div class="row">
+      <img class="big" src="02.svg" width="168" height="168" alt="02 큰 것">
+      <figure><img src="02.svg" width="48" height="48" alt=""><figcaption>48px</figcaption></figure>
+      <figure><img src="02.svg" width="16" height="16" alt=""><figcaption>16px</figcaption></figure>
+      <figure><img class="px" src="02-16.png" width="64" height="64" alt=""><figcaption>16px 확대</figcaption></figure>
+    </div>
+    <div class="bars">
+      <div class="bar light"><span class="brand"><img src="02.svg" width="28" height="28" alt="">매매모아</span><span class="tab">16px <img src="02.svg" width="16" height="16" alt=""></span></div>
+      <div class="bar dark"><span class="brand"><img src="02.svg" width="28" height="28" alt="">매매모아</span><span class="tab">16px <img src="02.svg" width="16" height="16" alt=""></span></div>
+    </div>
+  </section>
+  <section class="card">
+    <h2>03 · 쏠린 틈</h2>
+    <p>동그라미를 빈 칸 쪽으로 살짝 옮기고, 틈은 왼쪽 위에서 굵고 양옆으로 가늘어지는 초승달. 네모는 각지게.</p>
+    <div class="row">
+      <img class="big" src="03.svg" width="168" height="168" alt="03 큰 것">
+      <figure><img src="03.svg" width="48" height="48" alt=""><figcaption>48px</figcaption></figure>
+      <figure><img src="03.svg" width="16" height="16" alt=""><figcaption>16px</figcaption></figure>
+      <figure><img class="px" src="03-16.png" width="64" height="64" alt=""><figcaption>16px 확대</figcaption></figure>
+    </div>
+    <div class="bars">
+      <div class="bar light"><span class="brand"><img src="03.svg" width="28" height="28" alt="">매매모아</span><span class="tab">16px <img src="03.svg" width="16" height="16" alt=""></span></div>
+      <div class="bar dark"><span class="brand"><img src="03.svg" width="28" height="28" alt="">매매모아</span><span class="tab">16px <img src="03.svg" width="16" height="16" alt=""></span></div>
+    </div>
+  </section>
+  <section class="card">
+    <h2>04 · 고리(ㅇ)</h2>
+    <p>동그라미를 고리로 만들어 ㅁㅁㅁㅇ(매·매·모·아)를 드러냈다. 고리 안은 타일 색, 틈은 보통.</p>
+    <div class="row">
+      <img class="big" src="04.svg" width="168" height="168" alt="04 큰 것">
+      <figure><img src="04.svg" width="48" height="48" alt=""><figcaption>48px</figcaption></figure>
+      <figure><img src="04.svg" width="16" height="16" alt=""><figcaption>16px</figcaption></figure>
+      <figure><img class="px" src="04-16.png" width="64" height="64" alt=""><figcaption>16px 확대</figcaption></figure>
+    </div>
+    <div class="bars">
+      <div class="bar light"><span class="brand"><img src="04.svg" width="28" height="28" alt="">매매모아</span><span class="tab">16px <img src="04.svg" width="16" height="16" alt=""></span></div>
+      <div class="bar dark"><span class="brand"><img src="04.svg" width="28" height="28" alt="">매매모아</span><span class="tab">16px <img src="04.svg" width="16" height="16" alt=""></span></div>
+    </div>
+  </section>
+  <section class="card">
+    <h2>05 · 색 바꿈</h2>
+    <p>노란 네모·흰 동그라미. 네모를 작게(0.37)·간격을 넓게(0.26)·동그라미를 크게(0.42).</p>
+    <div class="row">
+      <img class="big" src="05.svg" width="168" height="168" alt="05 큰 것">
+      <figure><img src="05.svg" width="48" height="48" alt=""><figcaption>48px</figcaption></figure>
+      <figure><img src="05.svg" width="16" height="16" alt=""><figcaption>16px</figcaption></figure>
+      <figure><img class="px" src="05-16.png" width="64" height="64" alt=""><figcaption>16px 확대</figcaption></figure>
+    </div>
+    <div class="bars">
+      <div class="bar light"><span class="brand"><img src="05.svg" width="28" height="28" alt="">매매모아</span><span class="tab">16px <img src="05.svg" width="16" height="16" alt=""></span></div>
+      <div class="bar dark"><span class="brand"><img src="05.svg" width="28" height="28" alt="">매매모아</span><span class="tab">16px <img src="05.svg" width="16" height="16" alt=""></span></div>
+    </div>
+  </section>
+</main></body></html>

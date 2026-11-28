@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="매매모아">
+  <!-- 05 색 바꿈: 노란 네모·흰 동그라미, 네모 작게(0.37)·간격 넓게(0.26), 반지름 0.42, 틈 14 -->
+  <rect width="512" height="512" rx="116" fill="#2b5cf6"/>
+  <mask id="gap"><rect width="512" height="512" fill="#fff"/><circle cx="256" cy="256" r="148" fill="#000"/></mask>
+  <g fill="#ffc83d" mask="url(#gap)">
+    <rect x="96" y="96" width="118" height="118" rx="34"/>
+    <rect x="298" y="96" width="118" height="118" rx="34"/>
+    <rect x="96" y="298" width="118" height="118" rx="34"/>
+  </g>
+  <circle cx="256" cy="256" r="134" fill="#ffffff"/>
+</svg>

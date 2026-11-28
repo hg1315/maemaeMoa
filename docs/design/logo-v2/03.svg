@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="매매모아">
+  <!-- 03 쏠린 틈: 동그라미가 빈 칸 쪽으로 살짝, 틈은 왼쪽 위가 굵은 초승달, 네모는 각지게 -->
+  <rect width="512" height="512" rx="116" fill="#2b5cf6"/>
+  <mask id="gap"><rect width="512" height="512" fill="#fff"/><circle cx="240" cy="240" r="138" fill="#000"/></mask>
+  <g fill="#ffffff" mask="url(#gap)">
+    <rect x="96" y="96" width="136" height="136" rx="12"/>
+    <rect x="280" y="96" width="136" height="136" rx="12"/>
+    <rect x="96" y="280" width="136" height="136" rx="12"/>
+  </g>
+  <circle cx="264" cy="264" r="118" fill="#ffc83d"/>
+</svg>
