@@ -39,9 +39,10 @@ function sheet(titleText, ...children) {
 
 /**
  * 모음에 추가. ids: 고른 캡처 id들. current: 한 장일 때 그 사진의 태그(체크된 채로 시작, 풀면 뺀다).
- * onDone()은 바꾼 뒤에 부른다.
+ * 화면을 먼저 바꾼다: onApply({tags}|{added})를 곧바로 부르고 시트를 닫은 뒤 서버에 보낸다.
+ * onDone()은 서버 응답 뒤에 부른다(실패해도 부른다 — 서버 상태로 되돌려 그리게). 실패하면 알린다.
  */
-export async function openCollectionPicker({ ids, current = null, onDone }) {
+export async function openCollectionPicker({ ids, current = null, onApply, onDone }) {
   const single = ids.length === 1 && Array.isArray(current);
   const initial = new Set((single ? current : []).map(foldName));
   const chosen = new Map(); // fold → 표시 이름
@@ -123,10 +124,7 @@ export async function openCollectionPicker({ ids, current = null, onDone }) {
     addNew();
   });
 
-  const items = await userCollections();
-  status.textContent = items.length || rows.size ? '' : '아직 내 모음이 없습니다. 위에 이름을 적어 새로 만드세요.';
-  for (const item of items) if (!rows.has(foldName(item.name))) list.append(row(item.name, item.count, item.cover));
-
+  // 목록을 다 읽기 전에도 새 모음 만들기·저장이 되게 단추를 먼저 잇는다.
   doneBtn.addEventListener('click', async () => {
     const add = [...chosen].filter(([key]) => !initial.has(key)).map(([, name]) => name);
     const remove = single ? current.filter((name) => !chosen.has(foldName(name))) : [];
@@ -135,26 +133,25 @@ export async function openCollectionPicker({ ids, current = null, onDone }) {
       else msg.textContent = '넣을 모음을 고르세요.';
       return;
     }
-    doneBtn.disabled = true;
-    cancelBtn.disabled = true;
+    // 한 장: 지금 태그에서 뺄 것을 빼고 새 모음을 뒤에 붙인다(순서 유지).
+    const nextTags = single ? [...current.filter((name) => chosen.has(foldName(name))), ...add] : null;
+    // 화면을 먼저 바꾸고(시트 닫기·알림·onApply) 서버에 보낸다. 실패하면 되돌려 그리고 알린다.
+    close();
+    toast(single ? '모음을 바꿨습니다.' : `고른 ${groupDigits(ids.length)}장을 ${add.length === 1 ? `‘${add[0]}’에` : `모음 ${add.length}개에`} 넣었습니다.`);
+    if (onApply) onApply(single ? { tags: nextTags } : { added: add });
     try {
-      if (single) {
-        // 한 장: 지금 태그에서 뺄 것을 빼고 새 모음을 뒤에 붙인다(순서 유지).
-        const keepTags = current.filter((name) => chosen.has(foldName(name)));
-        await api.patchAsset(ids[0], { tags: [...keepTags, ...add] });
-      } else {
-        await api.bulkAssets({ ids, add_tags: add });
-      }
-      bumpData();
-      close();
-      toast(single ? '모음을 바꿨습니다.' : `고른 ${groupDigits(ids.length)}장을 ${add.length === 1 ? `‘${add[0]}’에` : `모음 ${add.length}개에`} 넣었습니다.`);
-      if (onDone) onDone();
+      if (single) await api.patchAsset(ids[0], { tags: nextTags });
+      else await api.bulkAssets({ ids, add_tags: add });
     } catch (err) {
-      msg.textContent = err.message;
-      doneBtn.disabled = false;
-      cancelBtn.disabled = false;
+      toast(`모음에 넣지 못해 되돌렸습니다. ${err.message}`);
     }
+    bumpData();
+    if (onDone) onDone();
   });
+
+  const items = await userCollections();
+  status.textContent = items.length || rows.size ? '' : '아직 내 모음이 없습니다. 위에 이름을 적어 새로 만드세요.';
+  for (const item of items) if (!rows.has(foldName(item.name))) list.append(row(item.name, item.count, item.cover));
 }
 
 /** 유형 바꾸기(여러 장). onDone()은 바꾼 뒤에 부른다. */

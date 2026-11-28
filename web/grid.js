@@ -333,6 +333,23 @@ export function captureGrid({ query, group = 'month', selection = null, onFirst,
     refresh: () => load({ reset: true }),
     items: () => items,
     total: () => total,
+    /** 화면 먼저: 확인한 칸의 '확인 필요' 점을 지운다(서버 응답 뒤 refresh가 진짜 값으로 다시 그린다). */
+    markConfirmed(ids) {
+      for (const id of ids) {
+        const btn = cells.get(id);
+        if (!btn) continue;
+        const dot = btn.querySelector('.mark-review');
+        if (dot) dot.remove();
+        btn.setAttribute('aria-label', btn.getAttribute('aria-label').replace(', 확인 필요', ''));
+      }
+    },
+    /** 화면 먼저: 칸을 숨긴다/다시 보인다(모음에서 빼기의 실행 취소). */
+    hide(ids) {
+      for (const id of ids) if (cells.get(id)) cells.get(id).hidden = true;
+    },
+    unhide(ids) {
+      for (const id of ids) if (cells.get(id)) cells.get(id).hidden = false;
+    },
     /** 선택 상태를 칸에 반영한다. */
     syncSelection() {
       const on = Boolean(selection && selection.active);

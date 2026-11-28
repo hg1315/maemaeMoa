@@ -6,7 +6,7 @@
 
 import { h, uid } from './dom.js';
 import { api } from './api.js';
-import { confirmDialog, openModal, toast } from './components.js';
+import { confirmDialog, focusSheetStart, openModal, toast } from './components.js';
 import { formatDateTime } from './dates.js';
 import { assetHash, formatBytes, thumbUrl } from './format.js';
 import { icon } from './icons.js';
@@ -557,8 +557,8 @@ export function openIssueSheet({ kind = 'bug', title = '', body = '', assetId = 
   syncContext();
   syncOnline();
   renderFiles();
-  // 입력 칸에 바로 초점을 주면 휴대폰 자판이 시트를 가리므로 제목에 둔다.
-  heading.focus();
+  // 열 때 초점: 마우스·키보드 기기는 제목 칸, 휴대폰은 시트 제목(자판이 갑자기 시트를 덮지 않게).
+  focusSheetStart(heading, titleIn);
   return close;
 }
 

@@ -18,7 +18,9 @@ import {
   closeModals,
   confirmDialog,
   hasSuspendedModals,
+  historySettled,
   openModal,
+  reducedMotion,
   resumeModals,
   suspendModals,
   toast,
@@ -183,7 +185,9 @@ const ctx = {
     rememberTab(route.name);
   },
   /** 그 주소로 간다. 이미 같은 주소면 화면을 새로 그린다. */
-  go(hash) {
+  async go(hash) {
+    // 방금 닫은 창의 방문 기록 정리가 끝난 뒤에 주소를 바꾼다(늦게 끝나는 history.back이 새 주소를 지우지 않게).
+    await historySettled();
     const before = location.href;
     location.hash = hash;
     if (location.href === before) route({ force: true });
@@ -194,6 +198,10 @@ const ctx = {
   },
   reload() {
     route({ force: true });
+  },
+  /** 목록 화면이 '그 자리에서 다시 읽기'를 알려 준다(상세에서 돌아왔을 때 스크롤 위치를 지키려고). */
+  setRefresher(fn) {
+    main.refresher = typeof fn === 'function' ? fn : null;
   },
   logout() {
     logout();
@@ -275,11 +283,65 @@ function showViewError(container, err) {
   );
 }
 
+// ---------- 화면 전환(View Transitions) ----------
+// 탭 사이는 짧은 교차, 목록 → 상세는 옆에서 밀려 들어오고 뒤로 가면 반대로. API가 없거나 움직임 줄이기면 바로 바꾼다.
+
+let lastNav = null; // {key, name, root}
+
+function isRootTab(r) {
+  return TAB_NAMES.includes(r.name) && !r.args.length;
+}
+
+/** 이번 이동의 전환 종류: 'tab' | 'forward' | 'back' | null(전환 없음). */
+function navKind(r, dir) {
+  if (!dir || !lastNav || lastNav.key === r.key) return null;
+  if (lastNav.root && isRootTab(r)) return 'tab';
+  return dir;
+}
+
+function withTransition(kind, update) {
+  if (!kind || typeof document.startViewTransition !== 'function' || reducedMotion() || document.hidden) return update();
+  return new Promise((resolve, reject) => {
+    const root = document.documentElement;
+    root.dataset.nav = kind;
+    let vt;
+    try {
+      vt = document.startViewTransition(() => {
+        const p = Promise.resolve().then(update);
+        p.then(resolve, reject);
+        // 내용이 다 올 때까지 화면을 멈춰 두지 않는다: 새 화면의 첫 모습(뼈대)이 그려지는 순간만 기다린다.
+        return Promise.race([p.catch(() => {}), new Promise((done) => setTimeout(done, 80))]);
+      });
+    } catch {
+      delete root.dataset.nav;
+      Promise.resolve().then(update).then(resolve, reject);
+      return;
+    }
+    // 새 전환이 앞 전환을 건너뛰게 하면 ready·updateCallbackDone이 거부된다(정상). 처리하지 않은 거부로 남기지 않는다.
+    vt.ready.catch(() => {});
+    vt.updateCallbackDone.catch(() => {});
+    vt.finished
+      .catch(() => {})
+      .finally(() => {
+        if (root.dataset.nav === kind) delete root.dataset.nav;
+      });
+  });
+}
+
 /**
  * 지금 주소에 맞는 화면을 보여 준다.
  * force: 같은 주소여도 새로 그린다. keepDetail: 이미 열린 상세는 그대로 둔다(다시 로그인한 직후).
+ * nav: 'forward' | 'back'(주소가 바뀌어 온 경우) — 화면 전환 방향.
  */
-async function route({ force = false, keepDetail = false, keepModals = false } = {}) {
+async function route({ force = false, keepDetail = false, keepModals = false, nav = null } = {}) {
+  if (!active) return;
+  const r = parseHash();
+  const kind = force ? null : navKind(r, nav);
+  lastNav = { key: r.key, name: r.name, root: isRootTab(r) };
+  return withTransition(kind, () => routeNow({ force, keepDetail, keepModals }));
+}
+
+async function routeNow({ force = false, keepDetail = false, keepModals = false } = {}) {
   if (!active) return;
   if (!keepModals) closeModals();
   const r = parseHash();
@@ -341,9 +403,24 @@ async function route({ force = false, keepDetail = false, keepModals = false } =
     window.scrollTo(0, main.scrollY);
     return;
   }
+  if (!force && sameKey && main.refresher) {
+    // 상세에서 무엇을 바꾸고 돌아온 경우: 화면을 새로 그리지 않고 그 자리에서 다시 읽는다(스크롤 위치 그대로).
+    // 캡처 그리드·거래 목록처럼 이어 불러온 목록은 새로 그리면 보던 곳까지 다시 내려갈 수 없다.
+    main.version = dataVersion();
+    const y = main.scrollY;
+    window.scrollTo(0, y);
+    try {
+      await main.refresher();
+    } catch {
+      // 다시 읽지 못하면 보던 내용을 그대로 둔다.
+    }
+    if (shown === 'main' && main.key === r.key) window.scrollTo(0, y);
+    return;
+  }
   const restoreY = sameKey && !force ? main.scrollY : 0;
   main.key = r.key;
   main.version = dataVersion();
+  main.refresher = null;
   window.scrollTo(0, 0);
   try {
     await render(els.view, r, ctx);
@@ -936,8 +1013,9 @@ function boot() {
   initPwa();
 
   window.addEventListener('hashchange', () => {
+    const before = historyIndex;
     syncHistoryIndex();
-    route();
+    route({ nav: historyIndex < before ? 'back' : 'forward' });
   });
 
   checkStatus();

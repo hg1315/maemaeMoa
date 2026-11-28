@@ -1109,16 +1109,34 @@ textarea.input {
   overscroll-behavior: contain;
 }
 
-.dialog-sheet::before {
-  content: "";
-  position: absolute;
-  top: var(--s2);
-  left: 50%;
+/* 손잡이: 잡고 아래로 끌어 닫는다(손가락을 따라오는 값은 CSSOM으로 --drag-y에 넣는다) */
+.sheet-grip {
+  position: sticky;
+  z-index: 2;
+  top: calc(var(--s6) * -1);
+  display: grid;
+  place-items: center;
+  height: 28px;
+  margin: calc(var(--s6) * -1) calc(var(--s5) * -1) 0;
+  background: var(--surface);
+  cursor: grab;
+  touch-action: none;
+}
+
+.sheet-grip-bar {
   width: 40px;
   height: 5px;
   border-radius: var(--r-pill);
   background: var(--fill-strong);
-  transform: translateX(-50%);
+}
+
+.dialog-sheet {
+  transform: translateY(var(--drag-y, 0));
+  transition: transform 220ms ease;
+}
+
+.dialog-sheet.is-dragging {
+  transition: none;
 }
 
 .dialog-sheet[open] {
@@ -3770,6 +3788,177 @@ body.is-focus .tabbar {
   position: relative;
 }
 
+/* ================= 누르는 느낌·화면 전환(F8-2) ================= */
+
+/* 두 번 눌러 확대 지연을 없애고, 브라우저의 회색 탭 하이라이트 대신 우리 눌림 반응을 쓴다 */
+a,
+button,
+summary,
+label.btn,
+[role="button"],
+.cap,
+.trade-main {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* 눌림 반응(100ms 안): 단추·칩·칸은 살짝 줄어들고, 줄 목록은 면이 짙어진다 */
+.btn,
+.icon-btn,
+.chip-btn,
+.toggle-btn,
+.seg-btn,
+.choice,
+.cap,
+.col-card,
+.collection-chip,
+.tab,
+.tab-plus,
+.sel-act,
+.pick-row,
+.photo-btn,
+.toast-action {
+  transition: transform 90ms ease-out, background-color 90ms ease-out, opacity 90ms ease-out;
+}
+
+.btn:active:not(:disabled),
+.icon-btn:active:not(:disabled),
+.chip-btn:active,
+.toggle-btn:active,
+.seg-btn:active,
+.choice:active,
+.cap:active,
+.col-card:active,
+.collection-chip:active,
+.tab:active,
+.tab-plus:active,
+.sel-act:active:not(:disabled),
+.toast-action:active {
+  transform: scale(0.96);
+}
+
+.photo-btn:active {
+  transform: scale(0.99);
+}
+
+.row-link,
+.trade-main,
+.pick-row,
+.filters-summary {
+  transition: background-color 90ms ease-out;
+}
+
+.row-link:active,
+.trade-main:not(.is-static):active,
+.pick-row:active,
+.filters-summary:active {
+  opacity: 1;
+  background-color: var(--fill);
+}
+
+/* 불러오는 동안의 뼈대: 300ms 안에 끝나면 보이지 않는다(깜빡임 방지) */
+.skeleton {
+  animation: skeleton-in 1ms linear 300ms both;
+}
+
+@keyframes skeleton-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* 화면 전환(View Transitions가 있을 때만): 탭 사이는 교차, 목록 → 상세는 옆에서, 뒤로는 반대로 */
+.tabbar {
+  view-transition-name: tabbar;
+}
+
+.topbar {
+  view-transition-name: topbar;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 200ms;
+}
+
+html[data-nav="forward"]::view-transition-old(root) {
+  animation: vt-out-left 260ms ease both;
+}
+
+html[data-nav="forward"]::view-transition-new(root) {
+  animation: vt-in-right 260ms ease both;
+}
+
+html[data-nav="back"]::view-transition-old(root) {
+  animation: vt-out-right 240ms ease both;
+}
+
+html[data-nav="back"]::view-transition-new(root) {
+  animation: vt-in-left 240ms ease both;
+}
+
+@keyframes vt-in-right {
+  from {
+    transform: translateX(28%);
+    opacity: 0;
+  }
+}
+
+@keyframes vt-out-left {
+  to {
+    transform: translateX(-12%);
+    opacity: 0;
+  }
+}
+
+@keyframes vt-in-left {
+  from {
+    transform: translateX(-12%);
+    opacity: 0;
+  }
+}
+
+@keyframes vt-out-right {
+  to {
+    transform: translateX(28%);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn:active:not(:disabled),
+  .icon-btn:active:not(:disabled),
+  .chip-btn:active,
+  .toggle-btn:active,
+  .seg-btn:active,
+  .choice:active,
+  .cap:active,
+  .col-card:active,
+  .collection-chip:active,
+  .tab:active,
+  .tab-plus:active,
+  .sel-act:active:not(:disabled),
+  .toast-action:active,
+  .photo-btn:active {
+    transform: none;
+    filter: brightness(0.94);
+  }
+
+  .dialog-sheet {
+    transition: none;
+  }
+
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  ::view-transition-group(*) {
+    animation: none !important;
+  }
+}
+
 .thumb-count {
   position: absolute;
   right: -4px;
@@ -4331,11 +4520,17 @@ body.is-focus .tabbar {
   .dialog-sheet {
     width: 100%;
     max-width: 100%;
-    max-height: calc(100dvh - 12px - env(safe-area-inset-top));
-    margin: auto 0 0;
+    /* 화면 키보드가 올라오면(--kb, visualViewport) 그 위로 올라가 입력 칸과 저장 단추가 가려지지 않게 */
+    max-height: calc(100dvh - 12px - env(safe-area-inset-top) - var(--kb, 0px));
+    margin: auto 0 var(--kb, 0px);
     padding-right: max(var(--s5), env(safe-area-inset-right));
     padding-left: max(var(--s5), env(safe-area-inset-left));
     border-radius: var(--r-lg) var(--r-lg) 0 0;
+  }
+
+  .sheet-grip {
+    margin-right: calc(max(var(--s5), env(safe-area-inset-right)) * -1);
+    margin-left: calc(max(var(--s5), env(safe-area-inset-left)) * -1);
   }
 }
 

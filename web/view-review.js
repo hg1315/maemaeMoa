@@ -8,7 +8,7 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
-import { toast } from './components.js';
+import { toast, vibrate } from './components.js';
 import { NONE, TRADE_SIDE_LABEL, assetName, formatShares, formatWon, groupDigits, isNum, originalUrl } from './format.js';
 import { formatDateWeekday } from './dates.js';
 import { factChips, isAnalyzing, needsReview, resultLine, skippedRows } from './analysis.js';
@@ -129,14 +129,6 @@ function conflictCard(trade, onDone) {
   keepNew.addEventListener('click', () => act(keepNew, () => api.mergeTrade(existing.id, trade.id), '이 캡처의 값으로 하나로 합쳤습니다.'));
   both.addEventListener('click', () => act(both, () => api.keepBothTrades(trade.id), '둘 다 맞는 거래로 두었습니다.'));
   return card;
-}
-
-function vibrate(ms) {
-  try {
-    if (navigator.vibrate) navigator.vibrate(ms);
-  } catch {
-    // 진동이 없으면 조용히 넘어간다.
-  }
 }
 
 export async function renderReview(container, route, ctx) {

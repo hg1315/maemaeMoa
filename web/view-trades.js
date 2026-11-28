@@ -285,5 +285,6 @@ export async function renderTrades(container, route, ctx) {
       h('section', { class: 'card list-card' }, pager.el),
     ),
   );
+  if (ctx.setRefresher) ctx.setRefresher(() => pager.refresh());
   await pager.load();
 }

@@ -22,20 +22,39 @@ import {
 // ---------- 알림 ----------
 
 let toastTimer = null;
+let toastDone = null; // 지금 알림이 사라질 때 부를 함수(실행 취소 알림의 '그대로 두기')
 
-/** 잠깐 뜨는 알림. action {label, href}을 주면 오른쪽에 링크를 붙이고 조금 더 오래 둔다. */
-export function toast(message, { action = null } = {}) {
+/**
+ * 잠깐 뜨는 알림(하단 탭 위, aria-live로 화면 낭독기가 읽는다).
+ * action: {label, href} 링크 또는 {label, onClick} 단추. duration(ms)을 주지 않으면 4초(동작이 있으면 7초).
+ * onExpire(): 시간이 다 되었거나 다른 알림이 덮었을 때(동작을 누르지 않았을 때) 부른다.
+ */
+export function toast(message, { action = null, duration = null, onExpire = null } = {}) {
   const el = document.getElementById('toast');
   if (!el) return;
+  // 앞 알림이 실행 취소 알림이면 덮기 전에 그대로 진행시킨다.
+  if (toastDone) {
+    const fn = toastDone;
+    toastDone = null;
+    fn();
+  }
   const hide = () => {
     el.hidden = true;
     el.replaceChildren();
     el.classList.remove('has-action');
   };
-  if (action && action.label && action.href) {
-    const link = h('a', { class: 'toast-action', href: action.href }, action.label);
-    link.addEventListener('click', () => setTimeout(hide, 0));
-    el.replaceChildren(h('span', { class: 'toast-text' }, message), link);
+  let acted = false;
+  if (action && action.label && (action.href || action.onClick)) {
+    const ctl = action.href
+      ? h('a', { class: 'toast-action', href: action.href }, action.label)
+      : h('button', { type: 'button', class: 'toast-action' }, action.label);
+    ctl.addEventListener('click', () => {
+      acted = true;
+      toastDone = null;
+      if (action.onClick) action.onClick();
+      setTimeout(hide, 0);
+    });
+    el.replaceChildren(h('span', { class: 'toast-text' }, message), ctl);
     el.classList.add('has-action');
   } else {
     el.replaceChildren();
@@ -44,7 +63,17 @@ export function toast(message, { action = null } = {}) {
   }
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hide, action ? 7000 : 4000);
+  toastDone = onExpire
+    ? () => {
+        if (!acted) onExpire();
+      }
+    : null;
+  toastTimer = setTimeout(() => {
+    const fn = toastDone;
+    toastDone = null;
+    hide();
+    if (fn) fn();
+  }, duration || (action ? 7000 : 4000));
 }
 
 // ---------- 모달 ----------
@@ -52,6 +81,156 @@ export function toast(message, { action = null } = {}) {
 const openModals = new Set(); // close 함수
 const modalDialogs = new Map(); // close 함수 → dialog
 let suspended = []; // 로그인이 끊겨 잠시 내려 둔 창(연 순서)
+const modalStack = []; // [{id, dialog, close, request}] 연 순서. 뒤로 가기는 맨 위부터 닫는다.
+let modalSeq = 0;
+let ignorePop = 0; // 창을 단추로 닫으며 되돌린 방문 기록(popstate)을 무시할 횟수
+// 창을 단추로 닫으면 그 창이 쌓은 방문 기록을 되돌린다(history.back). 곧바로 다른 창이 열리면(선택 창 → 거래 시트)
+// 되돌리지 않고 그 기록을 새 창이 물려받는다. back()은 늦게 실행되어 새 창의 기록을 지워 버리기 때문이다.
+let pendingBack = null;
+// history.back()은 늦게 끝난다. 그 사이에 주소를 바꾸면 되돌리기가 새 주소를 지워 버린다. 끝날 때까지 기다리게 한다.
+let backInFlight = null;
+let backSettle = null;
+
+function settleBack() {
+  if (backSettle) backSettle();
+  backSettle = null;
+  backInFlight = null;
+}
+
+/** 창을 닫으며 되돌린 방문 기록이 다 끝날 때까지 기다린다(그 뒤에 주소를 바꾸면 안전하다). */
+export async function historySettled() {
+  for (let i = 0; i < 50 && (pendingBack || backInFlight); i += 1) {
+    if (backInFlight) await backInFlight;
+    else await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+/** 창을 닫은 직후 다른 화면으로 갈 때 쓴다: 방문 기록 정리가 끝난 뒤 주소를 바꾼다. */
+export async function navigate(hash) {
+  await historySettled();
+  location.hash = hash;
+}
+
+/** 휴대폰처럼 화면 키보드가 뜨는 기기인가(그때는 시트를 열어도 입력 칸에 바로 초점을 주지 않는다). */
+export function hasCoarsePointer() {
+  try {
+    return window.matchMedia('(pointer: coarse)').matches;
+  } catch {
+    return false;
+  }
+}
+
+/** 시트를 열 때 초점: 마우스·키보드 기기는 첫 입력 칸, 휴대폰은 제목(자판이 갑자기 시트를 덮지 않게). */
+export function focusSheetStart(title, firstInput) {
+  if (firstInput && !hasCoarsePointer()) firstInput.focus();
+  else if (title) title.focus();
+}
+
+/** 창에 '닫아 주세요'를 알린다: cancel을 보내고, 창이 막지 않으면(입력 확인이 없는 창) 바로 닫는다. */
+function requestModalClose(entry, { animate = false } = {}) {
+  const event = new Event('cancel', { cancelable: true });
+  const go = entry.dialog.dispatchEvent(event);
+  if (!go) return false; // 창이 스스로 판단한다(내용이 있으면 먼저 묻는다)
+  if (animate && entry.dialog.classList.contains('dialog-sheet') && !reducedMotion()) {
+    entry.dialog.style.setProperty('--drag-y', '110%');
+    setTimeout(() => entry.close(), 180);
+  } else {
+    entry.close();
+  }
+  return true;
+}
+
+/** 짧은 진동(안드로이드). 사용자가 막 누른 경우에만(브라우저가 그 밖의 진동은 막고 경고를 남긴다), 없으면 조용히 넘어간다. */
+export function vibrate(ms = 15) {
+  try {
+    if (!navigator.vibrate) return;
+    if (navigator.userActivation && !navigator.userActivation.isActive) return;
+    navigator.vibrate(ms);
+  } catch {
+    // 진동이 없으면 넘어간다.
+  }
+}
+
+export function reducedMotion() {
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
+// 안드로이드 뒤로 가기·브라우저 뒤로 가기: 열린 창(시트·확대 화면)을 먼저 닫고 화면은 떠나지 않는다.
+window.addEventListener('popstate', (event) => {
+  if (ignorePop > 0) {
+    ignorePop -= 1;
+    settleBack();
+    return;
+  }
+  const top = modalStack[modalStack.length - 1];
+  if (!top) return;
+  const state = event.state || {};
+  if (state.modal === top.id) return;
+  requestModalClose(top);
+  // 창이 남았으면(내용이 있어 물어보는 중) 뒤로 가기 한 번을 다시 쌓아 둔다.
+  setTimeout(() => {
+    if (modalStack.includes(top) && !(history.state && history.state.modal === top.id)) {
+      history.pushState({ ...(history.state || {}), modal: top.id }, '');
+    }
+  }, 0);
+});
+
+/** 손잡이를 잡고 아래로 끌어 닫는다. 반 넘게 내리거나 빠르게 튕기면 닫고, 아니면 돌아온다. */
+function enableSheetDrag(dialog, entry) {
+  const grip = h('div', { class: 'sheet-grip', 'aria-hidden': 'true' }, h('span', { class: 'sheet-grip-bar' }));
+  dialog.prepend(grip);
+  let pointer = null;
+  let startY = 0;
+  let startT = 0;
+  let dy = 0;
+  let lastY = 0;
+  let lastT = 0;
+  let speed = 0;
+  const reset = () => {
+    dialog.classList.remove('is-dragging');
+    dialog.style.removeProperty('--drag-y');
+    if (!dialog.getAttribute('style')) dialog.removeAttribute('style');
+  };
+  grip.addEventListener('pointerdown', (event) => {
+    if (event.button > 0) return;
+    pointer = event.pointerId;
+    startY = lastY = event.clientY;
+    startT = lastT = performance.now();
+    dy = 0;
+    speed = 0;
+    grip.setPointerCapture(pointer);
+    dialog.classList.add('is-dragging');
+  });
+  grip.addEventListener('pointermove', (event) => {
+    if (event.pointerId !== pointer) return;
+    const now = performance.now();
+    dy = Math.max(0, event.clientY - startY);
+    speed = (event.clientY - lastY) / Math.max(1, now - lastT);
+    lastY = event.clientY;
+    lastT = now;
+    dialog.style.setProperty('--drag-y', `${Math.round(dy)}px`);
+  });
+  const end = (event) => {
+    if (event.pointerId !== pointer) return;
+    pointer = null;
+    const height = dialog.getBoundingClientRect().height || 1;
+    // 빠르게 튕김: 손을 뗄 때 아래로 0.8px/ms(초당 800px) 넘게 움직이고 있었다.
+    const flick = speed > 0.8 && dy > 24;
+    dialog.classList.remove('is-dragging');
+    if (dy > height / 2 || flick) {
+      const closed = requestModalClose(entry, { animate: true });
+      if (!closed) reset(); // 창이 먼저 묻는 경우: 제자리로
+    } else {
+      reset(); // 반이 안 되면 돌아온다(transition)
+    }
+  };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+}
 
 /** 화면이 바뀔 때 열려 있는 창을 모두 닫는다(내려 둔 창도). */
 export function closeModals() {
@@ -97,17 +276,46 @@ export function resumeModals() {
  * dialog를 모달로 연다. 닫는 함수를 돌려준다.
  * keepOpen(): 브라우저가 막을 수 없게 닫았을 때(사용자 동작 없이 누른 Esc·뒤로 가기) 부른다.
  * true를 돌려주면 창을 다시 연다(입력 중인 내용을 지키고 먼저 물어보기 위해).
+ * - 열면 방문 기록을 하나 쌓아, 뒤로 가기가 화면을 떠나지 않고 이 창을 닫게 한다.
+ * - 시트(dialog-sheet)는 손잡이를 끌어 닫을 수 있다. 닫히면 연 단추로 초점을 돌려준다.
  */
 export function openModal(dialog, { onClose, keepOpen } = {}) {
   let finished = false;
   let closing = false;
+  const opener = document.activeElement;
+  const entry = { id: (modalSeq += 1), dialog, close: null };
   const finish = () => {
     if (finished) return;
     finished = true;
     openModals.delete(close);
     modalDialogs.delete(close);
+    const at = modalStack.indexOf(entry);
+    if (at >= 0) modalStack.splice(at, 1);
     dialog.remove();
     if (openModals.size === 0) document.body.classList.remove('no-scroll');
+    // 이 창이 쌓은 방문 기록이 맨 위에 있으면 조용히 되돌린다(곧바로 다른 창이 열리면 물려준다).
+    if (history.state && history.state.modal === entry.id) {
+      clearTimeout(pendingBack);
+      pendingBack = setTimeout(() => {
+        pendingBack = null;
+        if (history.state && history.state.modal === entry.id) {
+          ignorePop += 1;
+          backInFlight = new Promise((resolve) => {
+            backSettle = resolve;
+          });
+          // popstate가 오지 않는 경우(드묾)에도 영원히 기다리지 않게.
+          setTimeout(settleBack, 1000);
+          history.back();
+        }
+      }, 0);
+    }
+    if (opener && opener.isConnected && typeof opener.focus === 'function' && !document.querySelector('dialog[open]')) {
+      try {
+        opener.focus({ preventScroll: true });
+      } catch {
+        // 초점을 돌려줄 수 없으면 그대로 둔다.
+      }
+    }
     if (onClose) onClose();
   };
   function close() {
@@ -116,6 +324,7 @@ export function openModal(dialog, { onClose, keepOpen } = {}) {
     if (typeof dialog.close === 'function' && dialog.open) dialog.close();
     finish();
   }
+  entry.close = close;
   dialog.addEventListener('close', () => {
     if (finished) return;
     // 로그인이 끊겨 내려 둔 창은 닫힌 것이 아니다.
@@ -130,15 +339,47 @@ export function openModal(dialog, { onClose, keepOpen } = {}) {
     }
     finish();
   });
+  if (dialog.classList.contains('dialog-sheet')) enableSheetDrag(dialog, entry);
   document.body.append(dialog);
   document.body.classList.add('no-scroll');
   if (typeof dialog.showModal === 'function') dialog.showModal();
   else dialog.setAttribute('open', '');
   openModals.add(close);
   modalDialogs.set(close, dialog);
+  modalStack.push(entry);
+  const push = () => {
+    if (modalStack.includes(entry) && !(history.state && history.state.modal === entry.id)) {
+      history.pushState({ ...(history.state || {}), modal: entry.id }, '');
+    }
+  };
+  if (pendingBack) {
+    // 방금 닫힌 창의 기록을 물려받는다(되돌리기 취소).
+    clearTimeout(pendingBack);
+    pendingBack = null;
+    history.replaceState({ ...(history.state || {}), modal: entry.id }, '');
+  } else if (backInFlight) {
+    backInFlight.then(push); // 되돌리기가 끝난 뒤에 쌓는다(먼저 쌓으면 되돌리기가 지운다)
+  } else {
+    push();
+  }
   return close;
 }
 
+// 화면 키보드가 올라오면 시트를 그 위로 올리고, 입력 중인 칸이 가려지지 않게 한다(visualViewport).
+if (window.visualViewport) {
+  const vv = window.visualViewport;
+  const sync = () => {
+    const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+    const root = document.documentElement;
+    if (kb > 40) root.style.setProperty('--kb', `${kb}px`);
+    else root.style.removeProperty('--kb');
+    const focused = document.activeElement;
+    if (kb > 40 && focused && focused.closest && focused.closest('dialog') && focused.matches('input, textarea, select')) {
+      focused.scrollIntoView({ block: 'center' });
+    }
+  };
+  vv.addEventListener('resize', sync);
+}
 /** 되돌릴 수 없는 일을 하기 전에 묻는다. 확인하면 true. */
 export function confirmDialog({ title, message, confirmLabel = '확인', cancelLabel = '취소', danger = false, extra = null }) {
   return new Promise((resolve) => {

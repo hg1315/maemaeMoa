@@ -7,13 +7,14 @@
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData, getCollections, getStats } from './state.js';
-import { confirmDialog, toast } from './components.js';
+import { confirmDialog, toast, vibrate } from './components.js';
 import { KINDS, SIDES, KIND_LABEL, SIDE_LABEL, groupDigits, normalizeName } from './format.js';
 import { formatMonth, isValidYmd, monthRange, parseMonth } from './dates.js';
 import { captureGrid, createSelection, SELECT_LIMIT } from './grid.js';
 import { KIND_TITLES, openCollectionPicker, openKindPicker } from './collections.js';
 import { icon } from './icons.js';
 import { reportButton } from './issues.js';
+
 
 const FILTER_KEYS = ['q', 'from', 'to', 'instrument', 'tag', 'kind', 'side', 'status'];
 const STATUS_OPTION = { needs_review: '확인 필요', confirmed: '확인됨', undated: '날짜 없음' };
@@ -227,7 +228,8 @@ function selectionUi(getGrid, { collectionTag = null } = {}) {
   const act = (iconName, label, handler, danger = false) =>
     h('button', { type: 'button', class: `sel-act${danger ? ' is-danger' : ''}`, onclick: handler }, icon(iconName, { size: 22 }), label);
   const actions = [
-    act('folderPlus', '모음에 추가', () => withIds((ids) => openCollectionPicker({ ids, onDone: finish }))),
+    // 화면 먼저: 시트를 닫으며 선택을 끝내고, 서버 응답 뒤에 그리드를 새로 읽는다.
+    act('folderPlus', '모음에 추가', () => withIds((ids) => openCollectionPicker({ ids, onApply: () => selection.end(), onDone: finish }))),
     act('kind', '유형', () => withIds((ids) => openKindPicker({ ids, onDone: finish }))),
     act('checkCircle', '확인', () => withIds(confirmMany)),
     act('refresh', '다시 인식', () => withIds(analyzeMany)),
@@ -267,15 +269,20 @@ function selectionUi(getGrid, { collectionTag = null } = {}) {
     if (grid) grid.refresh();
   }
 
+  // 확인: 화면을 먼저 바꾸고(점 지우기·선택 끝·알림) 서버에 보낸다. 실패하면 그리드를 서버 값으로 되돌리고 알린다.
   async function confirmMany(ids) {
+    const grid = getGrid();
+    if (grid) grid.markConfirmed(ids);
+    selection.end();
+    vibrate(15);
+    toast(`고른 ${groupDigits(ids.length)}장을 확인했습니다.`);
     try {
       await api.bulkAssets({ ids, status: 'confirmed' });
-      bumpData();
-      toast(`고른 ${groupDigits(ids.length)}장을 확인했습니다.`);
-      finish();
     } catch (err) {
-      toast(err.message);
+      toast(`확인하지 못해 되돌렸습니다. ${err.message}`);
     }
+    bumpData();
+    if (grid) grid.refresh();
   }
 
   // 다시 인식: 일괄 API가 없어 한 장씩 요청한다(POST /api/assets/{id}/analyze). 인식을 못 쓰면(409) 멈춘다.
@@ -455,6 +462,8 @@ async function renderAll(container, route, ctx) {
       sel.bar,
     ),
   );
+  // 상세에서 돌아오면 새로 그리지 않고 그 자리에서 다시 읽는다(스크롤 위치 그대로).
+  if (ctx.setRefresher) ctx.setRefresher(() => grid.refresh());
   await grid.load();
 }
 
@@ -588,6 +597,8 @@ async function renderCollection(container, id, ctx) {
       sel.bar,
     ),
   );
+  // 상세에서 돌아오면 새로 그리지 않고 그 자리에서 다시 읽는다(스크롤 위치 그대로).
+  if (ctx.setRefresher) ctx.setRefresher(() => grid.refresh());
   await grid.load();
 }
 

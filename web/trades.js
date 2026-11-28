@@ -5,7 +5,7 @@
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData, getHoldings } from './state.js';
-import { confirmDialog, listEditor, openModal, toast } from './components.js';
+import { confirmDialog, focusSheetStart, listEditor, navigate, openModal, toast, vibrate } from './components.js';
 import {
   NONE,
   TRADE_SIDE_LABEL,
@@ -119,23 +119,34 @@ function thumbLink(trade) {
   );
 }
 
-/** 확인 전 거래 한 건을 확인한다. */
+/**
+ * 확인 전 거래 한 건을 확인한다. 화면을 먼저 바꾸고(단추 → '확인함', '확인 전' 표시 지움) 서버에 보낸다.
+ * 실패하면 되돌리고 그 자리에 이유를 쓴다.
+ */
 function confirmTradeButton(trade, onDone) {
   const msg = h('span', { class: 'form-msg is-error', role: 'alert' });
   const btn = h('button', { type: 'button', class: 'btn btn-small btn-primary' }, '확인');
+  const doneNote = h('span', { class: 'done-note', hidden: true }, '확인함');
   btn.addEventListener('click', async () => {
-    btn.disabled = true;
+    const li = btn.closest('li');
+    const badge = li ? [...li.querySelectorAll('.badge-warn')].find((b) => b.textContent === '확인 전') : null;
+    btn.hidden = true;
+    doneNote.hidden = false;
+    if (badge) badge.hidden = true;
     msg.textContent = '';
+    vibrate(15);
     try {
       await api.confirmTrades({ ids: [trade.id] });
       bumpData();
       if (onDone) onDone(trade);
     } catch (err) {
-      msg.textContent = err.message;
-      btn.disabled = false;
+      btn.hidden = false;
+      doneNote.hidden = true;
+      if (badge) badge.hidden = false;
+      msg.textContent = `확인하지 못해 되돌렸습니다. ${err.message}`;
     }
   });
-  return h('span', { class: 'confirm-box' }, btn, msg);
+  return h('span', { class: 'confirm-box' }, btn, doneNote, msg);
 }
 
 /**
@@ -321,7 +332,29 @@ function numberInput(value, label) {
     'aria-label': label,
     value: isNum(value) ? groupDigits(value) : '',
   });
-  // 칸을 떠날 때 천 단위 쉼표로 다시 쓴다(입력 중에는 건드리지 않는다).
+  // 입력하는 동안 천 단위 쉼표를 넣는다. 커서는 같은 숫자 뒤에 둔다. 숫자·쉼표가 아닌 글자가 있으면 그대로 둔다(저장할 때 알린다).
+  input.addEventListener('input', (event) => {
+    if (event.isComposing) return;
+    const value = input.value;
+    if (!/^[\d,\s]*$/.test(value)) return;
+    const caret = input.selectionStart ?? value.length;
+    const before = value.slice(0, caret).replace(/\D/g, '').length;
+    const digits = value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+    const formatted = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    if (formatted === value) return;
+    input.value = formatted;
+    let pos = 0;
+    let seen = 0;
+    while (pos < formatted.length && seen < before) {
+      if (/\d/.test(formatted[pos])) seen += 1;
+      pos += 1;
+    }
+    try {
+      input.setSelectionRange(pos, pos);
+    } catch {
+      // 커서를 옮길 수 없는 칸이면 그대로 둔다.
+    }
+  });
   input.addEventListener('blur', () => {
     const n = parseDigits(input.value);
     if (n !== null && Number.isSafeInteger(n)) input.value = groupDigits(n);
@@ -501,7 +534,7 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
       event.preventDefault();
       if (await askDiscard()) {
         close();
-        location.hash = assetHash(base.asset_id);
+        navigate(assetHash(base.asset_id));
       }
     });
     evidence.push(link);
@@ -912,9 +945,32 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
     });
   }
 
+  // 자판의 Enter: 다음 칸으로(enterkeyhint=next), 마지막 숫자 칸에서는 저장(enterkeyhint=done).
+  function enterOrder() {
+    const order = [instIn, qtyIn, priceIn, amountIn];
+    if (!pnlField.hidden) order.push(pnlIn);
+    return order;
+  }
+  function syncEnterHints() {
+    const order = enterOrder();
+    for (const el of order) el.setAttribute('enterkeyhint', el === order[order.length - 1] ? 'done' : 'next');
+  }
+  for (const el of [instIn, qtyIn, priceIn, amountIn, pnlIn]) {
+    el.addEventListener('focus', syncEnterHints);
+    el.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      const order = enterOrder();
+      const at = order.indexOf(el);
+      if (at >= 0 && at < order.length - 1) order[at + 1].focus();
+      else form.requestSubmit ? form.requestSubmit(saveBtn) : saveBtn.click();
+    });
+  }
+
   syncSide();
   updateFill();
-  // 입력 칸에 바로 초점을 주면 휴대폰 자판이 시트를 가리므로 제목에 둔다.
-  title.focus();
+  syncEnterHints();
+  // 열 때 초점: 마우스·키보드 기기는 첫 칸(종목), 휴대폰은 제목(자판이 갑자기 시트를 덮지 않게).
+  focusSheetStart(title, editing ? null : instIn);
   return close;
 }
