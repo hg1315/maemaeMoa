@@ -1419,6 +1419,73 @@ textarea.input {
   text-align: center;
 }
 
+/* 사진에서 바로 종목을 지정한다. 사진을 누르는 기존 확대 동작은 그대로 둔다. */
+.photo-instruments {
+  min-height: 44px;
+  margin-block: var(--s2);
+}
+
+.fact.fact-edit {
+  min-width: 44px;
+  min-height: 44px;
+  font: inherit;
+  border: 0;
+  text-align: start;
+  cursor: pointer;
+}
+
+.viewer-instrument-bar {
+  flex: none;
+  padding: 0 max(var(--s2), env(safe-area-inset-right)) var(--s2) max(var(--s2), env(safe-area-inset-left));
+}
+
+.viewer-instruments {
+  min-height: 44px;
+}
+
+.instrument-sheet {
+  padding-bottom: 0;
+  overflow-wrap: anywhere;
+}
+
+.instrument-preview-frame {
+  max-height: 32dvh;
+  margin-bottom: var(--s3);
+  overflow: auto;
+  border-radius: var(--r-md);
+  background: var(--fill);
+}
+
+.instrument-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.instrument-sheet .input {
+  min-width: 0;
+  font-size: 16px;
+}
+
+.instrument-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.instrument-candidate {
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.instrument-candidate[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .viewer-stage {
   flex: 1 1 auto;
   min-height: 0;

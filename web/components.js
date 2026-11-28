@@ -843,6 +843,15 @@ export function metaForm(asset, { compact = false, onSaved } = {}) {
   return {
     el: form,
     refresh,
+    /** 종목 간편 입력과 기존 폼이 서로의 초안을 덮어쓰지 않게 한다. */
+    isSaving: () => saving,
+    hasInstrumentDraft: () => instruments.pending() || !same(instruments.values(), base.instruments),
+    focusInstruments: () => instruments.el.querySelector('input').focus({ preventScroll: true }),
+    acceptInstruments(updated) {
+      refresh(updated); // 다른 필드의 미저장 입력은 그대로 둔다.
+      base.instruments = list(updated.instruments);
+      instruments.set(base.instruments);
+    },
     /** 날짜 하나를 편집 칸에 넣는다(후보 날짜를 추가한 뒤 저장하지 않은 편집과 합칠 때). */
     includeDate: (date) => dates.include(date),
   };

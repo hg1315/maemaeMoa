@@ -17,6 +17,7 @@ import { openCollectionPicker } from './collections.js';
 import { collectionHash } from './view-captures.js';
 import { icon } from './icons.js';
 import { openIssueSheet, reportButton } from './issues.js';
+import { instrumentActionLabel, openInstrumentSheet } from './asset-instruments.js';
 
 /** 이 캡처로 거래를 새로 적을 때 미리 채울 값: 기록 날짜 중 가장 최근, 종목이 하나뿐이면 그 종목, 매수/매도. */
 function tradeDefaults(asset) {
@@ -33,7 +34,7 @@ const ZOOM_CLASSES = ['z1', 'z2', 'z3', 'z4', 'z5'];
 const ZOOM_LABELS = ['화면 맞춤', '1.5배', '2배', '3배', '4배'];
 
 /** 원본을 전체 화면으로 크게 본다. 확대하면 창 안에서 밀어서 본다. */
-export function openViewer(asset) {
+export function openViewer(asset, { onEditInstruments, getAsset = () => asset } = {}) {
   let level = 0;
   const img = h('img', { class: 'viewer-img z1', src: originalUrl(asset), alt: `${assetName(asset)} 원본` });
   const stage = h('div', { class: 'viewer-stage' }, img);
@@ -41,10 +42,12 @@ export function openViewer(asset) {
   const outBtn = h('button', { type: 'button', class: 'btn btn-icon', 'aria-label': '축소' }, '−');
   const inBtn = h('button', { type: 'button', class: 'btn btn-icon', 'aria-label': '확대' }, '+');
   const closeBtn = h('button', { type: 'button', class: 'btn' }, '닫기');
+  const instrumentBtn = h('button', { type: 'button', class: 'btn viewer-instruments' }, instrumentActionLabel(getAsset()));
   const dialog = h(
     'dialog',
     { class: 'viewer', 'aria-label': '원본 크게 보기' },
     h('div', { class: 'viewer-bar' }, closeBtn, h('div', { class: 'viewer-zoom' }, outBtn, label, inBtn)),
+    h('div', { class: 'viewer-instrument-bar' }, instrumentBtn),
     stage,
   );
 
@@ -64,6 +67,14 @@ export function openViewer(asset) {
 
   const close = openModal(dialog);
   closeBtn.addEventListener('click', () => close());
+  instrumentBtn.addEventListener('focus', () => { instrumentBtn.textContent = instrumentActionLabel(getAsset()); });
+  instrumentBtn.addEventListener('click', () => {
+    if (onEditInstruments) onEditInstruments('', { beforeRedirect: close });
+    else openInstrumentSheet({ asset: getAsset(), onSaved: (updated) => {
+      asset = updated;
+      instrumentBtn.textContent = instrumentActionLabel(updated);
+    } });
+  });
   outBtn.addEventListener('click', () => setLevel(level - 1));
   inBtn.addEventListener('click', () => setLevel(level + 1));
   img.addEventListener('click', () => setLevel(level === 0 ? 2 : 0));
@@ -92,10 +103,12 @@ function build(root, initial, ctx, title) {
   });
   const photoBtn = h(
     'button',
-    { type: 'button', class: 'photo-btn', 'aria-label': '원본 크게 보기', onclick: () => openViewer(asset) },
+    { type: 'button', class: 'photo-btn', 'aria-label': '원본 크게 보기', onclick: () => openViewer(asset, { onEditInstruments: editInstruments, getAsset: () => asset }) },
     photo,
     h('span', { class: 'photo-zoom', 'aria-hidden': 'true' }, icon('zoom', { size: 20 })),
   );
+
+  const instrumentBtn = h('button', { type: 'button', class: 'btn photo-instruments', onclick: () => editInstruments() }, instrumentActionLabel(asset));
 
   // ----- 2. 자동 인식 판 -----
   const anaState = h('p', { class: 'ana-state', role: 'status' });
@@ -177,7 +190,8 @@ function build(root, initial, ctx, title) {
   }
 
   function renderFacts() {
-    facts.replaceChildren(...factChips(asset));
+    facts.replaceChildren(...factChips(asset, { onEditInstruments: editInstruments }));
+    instrumentBtn.textContent = instrumentActionLabel(asset);
   }
 
   function renderCandidates() {
@@ -410,6 +424,30 @@ function build(root, initial, ctx, title) {
     },
   });
   const metaDetails = h('details', { class: 'filters meta-details' }, h('summary', { class: 'filters-summary' }, '정보 고치기'), form.el);
+  function editInstruments(selectedName = '', { beforeRedirect } = {}) {
+    if (busy || form.isSaving()) {
+      toast('사진 정보를 저장하는 중입니다. 저장이 끝난 뒤 종목을 수정해 주세요.');
+      return;
+    }
+    if (form.hasInstrumentDraft()) {
+      if (beforeRedirect) beforeRedirect();
+      metaDetails.open = true;
+      toast('정보 고치기에 입력 중인 종목이 있습니다. 이어서 수정해 주세요.');
+      form.focusInstruments();
+      form.el.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    openInstrumentSheet({ asset, selectedName,
+      onSaved: (updated) => {
+        // 인식 폴링의 이전 응답이 저장된 종목을 뒤늦게 덮지 않게 새 폴링을 시작한다.
+        pollToken += 1;
+        form.acceptInstruments(updated);
+        setAsset(updated);
+        startPoll();
+      },
+      returnFocus: () => instrumentBtn.focus({ preventScroll: true }),
+    });
+  }
   editBtn.addEventListener('click', () => {
     metaDetails.open = true;
     metaDetails.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -476,7 +514,7 @@ function build(root, initial, ctx, title) {
     h(
       'div',
       { class: 'detail-grid' },
-      h('div', { class: 'detail-media' }, photoBtn, photoMsg),
+      h('div', { class: 'detail-media' }, photoBtn, instrumentBtn, photoMsg),
       h(
         'div',
         { class: 'detail-side' },

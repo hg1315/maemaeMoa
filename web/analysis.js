@@ -163,9 +163,15 @@ export function resultLine(asset, trades) {
 }
 
 /** 읽은 값 칩: 기록 날짜(최근 3개)·종목(6개)·유형·매수/매도, 자동으로 채운 값에는 '자동' 표시. */
-export function factChips(asset) {
+export function factChips(asset, { onEditInstruments } = {}) {
   const auto = autoFields(asset);
-  const fact = (text, key, missing = false) => h('span', { class: `fact${missing ? ' is-missing' : ''}` }, text, key && auto.has(key) ? autoMark() : null);
+  const fact = (text, key, missing = false) => {
+    const editable = key === 'instruments' && onEditInstruments;
+    return h(editable ? 'button' : 'span', {
+      class: `fact${missing ? ' is-missing' : ''}${editable ? ' fact-edit' : ''}`,
+      ...(editable ? { type: 'button', 'aria-label': `${text} · 사진 종목 수정`, onclick: () => onEditInstruments(text) } : {}),
+    }, text, key && auto.has(key) ? autoMark() : null);
+  };
   const dates = (Array.isArray(asset.dates) ? asset.dates : []).filter(isValidYmd);
   const instruments = Array.isArray(asset.instruments) ? asset.instruments.filter((n) => typeof n === 'string') : [];
   const nodes = [];
