@@ -52,7 +52,7 @@ class ScreensTest : RoboTestBase() {
         val pair = Robolectric.buildActivity(PairActivity::class.java).setup().get()
         assertFalse(pair.visible(R.id.notice))
         assertFalse(pair.visible(R.id.error))
-        assertFalse(pair.visible(R.id.server_hint))
+        assertEquals(BuildConfig.DEFAULT_SERVER_URL.trim(), pair.text(R.id.server))
         assertTrue(pair.text(R.id.device_name).isNotBlank())
         assertTrue(pair.findViewById<Button>(R.id.connect).isEnabled)
     }

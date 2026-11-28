@@ -98,6 +98,8 @@ class PermissionAndLayoutTest : RoboTestBase() {
         assertEquals("자동 올리기 꺼짐", main.text(R.id.status))
         idleUntil("웹앱 열기") { shadowOf(main.findViewById<android.webkit.WebView>(R.id.web)).lastLoadedUrl != null }
         assertTrue(main.findViewById<View>(R.id.open_settings).performClick())
+        val popup = org.robolectric.shadows.ShadowPopupMenu.getLatestPopupMenu()
+        shadowOf(popup).onMenuItemClickListener.onMenuItemClick(popup.menu.findItem(MainActivity.MENU_UPLOAD))
         assertEquals(SettingsActivity::class.java.name, shadowOf(main).nextStartedActivity.component?.className)
     }
 }

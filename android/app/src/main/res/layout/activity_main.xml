@@ -39,7 +39,7 @@
             android:layout_width="@dimen/touch_target"
             android:layout_height="@dimen/touch_target"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/open_settings"
+            android:contentDescription="@string/open_app_menu"
             android:src="@drawable/ic_settings" />
     </LinearLayout>
 

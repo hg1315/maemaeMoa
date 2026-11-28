@@ -17,6 +17,7 @@ import com.maemaemoa.app.core.MiniJson
 import com.maemaemoa.app.core.MoaApi
 import com.maemaemoa.app.core.PairErrors
 import com.maemaemoa.app.core.PairResult
+import com.maemaemoa.app.core.PairDefaults
 import com.maemaemoa.app.core.ServerAddress
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -51,7 +52,7 @@ class PairActivity : ComponentActivity() {
 
         val previous = ConnectionStore(this).load()
         if (savedInstanceState == null) {
-            previous?.let { server.setText(it.origin) }
+            server.setText(PairDefaults.server(previous?.origin, BuildConfig.DEFAULT_SERVER_URL))
             deviceName.setText(previous?.deviceName?.takeIf { it.isNotBlank() } ?: defaultDeviceName())
         }
         val disconnected = intent.getBooleanExtra(EXTRA_DISCONNECTED, false) || AppSettings(this).disconnected

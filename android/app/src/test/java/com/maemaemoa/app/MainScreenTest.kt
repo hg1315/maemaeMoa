@@ -22,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowPopupMenu
 
 /** 본 화면(WebView): 잠금 설정, 토큰으로 세션 받기, 출처 밖 주소, 알림에서 온 경로, 끊김, 내려받기, 파일 선택. */
 class MainScreenTest : RoboTestBase() {
@@ -54,6 +55,20 @@ class MainScreenTest : RoboTestBase() {
         assertFalse(settings.javaScriptCanOpenWindowsAutomatically)
         assertEquals("원격 디버깅 꺼짐", false, RecordingShadowWebView.debugging)
         assertFalse(CookieManager.getInstance().acceptThirdPartyCookies(web))
+        assertTrue(settings.userAgentString.contains("MaemaeMoaAndroid/1"))
+    }
+
+    @Test fun nativeMenuKeepsUploadSettingsAndKnownWebDestinations() {
+        val server = server()
+        val (main, web) = open(server)
+        main.findViewById<android.view.View>(R.id.open_settings).performClick()
+        val popup = ShadowPopupMenu.getLatestPopupMenu()
+        shadowOf(popup).onMenuItemClickListener.onMenuItemClick(popup.menu.findItem(MainActivity.MENU_WEB_SETTINGS))
+        assertEquals(server.origin + "/#/settings", shadowOf(web).lastLoadedUrl)
+        shadowOf(popup).onMenuItemClickListener.onMenuItemClick(popup.menu.findItem(MainActivity.MENU_REPORT))
+        assertEquals(server.origin + "/#/issues", shadowOf(web).lastLoadedUrl)
+        shadowOf(popup).onMenuItemClickListener.onMenuItemClick(popup.menu.findItem(MainActivity.MENU_UPLOAD))
+        assertEquals(SettingsActivity::class.java.name, shadowOf(main).nextStartedActivity.component?.className)
     }
 
     @Test

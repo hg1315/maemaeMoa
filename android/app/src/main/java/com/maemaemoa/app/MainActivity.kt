@@ -25,6 +25,7 @@ import android.widget.ImageButton
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.PopupMenu
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -86,7 +87,23 @@ class MainActivity : ComponentActivity() {
         errorText = findViewById(R.id.error_text)
         progress = findViewById(R.id.progress)
         status = findViewById(R.id.status)
-        findViewById<ImageButton>(R.id.open_settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
+        findViewById<ImageButton>(R.id.open_settings).setOnClickListener { anchor ->
+            PopupMenu(this, anchor).apply {
+                menu.add(0, MENU_UPLOAD, 0, R.string.open_settings)
+                menu.add(0, MENU_WEB_SETTINGS, 1, R.string.open_web_settings)
+                menu.add(0, MENU_REPORT, 2, R.string.open_report)
+                setOnMenuItemClickListener { item ->
+                    when (item.itemId) {
+                        MENU_UPLOAD -> startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+                        MENU_WEB_SETTINGS -> openInternal("#/settings")
+                        MENU_REPORT -> openInternal("#/issues")
+                        else -> return@setOnMenuItemClickListener false
+                    }
+                    true
+                }
+                show()
+            }
+        }
         findViewById<Button>(R.id.retry).setOnClickListener { openSession() }
         configureWebView()
         onBackPressedDispatcher.addCallback(
@@ -135,6 +152,7 @@ class MainActivity : ComponentActivity() {
     private fun configureWebView() {
         WebView.setWebContentsDebuggingEnabled(false)
         web.settings.apply {
+            userAgentString = userAgentString + " MaemaeMoaAndroid/1"
             // 웹앱이 자바스크립트로 동작한다. 연결한 서버의 출처만 열고, 앱 쪽 기능을 자바스크립트에 내주지 않는다(addJavascriptInterface 없음).
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -245,6 +263,12 @@ class MainActivity : ComponentActivity() {
         web.loadUrl(connection.origin + "/" + hash)
     }
 
+    /** 네이티브 메뉴의 고정 경로만 연다. 외부 Intent의 허용 범위는 늘리지 않는다. */
+    private fun openInternal(hash: String) {
+        if (hash != "#/settings" && hash != "#/issues") return
+        if (loaded) web.loadUrl(connection.origin + "/" + hash) else pendingHash = hash
+    }
+
     private fun showError(message: String) {
         progress.visibility = View.GONE
         errorText.text = message
@@ -285,5 +309,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_HASH = "hash"
+        const val MENU_UPLOAD = 1
+        const val MENU_WEB_SETTINGS = 2
+        const val MENU_REPORT = 3
     }
 }

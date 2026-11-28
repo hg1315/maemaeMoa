@@ -1,9 +1,19 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// 실제 주소는 Git 밖 local.properties 또는 -PDEFAULT_SERVER_URL로만 주입한다.
+val localBuildProperties = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+}
+val defaultServerUrl = providers.gradleProperty("DEFAULT_SERVER_URL")
+    .orElse(localBuildProperties.getProperty("DEFAULT_SERVER_URL", "")).get().trim()
+val defaultServerLiteral = "\"" + defaultServerUrl.replace("\\", "\\\\")
+    .replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\""
 
 android {
     namespace = "com.maemaemoa.app"
@@ -15,6 +25,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.7.0"
+        buildConfigField("String", "DEFAULT_SERVER_URL", defaultServerLiteral)
     }
 
     buildTypes {

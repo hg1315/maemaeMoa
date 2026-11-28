@@ -22,6 +22,9 @@
 
     <!-- 본 화면 -->
     <string name="open_settings">자동 올리기 설정</string>
+    <string name="open_app_menu">설정과 제보 메뉴</string>
+    <string name="open_web_settings">앱 설정</string>
+    <string name="open_report">제보</string>
     <string name="retry">다시 시도</string>
     <string name="download_started">받기를 시작했습니다. 알림에서 확인하세요.</string>
     <string name="download_failed">받기를 시작하지 못했습니다.</string>
