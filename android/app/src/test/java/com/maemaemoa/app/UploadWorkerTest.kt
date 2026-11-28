@@ -10,6 +10,9 @@ import androidx.work.testing.TestWorkerBuilder
 import androidx.work.workDataOf
 import com.maemaemoa.app.core.MiniJson
 import com.maemaemoa.app.core.Notices
+import com.maemaemoa.app.core.Outcome
+import com.maemaemoa.app.core.ScreenshotCandidate
+import com.maemaemoa.app.core.UploadQueue
 import com.maemaemoa.app.core.string
 import com.maemaemoa.app.testing.FakeMediaStore
 import com.maemaemoa.app.testing.FakeMoaServer
@@ -54,7 +57,7 @@ class UploadWorkerTest : RoboTestBase() {
     @Test
     fun detectionQueuesOnlyPickedAppsFromScreenshotFoldersAfterPairing() {
         connect(FakeMoaServer.closedOrigin())
-        AppSettings(app).selectedApps = setOf("M-STOCK")
+        pick("M-STOCK")
         addMixedShots()
         assertEquals(ListenableWorker.Result.success(), run())
         // 1·7만: 2는 다른 앱, 3은 앱 이름 없음, 4는 연결 전, 5는 카메라 폴더, 6은 다운로드 폴더.
@@ -67,7 +70,7 @@ class UploadWorkerTest : RoboTestBase() {
     @Test
     fun filesWithoutAppNameArePickedAsOneGroup() {
         connect(FakeMoaServer.closedOrigin())
-        AppSettings(app).selectedApps = setOf("")
+        pick("")
         addMixedShots()
         run()
         assertEquals(setOf(3L), queuedIds())
@@ -88,7 +91,7 @@ class UploadWorkerTest : RoboTestBase() {
     fun turnedOffUploadsNothing() {
         val server = server()
         connect(server.origin)
-        AppSettings(app).selectedApps = setOf("M-STOCK")
+        pick("M-STOCK")
         AppSettings(app).autoUpload = false
         addMixedShots()
         run()
@@ -99,7 +102,7 @@ class UploadWorkerTest : RoboTestBase() {
     @Test
     fun withoutPhotoPermissionNothingIsReadAndNothingIsSkipped() {
         connect(FakeMoaServer.closedOrigin())
-        AppSettings(app).selectedApps = setOf("M-STOCK")
+        pick("M-STOCK")
         deny(Manifest.permission.READ_MEDIA_IMAGES)
         addMixedShots()
         run()
@@ -113,7 +116,7 @@ class UploadWorkerTest : RoboTestBase() {
     @Test
     fun olderScreenshotsOnlyWhenAsked() {
         connect(FakeMoaServer.closedOrigin())
-        AppSettings(app).selectedApps = setOf("M-STOCK")
+        pick("M-STOCK")
         addMixedShots()
         AppSettings(app).requestBacklog()
         run()
@@ -125,7 +128,7 @@ class UploadWorkerTest : RoboTestBase() {
     fun uploadSendsOriginAndNotifiesOnlyTheTradeCount() {
         val server = server()
         connect(server.origin)
-        AppSettings(app).selectedApps = setOf("M-STOCK")
+        pick("M-STOCK")
         store.add(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", t + 60, png(1), folder.root)
         run()
 
@@ -163,7 +166,7 @@ class UploadWorkerTest : RoboTestBase() {
             }
         }
         connect(server.origin)
-        AppSettings(app).selectedApps = setOf("키움 영웅문_S")
+        pick("키움 영웅문_S")
         store.add(1, "Screenshot_20261128_091500_키움 영웅문_S.jpg", "DCIM/Screenshots/", t + 60, png(1), folder.root)
         run()
         val text = notifications().single().text()
@@ -181,7 +184,7 @@ class UploadWorkerTest : RoboTestBase() {
             }
         }
         connect(server.origin)
-        AppSettings(app).selectedApps = setOf("M-STOCK")
+        pick("M-STOCK")
         store.add(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", t + 60, png(1), folder.root)
         run()
         assertTrue(notifications().isEmpty())
@@ -193,7 +196,7 @@ class UploadWorkerTest : RoboTestBase() {
     fun revokedTokenStopsKeepsTheQueueAndSaysSo() {
         val server = server { FakeMoaServer.revoked(it) }
         connect(server.origin)
-        AppSettings(app).selectedApps = setOf("M-STOCK")
+        pick("M-STOCK")
         Scheduler.schedule(app, replace = false)
         store.add(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", t + 60, png(1), folder.root)
         store.add(2, "Screenshot_20261128_091600_M-STOCK.jpg", "DCIM/Screenshots/", t + 70, png(2), folder.root)
@@ -213,7 +216,7 @@ class UploadWorkerTest : RoboTestBase() {
     fun noNotificationWithoutPermissionButUploadStillHappens() {
         val server = server()
         connect(server.origin)
-        AppSettings(app).selectedApps = setOf("M-STOCK")
+        pick("M-STOCK")
         deny(Manifest.permission.POST_NOTIFICATIONS)
         store.add(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", t + 60, png(1), folder.root)
         run()
@@ -232,9 +235,99 @@ class UploadWorkerTest : RoboTestBase() {
     @Test
     fun withoutConnectionTheWorkDoesNothing() {
         addMixedShots()
-        AppSettings(app).selectedApps = setOf("M-STOCK")
+        pick("M-STOCK")
         assertEquals(ListenableWorker.Result.success(), run(workDataOf(Scheduler.KEY_WATCH to true)))
         assertTrue(queuedIds().isEmpty())
         assertTrue(activeWorks("moa-watch").isEmpty())
+    }
+
+    // ── AND-1: 고른 시각·켠 시각 ──
+
+    @Test
+    fun screenshotTakenBeforePickingTheAppIsLeftEvenIfTheScanRunsLater() {
+        connect(FakeMoaServer.closedOrigin())
+        store.add(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", t + 60, png(1), folder.root)
+        pick("M-STOCK", atMillis = PAIRED_AT + 600_000)
+        store.add(2, "Screenshot_20261128_092100_M-STOCK.jpg", "DCIM/Screenshots/", t + 700, png(2), folder.root)
+        run()
+        assertEquals(setOf(2L), queuedIds())
+    }
+
+    @Test
+    fun screenshotTakenWhileAutoUploadWasOffIsLeft() {
+        connect(FakeMoaServer.closedOrigin())
+        pick("M-STOCK")
+        AppSettings(app).setAutoUpload(false, PAIRED_AT + 100_000)
+        store.add(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", t + 200, png(1), folder.root)
+        AppSettings(app).setAutoUpload(true, PAIRED_AT + 300_000)
+        store.add(2, "Screenshot_20261128_092100_M-STOCK.jpg", "DCIM/Screenshots/", t + 400, png(2), folder.root)
+        run()
+        assertEquals(setOf(2L), queuedIds())
+    }
+
+    // ── AND-2: 쪽 넘기기 ──
+
+    @Test
+    fun hundredsOfScreenshotsSavedAtOnceDoNotHideNewOnes() {
+        connect(FakeMoaServer.closedOrigin())
+        pick("M-STOCK")
+        (1L..600L).forEach { store.add(it, "Screenshot_20261128_090000_카카오톡.jpg", "DCIM/Screenshots/", t + 60, png(1), folder.root) }
+        run()
+        assertEquals(t + 60, AppSettings(app).scannedUntilSeconds)
+        store.add(1001, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", t + 260, png(2), folder.root)
+        run()
+        assertEquals(setOf(1001L), queuedIds())
+    }
+
+    // ── AND-3: 지난 스샷 ──
+
+    @Test
+    fun olderScreenshotsDialogCountsWhatTheWorkQueues() {
+        connect(FakeMoaServer.closedOrigin())
+        pick("M-STOCK")
+        (1L..350L).forEach { store.add(it, "Screenshot_20261101_090000_카카오톡.jpg", "DCIM/Screenshots/", t - 900_000 + it, png(1), folder.root) }
+        (351L..650L).forEach { store.add(it, "Screenshot_20261120_090000_M-STOCK.jpg", "DCIM/Screenshots/", t - 300_000 + it, png(2), folder.root) }
+        val settings = org.robolectric.Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        settings.findViewById<android.widget.Button>(R.id.backlog).performClick()
+        idleUntil("확인 창") { org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog() != null }
+        val dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(dialog.findViewById<android.widget.TextView>(android.R.id.message).text.toString().contains("지난 스크린샷 300장"))
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        run()
+        assertEquals("확인 창이 말한 300장이 모두 들어간다(가장 최근 것까지)", (351L..650L).toSet(), queuedIds())
+    }
+
+    // ── AND-4: 버리지 않기 ──
+
+    @Test
+    fun longFailureNotifiesOnceKeepsThePhotoAndRetryNowSendsIt() {
+        val connection = connect(FakeMoaServer.closedOrigin())
+        pick("M-STOCK")
+        store.add(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", t + 60, png(1), folder.root)
+        // 이미 11번 실패한 사진(약 8.5시간째).
+        val queue = UploadQueue().apply {
+            add(ScreenshotCandidate(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", (t + 60) * SECOND))
+            repeat(11) { record(1, Outcome.RETRY, nowMillis = 0) }
+        }
+        AppSettings(app).saveQueue(queue)
+        run()
+        val waiting = AppSettings(app).loadQueue().all().single()
+        assertEquals("12번째도 실패했지만 버리지 않는다", 12, waiting.attempts)
+        assertEquals(Notices.stalled(1), notifications().single().text())
+
+        // 서버가 돌아왔다. "지금 올리기"를 누르면 6시간을 기다리지 않고 바로 올린다.
+        val server = server()
+        ConnectionStore(app).save(connection.copy(origin = server.origin))
+        run()
+        assertTrue("다음 시도 시각 전이라 아직 보내지 않는다", server.requests.none { it.path == "/api/assets" })
+        AppSettings(app).requestRetryNow()
+        run()
+        assertEquals(1, server.requests.count { it.path == "/api/assets" })
+        assertTrue(queuedIds().isEmpty())
+        val texts = notifications().map { it.text() }
+        assertFalse("다 올라가면 '못 올림' 알림을 거둔다", texts.contains(Notices.stalled(1)))
+        assertTrue(texts.contains("거래 2건을 읽었습니다"))
     }
 }

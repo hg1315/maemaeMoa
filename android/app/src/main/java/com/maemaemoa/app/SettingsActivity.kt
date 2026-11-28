@@ -26,6 +26,7 @@ import com.maemaemoa.app.core.AppChoices
 import com.maemaemoa.app.core.MoaApi
 import com.maemaemoa.app.core.PhotoAccess
 import com.maemaemoa.app.core.QueueItem
+import com.maemaemoa.app.core.ScreenshotScan
 import com.maemaemoa.app.core.UploadPolicy
 import java.net.URI
 import java.util.concurrent.ExecutorService
@@ -79,6 +80,8 @@ class SettingsActivity : ComponentActivity() {
         findViewById<Button>(R.id.photo_button).setOnClickListener { askPhotoAccess() }
         findViewById<Button>(R.id.notify_button).setOnClickListener { askNotificationAccess() }
         findViewById<Button>(R.id.upload_now).setOnClickListener {
+            // 다시 시도를 기다리던 사진도 지금 올린다(대기열은 작업만 고치므로 요청만 남긴다).
+            settings.requestRetryNow()
             Scheduler.runNow(this)
             Toast.makeText(this, R.string.settings_upload_now_started, Toast.LENGTH_SHORT).show()
         }
@@ -128,12 +131,14 @@ class SettingsActivity : ComponentActivity() {
             notifySection.visibility = View.GONE
         }
 
-        val queue = settings.loadQueue().all()
-        findViewById<TextView>(R.id.queue_status).text = getString(
+        val queue = settings.loadQueue()
+        val stalled = queue.stalledCount()
+        val status = getString(
             R.string.settings_queue_status,
-            queue.count { it.state == QueueItem.State.WAITING },
-            queue.count { it.state == QueueItem.State.UPLOADED },
+            queue.all().count { it.state == QueueItem.State.WAITING },
+            queue.all().count { it.state == QueueItem.State.UPLOADED },
         )
+        findViewById<TextView>(R.id.queue_status).text = if (stalled > 0) status + "\n" + getString(R.string.settings_queue_stalled, stalled) else status
         val last = settings.lastResult
         findViewById<TextView>(R.id.last_result).apply {
             text = last
@@ -164,7 +169,7 @@ class SettingsActivity : ComponentActivity() {
         val access = MediaScanner.access(this)
         val selected = settings.selectedApps
         executor.execute {
-            val recent = if (access == PhotoAccess.FULL) MediaScanner.screenshots(this, 0, RECENT_LIMIT, newestFirst = true) else emptyList()
+            val recent = if (access == PhotoAccess.FULL) MediaScanner.recentScreenshots(this, RECENT_LIMIT) else emptyList()
             val choices = AppChoices.from(recent, selected)
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -182,7 +187,8 @@ class SettingsActivity : ComponentActivity() {
         isChecked = choice.selected
         minHeight = resources.getDimensionPixelSize(R.dimen.touch_target)
         setOnCheckedChangeListener { _, checked ->
-            settings.selectedApps = if (checked) settings.selectedApps + choice.key else settings.selectedApps - choice.key
+            // 고른 시각을 남긴다: 고르기 전에 찍은 그 앱의 스샷은 자동으로 올리지 않는다(지난 스샷 올리기로만).
+            settings.setAppSelected(choice.key, checked, System.currentTimeMillis())
         }
     }
 
@@ -198,8 +204,8 @@ class SettingsActivity : ComponentActivity() {
         }
         val queue = settings.loadQueue()
         executor.execute {
-            val count = MediaScanner.screenshots(this, 0, BACKLOG_LIMIT, newestFirst = false)
-                .count { UploadPolicy.shouldUpload(it, upload, includeOlder = true) && !queue.hasSeen(it.mediaId) }
+            // 감지 작업이 실제로 넣을 때와 같은 함수로 센다(확인 창의 숫자와 올라가는 장수가 같다).
+            val count = ScreenshotScan(DeviceGallery(this)).olderScreenshots(queue, upload).size
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (count == 0) {
@@ -255,6 +261,5 @@ class SettingsActivity : ComponentActivity() {
 
     private companion object {
         const val RECENT_LIMIT = 300
-        const val BACKLOG_LIMIT = 5000
     }
 }
