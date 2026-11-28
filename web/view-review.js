@@ -15,6 +15,7 @@ import { factChips, isAnalyzing, needsReview, resultLine, skippedRows } from './
 import { hasConflict, openTradeDialog, pnlNode, tradePager } from './trades.js';
 import { openViewer } from './view-asset.js';
 import { icon } from './icons.js';
+import { instrumentActionLabel, openInstrumentSheet } from './asset-instruments.js';
 
 const MAX_IDS = 60; // 주소에 담는 캡처 수(한 번에 확인하는 묶음)
 const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
@@ -277,7 +278,7 @@ export async function renderReview(container, route, ctx) {
   }
 
   function render(entry, focus) {
-    const { asset } = entry;
+    let { asset } = entry;
     const photo = h('img', { class: 'detail-img review-img', src: originalUrl(asset), alt: `${assetName(asset)} 원본`, decoding: 'async' });
     if (asset.width > 0 && asset.height > 0) {
       photo.setAttribute('width', asset.width);
@@ -285,10 +286,26 @@ export async function renderReview(container, route, ctx) {
     }
     const photoBtn = h(
       'button',
-      { type: 'button', class: 'photo-btn', 'aria-label': '원본 크게 보기', onclick: () => openViewer(asset) },
+      { type: 'button', class: 'photo-btn', 'aria-label': '원본 크게 보기', onclick: () => openViewer(asset, { onEditInstruments: editInstruments, getAsset: () => asset }) },
       photo,
       h('span', { class: 'photo-zoom', 'aria-hidden': 'true' }, icon('zoom', { size: 20 })),
     );
+    const instrumentBtn = h('button', { type: 'button', class: 'btn photo-instruments', onclick: () => editInstruments() }, instrumentActionLabel(asset));
+    const facts = h('div', { class: 'detail-facts' }, factChips(asset, { onEditInstruments: editInstruments }));
+    function editInstruments(selectedName = '') {
+      openInstrumentSheet({ asset, selectedName,
+        onSaved: (updated) => {
+          asset = updated;
+          entry.asset = updated;
+          cache.set(updated.id, entry);
+          instrumentBtn.textContent = instrumentActionLabel(updated);
+          facts.replaceChildren(...factChips(updated, { onEditInstruments: editInstruments }));
+          paintState();
+          syncBar();
+        },
+        returnFocus: () => instrumentBtn.focus({ preventScroll: true }),
+      });
+    }
     const state = h('p', { class: 'ana-state', role: 'status' });
     const count = h('p', { class: 'ana-sub-title' });
     const doneNote = h('p', { class: 'done-note', hidden: true }, icon('checkCircle', { size: 18 }), '확인했습니다');
@@ -345,11 +362,12 @@ export async function renderReview(container, route, ctx) {
 
     body.replaceChildren(
       photoBtn,
+      instrumentBtn,
       h(
         'section',
         { class: 'card ana-panel review-panel', 'aria-label': '읽은 결과' },
         h('div', { class: 'ana-head' }, h('div', { class: 'ana-head-text' }, state, h('a', { class: 'hint review-detail-link', href: `#/asset/${encodeURIComponent(asset.id)}` }, '캡처 자세히')), doneNote),
-        h('div', { class: 'detail-facts' }, factChips(asset)),
+        facts,
         conflictBox,
         h(
           'div',
