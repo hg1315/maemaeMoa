@@ -8,9 +8,9 @@ import { h } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
 import { confirmDialog, metaForm, openModal, toast } from './components.js';
-import { KIND_LABEL, SIDE_LABEL, assetName, downloadUrl, formatBytes, originalUrl } from './format.js';
-import { formatDateTime, formatDateWeekday, isValidYmd } from './dates.js';
-import { analysisOf, autoFields, autoMark, dateCandidates, isAnalyzing, pollAsset, skippedRows } from './analysis.js';
+import { assetName, downloadUrl, formatBytes, originalUrl } from './format.js';
+import { formatDateTime } from './dates.js';
+import { analysisOf, dateCandidates, factChips, isAnalyzing, pollAsset, resultLine, skippedRows } from './analysis.js';
 import { openTradeDialog, tradePager } from './trades.js';
 import { groupDigits } from './format.js';
 import { openCollectionPicker } from './collections.js';
@@ -29,32 +29,11 @@ function tradeDefaults(asset) {
   return defaults;
 }
 
-// 상태 줄에서 '무엇을 읽었는지' 말할 때의 이름
-const READ_LABEL = { dates: '날짜', instruments: '종목', kind: '유형', side: '매수/매도', text: '글자' };
-// 글자(검색용 본문)는 거의 늘 읽으므로 상태 줄에서는 말하지 않는다.
-const READ_ORDER = ['dates', 'instruments', 'kind', 'side'];
-
-function hasBatchim(word) {
-  const last = word.charCodeAt(word.length - 1);
-  if (last < 0xac00 || last > 0xd7a3) return null;
-  return (last - 0xac00) % 28 !== 0;
-}
-
-/** '날짜와 종목을', '날짜, 종목과 유형을' */
-function readPhrase(words) {
-  const tail = words[words.length - 1];
-  const obj = hasBatchim(tail) === null ? '을(를)' : hasBatchim(tail) ? '을' : '를';
-  if (words.length === 1) return `${tail}${obj}`;
-  const before = words[words.length - 2];
-  const and = hasBatchim(before) ? '과' : '와';
-  return `${words.slice(0, -1).join(', ')}${and} ${tail}${obj}`;
-}
-
 const ZOOM_CLASSES = ['z1', 'z2', 'z3', 'z4', 'z5'];
 const ZOOM_LABELS = ['화면 맞춤', '1.5배', '2배', '3배', '4배'];
 
 /** 원본을 전체 화면으로 크게 본다. 확대하면 창 안에서 밀어서 본다. */
-function openViewer(asset) {
+export function openViewer(asset) {
   let level = 0;
   const img = h('img', { class: 'viewer-img z1', src: originalUrl(asset), alt: `${assetName(asset)} 원본` });
   const stage = h('div', { class: 'viewer-stage' }, img);
@@ -198,22 +177,7 @@ function build(root, initial, ctx, title) {
   }
 
   function renderFacts() {
-    const auto = autoFields(asset);
-    const fact = (text, key, missing = false) => h('span', { class: `fact${missing ? ' is-missing' : ''}` }, text, key && auto.has(key) ? autoMark() : null);
-    const dates = (Array.isArray(asset.dates) ? asset.dates : []).filter(isValidYmd);
-    const instruments = Array.isArray(asset.instruments) ? asset.instruments.filter((n) => typeof n === 'string') : [];
-    const nodes = [];
-    if (dates.length) {
-      for (const d of dates.slice(-3).reverse()) nodes.push(fact(formatDateWeekday(d), 'dates'));
-      if (dates.length > 3) nodes.push(fact(`외 ${dates.length - 3}일`));
-    } else {
-      nodes.push(fact('날짜 없음', null, true));
-    }
-    for (const name of instruments.slice(0, 6)) nodes.push(fact(name, 'instruments'));
-    if (instruments.length > 6) nodes.push(fact(`외 ${instruments.length - 6}개`));
-    if (asset.kind && asset.kind !== 'other' && KIND_LABEL[asset.kind]) nodes.push(fact(KIND_LABEL[asset.kind], 'kind'));
-    if (asset.side === 'buy' || asset.side === 'sell' || asset.side === 'both') nodes.push(fact(SIDE_LABEL[asset.side], 'side'));
-    facts.replaceChildren(...nodes);
+    facts.replaceChildren(...factChips(asset));
   }
 
   function renderCandidates() {
@@ -259,22 +223,10 @@ function build(root, initial, ctx, title) {
     );
   }
 
-  /** 상태 한 줄: 결과를 말한다. */
-  function stateText(a) {
-    if (!a || a.state === 'skipped') return { text: '자동 인식을 쓰지 않은 캡처입니다', kind: 'none' };
-    if (a.state === 'pending' || a.state === 'running') return { text: '읽는 중…', kind: 'busy' };
-    if (a.state === 'failed') return { text: `읽지 못했습니다: ${a.error || '이유를 알 수 없습니다'}`, kind: 'error' };
-    const auto = tradeItems ? tradeItems.filter((t) => t.source === 'auto').length : 0;
-    if (auto > 0) return { text: `거래 ${groupDigits(auto)}건을 읽었습니다`, kind: 'done' };
-    const read = READ_ORDER.filter((key) => a.applied.includes(key)).map((key) => READ_LABEL[key]);
-    if (read.length) return { text: `${readPhrase(read)} 읽었습니다(거래 없음)`, kind: 'done' };
-    return { text: '읽은 값이 없습니다', kind: 'done' };
-  }
-
   function renderAnalysis() {
     const a = analysisOf(asset);
     const analyzing = isAnalyzing(asset);
-    const { text, kind } = stateText(a);
+    const { text, kind } = resultLine(asset, tradeItems);
     anaState.textContent = text;
     anaState.classList.toggle('is-busy', kind === 'busy');
     anaState.classList.toggle('is-error', kind === 'error');

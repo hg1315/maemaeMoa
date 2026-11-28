@@ -7,12 +7,16 @@
 //   끝나거나, 행을 빼거나, 로그아웃하거나, 10분이 지나면 멈춘다. 대기열은 화면을 옮겨도 남으므로
 //   다른 화면에 있는 동안에도 가장 긴 간격으로 계속 읽고, 브라우저 탭이 숨겨지면 쉰다.
 
+// - 장마다 단계(올리기 → 읽기 → 끝)를 보이고, 끝나면 읽은 거래 수를 적는다. 한 묶음이 모두 끝나면 위에 요약
+//   ("캡처 N장에서 거래 M건을 찾았습니다")과 '확인하기'(확인 화면)를 둔다. 다른 화면에 있으면 알림으로 알린다.
+
 import { h } from './dom.js';
 import { api, uploadFile } from './api.js';
 import { bumpData } from './state.js';
-import { assetSummary, confirmButton, listEditor, metaForm } from './components.js';
-import { assetHash, formatBytes, thumbUrl } from './format.js';
-import { analysisLine, analysisOf, isAnalyzing } from './analysis.js';
+import { assetSummary, listEditor, metaForm, toast } from './components.js';
+import { assetHash, formatBytes, groupDigits, thumbUrl } from './format.js';
+import { analysisOf, conflictCount, isAnalyzing, matchedRows, needsReview, newTradeCount, resultLine, skippedRows } from './analysis.js';
+import { reviewHash } from './view-review.js';
 import { icon } from './icons.js';
 
 // 서버 제한(파일당 15MB)을 넘는 것이 분명한 파일만 미리 막는다. 형식은 서버가 판정한다.
@@ -65,46 +69,73 @@ function infoNodes(item) {
   return [parts.filter(Boolean).join(' · ')];
 }
 
+/** 단계: wait · upload · read(인식 중이거나 읽은 거래를 받는 중) · done · error */
+function stageOf(item) {
+  if (item.state === 'waiting') return 'wait';
+  if (item.state === 'uploading') return 'upload';
+  if (item.state === 'error') return 'error';
+  if (stored(item) && (isAnalyzing(item.asset) || item.trades === null)) return 'read';
+  return 'done';
+}
+
 function statusText(item) {
-  switch (item.state) {
-    case 'waiting':
+  switch (stageOf(item)) {
+    case 'wait':
       return paused ? '로그인하면 이어서 올립니다.' : '대기 중';
-    case 'uploading':
+    case 'upload':
       return item.progress >= 100 ? '서버에서 처리하는 중…' : '올리는 중';
+    case 'read':
+      return isAnalyzing(item.asset) ? '읽는 중…' : '결과를 정리하는 중…';
     case 'done':
-      return '등록했습니다.';
-    case 'duplicate':
-      return DUPLICATE_MESSAGE;
+      return item.state === 'duplicate' ? DUPLICATE_MESSAGE : '끝';
     default:
       return item.message || '올리지 못했습니다.';
   }
 }
 
 function analysisText(item) {
-  if (!stored(item)) return '';
-  if (item.confirmed) return '확인했습니다.';
+  if (!stored(item) || stageOf(item) !== 'done') return '';
   if (item.watchNote) return item.watchNote;
-  return analysisLine(item.asset);
+  return resultLine(item.asset, item.trades).text;
 }
 
+/** 끝난 행: 확인할 것이 남았으면 '확인하기'(그 캡처의 확인 화면). */
 function renderConfirm(item) {
   const e = item.els;
-  const show = stored(item) && !item.confirmed && item.asset.status === 'needs_review' && !isAnalyzing(item.asset);
-  if (!show) {
-    e.confirmBox.replaceChildren();
-    return;
-  }
+  const show = stored(item) && stageOf(item) === 'done' && needsReview(item.asset, item.trades);
   e.confirmBox.replaceChildren(
-    confirmButton(item.asset, {
-      onDone: (updated) => {
-        item.asset = updated;
-        item.confirmed = true;
-        if (item.form) item.form.refresh(updated);
-        updateRow(item);
-        if (e.openLink.isConnected) e.openLink.focus();
-      },
-    }),
+    ...(show ? [h('a', { class: 'btn btn-small btn-primary', href: reviewHash([item.asset.id]) }, '확인하기')] : []),
   );
+}
+
+/** 단계 막대: 올리기 → 읽기 → 끝(뜻은 상태 글자가 말하므로 화면 낭독기에서는 숨긴다). */
+function renderSteps(item) {
+  const order = ['upload', 'read', 'done'];
+  const stage = stageOf(item);
+  const at = order.indexOf(stage);
+  for (const [i, li] of item.els.steps.entries()) {
+    li.classList.toggle('is-done', at > i || stage === 'done');
+    li.classList.toggle('is-current', at === i && stage !== 'done');
+  }
+  item.els.stepList.dataset.stage = stage;
+}
+
+/** 인식이 끝난 캡처에서 읽은 거래를 받아 온다(요약과 '거래 N건'에 쓴다). */
+async function loadTrades(item) {
+  if (!stored(item) || isAnalyzing(item.asset) || item.trades !== null || item.loadingTrades) return;
+  item.loadingTrades = true;
+  try {
+    const res = await api.listTrades({ asset_id: item.asset.id, limit: 100 });
+    item.trades = Array.isArray(res.items) ? res.items : [];
+  } catch (err) {
+    item.loadingTrades = false;
+    if (err.status === 401) return; // 다시 로그인하면 resumeUploads가 다시 받는다
+    item.trades = [];
+  }
+  item.loadingTrades = false;
+  if (item.removed) return;
+  updateRow(item);
+  notify();
 }
 
 /** 한 행의 상태 표시만 고친다. 행 안의 폼과 다른 행은 건드리지 않는다. */
@@ -115,6 +146,8 @@ function updateRow(item) {
   const analysis = finished ? analysisOf(item.asset) : null;
   item.row.dataset.state = state;
   item.row.dataset.analysis = analysis ? analysis.state : '';
+  item.row.dataset.stage = stageOf(item);
+  renderSteps(item);
   e.status.textContent = statusText(item);
   e.info.replaceChildren(...infoNodes(item));
   e.analysis.textContent = analysisText(item);
@@ -176,8 +209,11 @@ function buildRow(item) {
     thumb.classList.add('is-broken');
   }
 
+  const steps = ['올리기', '읽기', '끝'].map((label) => h('li', { class: 'q-step' }, label));
   const e = {
     thumb,
+    steps,
+    stepList: h('ol', { class: 'q-steps', 'aria-hidden': 'true' }, steps),
     status: h('p', { class: 'q-status', role: 'status' }),
     info: h('p', { class: 'q-info' }),
     analysis: h('p', { class: 'q-analysis', role: 'status' }),
@@ -204,6 +240,7 @@ function buildRow(item) {
       'div',
       { class: 'q-main' },
       h('p', { class: 'q-name' }, item.file.name || '이름 없는 파일'),
+      e.stepList,
       e.info,
       h('div', { class: 'q-progress' }, e.bar, e.percent),
       e.status,
@@ -272,6 +309,7 @@ function applyAsset(item, asset) {
     unwatch(item);
     // 자동으로 채운 값이 달력·종목·통계에 보이도록 다른 화면의 캐시를 비운다.
     if (changed) bumpData();
+    loadTrades(item);
   }
   updateRow(item);
   if (changed) notify();
@@ -341,18 +379,84 @@ function stopWatching() {
 
 // ---------- 대기열 ----------
 
+/**
+ * 묶음 요약: 대기열이 모두 끝났을 때만(올리는 중·읽는 중이 없을 때). 끝나지 않았으면 null.
+ * 금액은 쓰지 않는다. 수는 서버가 준 캡처·거래에서 센다.
+ */
+function batchSummary() {
+  const done = items.filter(stored);
+  if (!done.length) return null;
+  if (items.some((item) => item.state === 'waiting' || item.state === 'uploading')) return null;
+  if (done.some((item) => isAnalyzing(item.asset) || item.trades === null)) return null;
+  const trades = done.reduce((sum, item) => sum + (newTradeCount(item.asset, item.trades) || 0), 0);
+  const matched = done.reduce((sum, item) => sum + matchedRows(item.asset), 0);
+  const conflicts = done.reduce((sum, item) => sum + conflictCount((item.trades || []).filter((t) => t.asset_id === item.asset.id)), 0);
+  const skipped = done.reduce((sum, item) => sum + skippedRows(item.asset), 0);
+  const undated = done.filter((item) => !(Array.isArray(item.asset.dates) && item.asset.dates.length)).length;
+  const failed = done.filter((item) => (analysisOf(item.asset) || {}).state === 'failed').length;
+  const unread = done.filter((item) => {
+    const a = analysisOf(item.asset);
+    return !a || a.state === 'skipped';
+  }).length;
+  const errors = items.filter((item) => item.state === 'error').length;
+  const review = [...new Set(done.filter((item) => needsReview(item.asset, item.trades)).map((item) => item.asset.id))];
+  let title;
+  if (trades > 0) title = `캡처 ${groupDigits(done.length)}장에서 거래 ${groupDigits(trades)}건을 찾았습니다`;
+  else if (matched > 0) title = `캡처 ${groupDigits(done.length)}장을 올렸습니다. 새 거래는 없습니다`;
+  else title = `캡처 ${groupDigits(done.length)}장을 올렸습니다`;
+  const lines = [];
+  if (matched) lines.push(`이미 있는 거래 ${groupDigits(matched)}건과 같습니다(두 번 세지 않았습니다).`);
+  if (conflicts) lines.push(`값이 다른 같은 날 거래 ${groupDigits(conflicts)}건 — 확인 화면에서 고르세요.`);
+  if (trades === 0 && matched === 0 && unread < done.length) lines.push('읽은 거래는 없습니다.');
+  if (skipped) lines.push(`읽지 못한 거래 행 ${groupDigits(skipped)}개 — 확인 화면에서 직접 입력하세요.`);
+  if (undated) lines.push(`날짜를 못 찾은 캡처 ${groupDigits(undated)}장`);
+  if (failed) lines.push(`읽지 못한 캡처 ${groupDigits(failed)}장`);
+  if (unread) lines.push(`자동 인식을 쓰지 않은 캡처 ${groupDigits(unread)}장`);
+  if (errors) lines.push(`올리지 못한 사진 ${groupDigits(errors)}장`);
+  return { key: done.map((item) => item.asset.id).join(','), title, lines, review };
+}
+
+let announcedKey = '';
+
+function renderResult() {
+  if (!ui) return;
+  const s = batchSummary();
+  ui.result.hidden = !s;
+  if (!s) return;
+  // replaceChildren에 null을 넘기면 "null" 글자가 들어가므로 h()로 감싸 빈 값을 거른다.
+  ui.result.replaceChildren(
+    h('p', { class: 'section-title result-title', role: 'status' }, s.title),
+    h('ul', { class: 'result-lines', hidden: !s.lines.length }, s.lines.map((line) => h('li', null, line))),
+    s.review.length
+      ? h(
+          'a',
+          { class: 'btn btn-primary btn-block btn-large result-review', href: reviewHash(s.review) },
+          icon('checkCircle', { size: 22 }),
+          `확인하기 (${groupDigits(s.review.length)}장)`,
+        )
+      : h('p', { class: 'done-note' }, icon('checkCircle', { size: 18 }), '확인할 것이 없습니다.'),
+  );
+  // 묶음이 막 끝났는데 다른 화면에 있으면 알림으로 알린다(한 묶음에 한 번).
+  if (s.key !== announcedKey) {
+    announcedKey = s.key;
+    if (!uploadVisible()) toast(s.title, s.review.length ? { action: { label: '확인하기', href: reviewHash(s.review) } } : {});
+  }
+}
+
 function notify() {
   const counts = uploadCounts();
   if (ui) {
     const parts = [];
     if (counts.waiting) parts.push(`대기 ${counts.waiting}`);
     if (counts.uploading) parts.push(`올리는 중 ${counts.uploading}`);
-    if (counts.done) parts.push(`완료 ${counts.done}`);
-    if (counts.duplicate) parts.push(`중복 ${counts.duplicate}`);
+    const reading = items.filter((item) => stored(item) && stageOf(item) === 'read').length;
+    if (reading) parts.push(`읽는 중 ${reading}`);
+    const finished = items.filter((item) => stored(item) && stageOf(item) === 'done').length;
+    if (finished) parts.push(`끝 ${finished}`);
+    if (counts.duplicate) parts.push(`그중 이미 있던 사진 ${counts.duplicate}`);
     if (counts.error) parts.push(`오류 ${counts.error}`);
-    const analyzing = items.filter((item) => stored(item) && isAnalyzing(item.asset)).length;
-    if (analyzing) parts.push(`인식 중 ${analyzing}`);
     ui.summary.textContent = items.length ? parts.join(' · ') : '아직 고른 사진이 없습니다.';
+    renderResult();
     ui.clearBtn.hidden = counts.done + counts.duplicate === 0;
     ui.retryAllBtn.hidden = !items.some((item) => item.state === 'error' && !item.final);
     if (paused) {
@@ -420,6 +524,8 @@ async function uploadOne(item) {
   if (paused) refreshWaiting();
   if (item.state === 'done') bumpData();
   watch(item);
+  // 인식을 쓰지 않았거나(꺼짐) 이미 있던 사진이면 바로 결과를 받는다.
+  if (stored(item) && !isAnalyzing(item.asset)) loadTrades(item);
 }
 
 async function pump() {
@@ -491,6 +597,8 @@ function addFiles(fileList) {
       removed: false,
       confirmed: false,
       asset: null,
+      trades: null, // 인식이 끝난 뒤 읽은 거래
+      loadingTrades: false,
       xhr: null,
       form: null,
       previewUrl: null,
@@ -607,6 +715,7 @@ export function initUpload(container) {
   });
 
   const summary = h('p', { class: 'hint', role: 'status' });
+  const result = h('section', { class: 'card upload-result', 'aria-label': '올린 결과', hidden: true });
   const notice = h('p', { class: 'notice', role: 'alert', hidden: true });
   const list = h('ul', { class: 'q-list' });
   const retryAllBtn = h('button', { type: 'button', class: 'btn', hidden: true }, '오류 다시 시도');
@@ -631,6 +740,8 @@ export function initUpload(container) {
     'section',
     { class: 'view' },
     h('header', { class: 'view-head' }, h('h1', { class: 'view-title' }, '캡처 올리기')),
+    // 끝난 묶음의 요약은 맨 위에: 다음에 할 일(확인하기)이 먼저 보이게.
+    result,
     drop,
     common,
     h(
@@ -643,7 +754,7 @@ export function initUpload(container) {
       list,
     ),
   );
-  ui = { root, summary, notice, list, retryAllBtn, clearBtn, common, dates, instruments, tags, ocr };
+  ui = { root, summary, result, notice, list, retryAllBtn, clearBtn, common, dates, instruments, tags, ocr };
 
   container.replaceChildren(root);
   notify();
@@ -693,6 +804,15 @@ export function resumeUploads() {
   resume();
   watchDelay = WATCH_FIRST;
   scheduleWatch();
+  for (const item of items) loadTrades(item);
+}
+
+/** 끌어다 놓기·붙여넣기·공유로 받은 파일을 대기열에 넣는다(함께 넣을 정보 칸의 값도 같이 저장). */
+export function addUploadFiles(files) {
+  if (!ui) return 0;
+  const list = Array.from(files || []);
+  addFiles(list);
+  return list.length;
 }
 
 /** 로그아웃할 때: 대기열을 모두 비운다. */
