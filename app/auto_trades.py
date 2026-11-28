@@ -9,8 +9,9 @@
 2. 사용자가 정한 같은 값(ledger.trade_aliases: 고치기 전 값, 합쳐 없어진 값, 지운 값)이 있으면
    그 거래에 근거만 붙인다. 그 거래를 사용자가 지웠으면 다시 만들지 않는다.
 3. 종목이 있고 종목·날짜·매수/매도가 같은 거래가 있으면(값이 다르다):
-   - 그중 손대지 않은 자동 거래가 하나면 그 거래다. 이 캡처가 그 거래의 값을 읽은 캡처보다 나중(같은 시각 포함)이면
-     값을 이 캡처 것으로 바꾸고(무엇이 바뀌었는지 updated_trades에 남긴다), 아니면 근거만 붙인다.
+   - 그중 손대지 않은 자동 거래가 하나면 그 거래다. 이 캡처가 그 거래의 값을 읽은 캡처보다 나중이면 값을 이 캡처
+     것으로 바꾸고(무엇이 바뀌었는지 updated_trades에 남긴다), 더 예전이거나 시각이 같으면(한 번에 올린 캡처들)
+     근거만 붙인다. 같은 시각을 나중으로 보면 다시 인식할 때마다 값이 이 캡처 저 캡처로 뒤집힌다(계약, C-10).
    - 아니면(사용자가 손댄 거래뿐이거나, 손대지 않은 자동 거래가 둘 이상이라 어느 것인지 모르면) 새 거래를 만들고
      conflict_with에 같은 날 거래(손댄 거래를 먼저)의 id를 적는다. 사용자가 합치기 / 둘 다 두기를 고른다.
    종목이 없는 행은 3을 쓰지 않는다(같은 날의 다른 종목일 수 있다).
@@ -19,7 +20,8 @@
 
 같은 사진을 다시 인식할 때
 - 사용자가 손댄 거래는 건드리지 않는다: 고친 것(edited), 확인한 것(confirmed), 합치거나 둘 다 두기를 고른 것, 지운 것.
-- 손대지 않은 자동 거래에서는 이 캡처를 근거에서 먼저 뺀 뒤 새 결과로 위 순서를 다시 밟는다.
+- 손대지 않은 자동 거래에서는 이 캡처를 근거에서 먼저 뺀 뒤 새 결과로 위 순서를 다시 밟는다. 같은 거래에 다시 붙으면
+  원래 자리로 돌아간다(asset_ids 순서는 다시 인식해도 그대로, 계약 C-11).
   다른 캡처가 아직 근거면 거래는 남는다(그 행이 이번에 안 읽혀도). 이 캡처만 근거였던 거래는 같은 행이 다시
   새 거래가 되면 그 거래를 새 값으로 고쳐 쓰고(거래 id 유지), 아니면 지운다.
 - 행 열쇠(row_key: 날짜|구분|같은 날·구분 안의 순번)를 analysis_trades에 남겨, 남겨 둔 거래와 같은 행을 또 만들지 않는다.
@@ -49,7 +51,8 @@ CHANGED_FIELDS = ("quantity", "price", "amount", "realized_pnl")
 class Outcome:
     applied: bool = False  # 거래를 하나라도 만들거나 고치거나 근거를 붙였다
     matched: int = 0  # 이미 있는 거래와 같아서 새로 만들지 않은 행 수(suggested.matched_rows)
-    updated: list[dict[str, Any]] = field(default_factory=list)  # 더 나중 캡처라 값을 바꾼 거래(suggested.updated_trades)
+    # 더 나중 캡처라 값을 바꾼 거래(suggested.updated_trades): {trade_id, changes: {필드: {from, to}}}
+    updated: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _remember_row(connection: sqlite3.Connection, seq: int, key: str, trade_id: str) -> None:
@@ -63,10 +66,11 @@ def _forget(connection: sqlite3.Connection, seq: int, key: str) -> None:
 
 
 def _newer(moment: str | None, read_at: str | None) -> bool:
-    """이 캡처가 거래의 값을 읽은 캡처보다 나중(같은 시각 포함)인가. 거래의 시각을 모르면 나중으로 본다."""
+    """이 캡처가 거래의 값을 읽은 캡처보다 나중인가. 시각이 같으면 나중이 아니다(한 번에 올린 캡처들, 계약).
+    거래의 시각을 모르면 나중으로 본다."""
     if read_at is None:
         return True
-    return moment is not None and moment >= read_at
+    return moment is not None and moment > read_at
 
 
 class _Run:
@@ -79,6 +83,7 @@ class _Run:
         self.kept: set[str] = set()
         self.reusable: dict[str, str] = {}  # 행 열쇠 → 이 캡처만 근거였던 손대지 않은 자동 거래 id
         self.exclude: set[int] = set()  # 이 캡처가 이미 근거인 거래와 다시 정할 거래(seq)
+        self.positions: dict[int, int] = {}  # 거래 seq → 이 캡처가 근거에서 있던 자리(다시 붙으면 그 자리로)
 
     def release(self) -> None:
         """지난 결과에서 이 캡처의 몫을 뗀다. 사용자가 손댄 거래와 지운 거래는 그대로 두고 그 행을 건너뛴다."""
@@ -90,13 +95,16 @@ class _Run:
                 self.kept.add(key)
                 continue
             _forget(self.connection, self.seq, key)
-            if not ledger.remove_evidence(self.connection, state["seq"], self.seq):
+            position, remaining = ledger.remove_evidence(self.connection, state["seq"], self.seq)
+            if position is not None:
+                self.positions[state["seq"]] = position
+            if not remaining:
                 self.reusable[key] = trade_id
                 self.exclude.add(state["seq"])
         self.exclude |= ledger.evidenced_by(self.connection, self.seq)
 
     def link(self, key: str, state: sqlite3.Row) -> None:
-        ledger.add_evidence(self.connection, state["seq"], self.seq)
+        ledger.add_evidence(self.connection, state["seq"], self.seq, position=self.positions.get(state["seq"]))
         _remember_row(self.connection, self.seq, key, state["id"])
         self.exclude.add(state["seq"])
         self.outcome.applied = True
@@ -157,24 +165,20 @@ class _Run:
         if not _newer(self.moment, state["read_at"]):
             return
         before = ledger.get_trade(self.connection, state["id"])
-        changes = {name: values[name] for name in CHANGED_FIELDS}
+        new_values = {name: values[name] for name in CHANGED_FIELDS}
         try:
-            after = ledger.refresh_auto_trade(self.connection, state["id"], changes)
+            after = ledger.refresh_auto_trade(self.connection, state["id"], new_values)
         except ApiError:
             logger.info("사진 %s의 거래 행 하나가 원장 규칙에 맞지 않아 값을 바꾸지 않았습니다.", self.asset_id)
             return
         if before is None or after is None:
             return
         ledger.set_reading(self.connection, state["id"], self.moment, state["conflict_with"])
-        changed = [name for name in CHANGED_FIELDS if before[name] != after[name]]
-        if changed:
-            self.outcome.updated.append(
-                {
-                    "id": state["id"],
-                    "before": {name: before[name] for name in changed},
-                    "after": {name: after[name] for name in changed},
-                }
-            )
+        changes = {
+            name: {"from": before[name], "to": after[name]} for name in CHANGED_FIELDS if before[name] != after[name]
+        }
+        if changes:
+            self.outcome.updated.append({"trade_id": state["id"], "changes": changes})
 
     def create(self, key: str, values: dict[str, Any], conflict_with: str | None) -> None:
         reuse = self.reusable.pop(key, None)
