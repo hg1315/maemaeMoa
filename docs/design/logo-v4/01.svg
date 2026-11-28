@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="매매모아">
+  <!-- 01 끈(뒤): 고리가 주머니의 묶은 목 뒤로 지나가 주머니 끈이 고리가 된다. ₩ -->
+  <rect width="512" height="512" rx="116" fill="#2b5cf6"/>
+  <defs>
+    <mask id="sq"><rect width="512" height="512" fill="#fff"/><g fill="#000"><path d="M155,256a101,101 0 1,0 202,0a101,101 0 1,0 -202,0z" fill="none" stroke="#000" stroke-width="54"/></g></mask><mask id="under"><rect width="512" height="512" fill="#fff"/><g fill="#000"><g transform="translate(278 266) rotate(0) scale(1.32) translate(0 0)"><path d="M30,26C24,20 12,10 17,4C21,-1 33,1 42,5C46,7 54,7 58,5C67,1 79,-1 83,4C88,10 76,20 70,26Z" fill="#000" stroke="#000" stroke-width="16.6667" stroke-linejoin="round"/><path d="M33,35C14,47 2,66 2,85C2,103 20,112 50,112C80,112 98,103 98,85C98,66 86,47 67,35Z" fill="#000" stroke="#000" stroke-width="16.6667" stroke-linejoin="round"/></g></g></mask>
+  </defs>
+<g fill="#ffffff" mask="url(#sq)"><rect x="96" y="96" width="144" height="144" rx="28"/><rect x="272" y="96" width="144" height="144" rx="28"/><rect x="96" y="272" width="144" height="144" rx="28"/></g>
+  <g mask="url(#under)"><path d="M155,256a101,101 0 1,0 202,0a101,101 0 1,0 -202,0z" fill="none" stroke="#ffc83d" stroke-width="32"/></g>
+  <g transform="translate(278 266) rotate(0) scale(1.32) translate(0 0)"><path d="M30,26C24,20 12,10 17,4C21,-1 33,1 42,5C46,7 54,7 58,5C67,1 79,-1 83,4C88,10 76,20 70,26Z" fill="#ffc83d"/><path d="M33,35C14,47 2,66 2,85C2,103 20,112 50,112C80,112 98,103 98,85C98,66 86,47 67,35Z" fill="#ffc83d"/></g>
+  <g transform="translate(278 266) rotate(0) scale(1.32) translate(0 0)"><path d="M35,67L42,96L50,77L58,96L65,67" fill="none" stroke="#2b5cf6" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/><path d="M32,79H68M32,88H68" stroke="#2b5cf6" stroke-width="5"/></g>
+</svg>
