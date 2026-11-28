@@ -149,17 +149,15 @@ class ScreensTest : RoboTestBase() {
     }
 
     @Test
-    fun selectedPhotosOnlyIsExplainedWithAWayToSettings() {
+    fun selectedPhotosOnlyRequestsFullAccessOnceOnEntry() {
         connect(FakeMoaServer.closedOrigin())
         deny(Manifest.permission.READ_MEDIA_IMAGES)
         grant(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
         val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
         assertEquals(app.getString(R.string.photo_partial), settings.text(R.id.photo_status))
-        assertEquals(app.getString(R.string.photo_open_settings), settings.text(R.id.photo_button))
-        settings.findViewById<Button>(R.id.photo_button).performClick()
-        val next = shadowOf(settings).nextStartedActivity
-        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, next.action)
-        assertEquals("package:${app.packageName}", next.dataString)
+        assertEquals(app.getString(R.string.photo_allow), settings.text(R.id.photo_button))
+        assertEquals(listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED),
+            shadowOf(settings).lastRequestedPermission.requestedPermissions.toList())
     }
 
     @Test

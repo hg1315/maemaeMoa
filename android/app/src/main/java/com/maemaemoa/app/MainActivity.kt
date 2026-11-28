@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
     private var pendingHash: String? = null
     private var loaded = false
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private val photos = PhotoPermissionController(this) { refreshPhotoStatus() }
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val callback = fileCallback ?: return@registerForActivityResult
@@ -87,6 +88,7 @@ class MainActivity : ComponentActivity() {
         errorText = findViewById(R.id.error_text)
         progress = findViewById(R.id.progress)
         status = findViewById(R.id.status)
+        findViewById<Button>(R.id.photo_action).setOnClickListener { photos.requestFromButton() }
         findViewById<ImageButton>(R.id.open_settings).setOnClickListener { anchor ->
             PopupMenu(this, anchor).apply {
                 menu.add(0, MENU_UPLOAD, 0, R.string.open_settings)
@@ -132,9 +134,18 @@ class MainActivity : ComponentActivity() {
             openPairing()
             return
         }
+        photos.onResume()
+    }
+
+    private fun refreshPhotoStatus() {
+        if (!::status.isInitialized) return
         val settings = AppSettings(this)
         val waiting = settings.loadQueue().all().count { it.state == QueueItem.State.WAITING }
         status.text = StatusLine.of(settings.autoUpload, settings.selectedApps.size, MediaScanner.access(this), waiting)
+        findViewById<Button>(R.id.photo_action).apply {
+            visibility = if (MediaScanner.access(this@MainActivity) == com.maemaemoa.app.core.PhotoAccess.FULL) View.GONE else View.VISIBLE
+            setText(if (photos.requiresSettings()) R.string.photo_open_settings else R.string.photo_allow)
+        }
     }
 
     override fun onDestroy() {

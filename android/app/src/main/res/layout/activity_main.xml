@@ -48,6 +48,13 @@
         android:layout_height="1dp"
         android:background="@color/moa_line" />
 
+    <Button
+        android:id="@+id/photo_action"
+        style="@style/Moa.TextButton"
+        android:layout_width="match_parent"
+        android:text="@string/photo_allow"
+        android:visibility="gone" />
+
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"

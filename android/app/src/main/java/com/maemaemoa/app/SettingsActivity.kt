@@ -43,15 +43,10 @@ class SettingsActivity : ComponentActivity() {
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private lateinit var connection: Connection
     private lateinit var settings: AppSettings
-    private var photoAsked = false
-    private var notifyAsked = false
-
-    private val askPhotos = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        photoAsked = true
-        refresh()
-        if (MediaScanner.access(this) == PhotoAccess.FULL) Scheduler.schedule(this, replace = false)
-        loadApps()
+    private val photos = PhotoPermissionController(this) {
+        if (::settings.isInitialized) { refresh(); loadApps() }
     }
+    private var notifyAsked = false
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         notifyAsked = true
@@ -105,6 +100,7 @@ class SettingsActivity : ComponentActivity() {
         if (!::connection.isInitialized) return
         refresh()
         loadApps()
+        photos.onResume()
     }
 
     // ── 진단 ──
@@ -203,7 +199,7 @@ class SettingsActivity : ComponentActivity() {
         )
         findViewById<Button>(R.id.photo_button).apply {
             visibility = if (access == PhotoAccess.FULL) View.GONE else View.VISIBLE
-            setText(if (access == PhotoAccess.PARTIAL || photoAsked) R.string.photo_open_settings else R.string.photo_allow)
+            setText(if (photos.requiresSettings()) R.string.photo_open_settings else R.string.photo_allow)
         }
 
         val notifySection = findViewById<View>(R.id.notify_section)
@@ -240,7 +236,7 @@ class SettingsActivity : ComponentActivity() {
     }
 
     private fun askPhotoAccess() {
-        if (MediaScanner.access(this) == PhotoAccess.PARTIAL || photoAsked) openAppDetails() else askPhotos.launch(MediaScanner.imagePermissions())
+        photos.requestFromButton()
     }
 
     private fun askNotificationAccess() {

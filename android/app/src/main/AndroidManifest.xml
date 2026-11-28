@@ -15,6 +15,7 @@
 
     <!-- 토큰과 서버 주소가 백업·기기 이전으로 밖에 나가지 않도록 백업을 끈다. -->
     <application
+        android:name=".MoaApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
