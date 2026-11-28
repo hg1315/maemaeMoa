@@ -85,7 +85,7 @@ export async function renderStats({ body, rangeText, range, scope, ctx, scopeHas
   const first = isValidYmd(r.first_date) ? r.first_date : null;
   const last = isValidYmd(r.last_date) ? r.last_date : null;
   if (range.from) rangeText.textContent = `${range.from} ~ ${range.to}`;
-  else if (first && last) rangeText.textContent = `전체 기간: ${first} ~ ${last}`;
+  else if (first && last) rangeText.textContent = `전체 기간 ${first} ~ ${last}`; // U-1: 홈 요약과 같은 표기(쌍점 없음)
   else rangeText.textContent = '';
 
   if (!first) {

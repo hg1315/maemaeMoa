@@ -7,16 +7,17 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
-import { confirmDialog, metaForm, openModal, toast, vibrate } from './components.js';
-import { assetName, downloadUrl, formatBytes, originalUrl } from './format.js';
+import { confirmDialog, metaForm, toast, vibrate } from './components.js';
+import { assetHash, assetName, downloadUrl, formatBytes, originalUrl } from './format.js';
 import { formatDateTime } from './dates.js';
-import { analysisOf, dateCandidates, factChips, isAnalyzing, pollAsset, resultLine, skippedRows } from './analysis.js';
+import { analysisOf, dateCandidates, factChips, isAnalyzing, originText, pollAsset, resultLine, skippedRows } from './analysis.js';
 import { openTradeDialog, tradePager } from './trades.js';
 import { groupDigits } from './format.js';
 import { openCollectionPicker } from './collections.js';
 import { collectionHash } from './view-captures.js';
 import { icon } from './icons.js';
 import { openIssueSheet, reportButton } from './issues.js';
+import { browseListFor, openViewer } from './viewer.js';
 
 /** 이 캡처로 거래를 새로 적을 때 미리 채울 값: 기록 날짜 중 가장 최근, 종목이 하나뿐이면 그 종목, 매수/매도. */
 function tradeDefaults(asset) {
@@ -29,47 +30,8 @@ function tradeDefaults(asset) {
   return defaults;
 }
 
-const ZOOM_CLASSES = ['z1', 'z2', 'z3', 'z4', 'z5'];
-const ZOOM_LABELS = ['화면 맞춤', '1.5배', '2배', '3배', '4배'];
-
-/** 원본을 전체 화면으로 크게 본다. 확대하면 창 안에서 밀어서 본다. */
-export function openViewer(asset) {
-  let level = 0;
-  const img = h('img', { class: 'viewer-img z1', src: originalUrl(asset), alt: `${assetName(asset)} 원본` });
-  const stage = h('div', { class: 'viewer-stage' }, img);
-  const label = h('span', { class: 'viewer-level', 'aria-live': 'polite' });
-  const outBtn = h('button', { type: 'button', class: 'btn btn-icon', 'aria-label': '축소' }, '−');
-  const inBtn = h('button', { type: 'button', class: 'btn btn-icon', 'aria-label': '확대' }, '+');
-  const closeBtn = h('button', { type: 'button', class: 'btn' }, '닫기');
-  const dialog = h(
-    'dialog',
-    { class: 'viewer', 'aria-label': '원본 크게 보기' },
-    h('div', { class: 'viewer-bar' }, closeBtn, h('div', { class: 'viewer-zoom' }, outBtn, label, inBtn)),
-    stage,
-  );
-
-  function setLevel(next) {
-    const clamped = Math.max(0, Math.min(ZOOM_CLASSES.length - 1, next));
-    // 보고 있던 가운데 지점이 확대 뒤에도 가운데에 오게 한다.
-    const cx = stage.scrollWidth ? (stage.scrollLeft + stage.clientWidth / 2) / stage.scrollWidth : 0.5;
-    const cy = stage.scrollHeight ? (stage.scrollTop + stage.clientHeight / 2) / stage.scrollHeight : 0;
-    level = clamped;
-    img.className = `viewer-img ${ZOOM_CLASSES[level]}`;
-    label.textContent = ZOOM_LABELS[level];
-    outBtn.disabled = level === 0;
-    inBtn.disabled = level === ZOOM_CLASSES.length - 1;
-    stage.scrollLeft = cx * stage.scrollWidth - stage.clientWidth / 2;
-    stage.scrollTop = cy * stage.scrollHeight - stage.clientHeight / 2;
-  }
-
-  const close = openModal(dialog);
-  closeBtn.addEventListener('click', () => close());
-  outBtn.addEventListener('click', () => setLevel(level - 1));
-  inBtn.addEventListener('click', () => setLevel(level + 1));
-  img.addEventListener('click', () => setLevel(level === 0 ? 2 : 0));
-  setLevel(0);
-  closeBtn.focus();
-}
+// 확대 화면은 viewer.js(손가락 동작). 예전 이름으로도 쓸 수 있게 다시 내보낸다.
+export { openViewer };
 
 function infoRow(label, value) {
   if (!value) return null;
@@ -92,7 +54,13 @@ function build(root, initial, ctx, title) {
   });
   const photoBtn = h(
     'button',
-    { type: 'button', class: 'photo-btn', 'aria-label': '원본 크게 보기', onclick: () => openViewer(asset) },
+    {
+      type: 'button',
+      class: 'photo-btn',
+      'aria-label': '원본 크게 보기',
+      // 그리드에서 보던 순서로 앞뒤 캡처를 넘길 수 있다. 다른 캡처에서 닫으면 상세도 그 캡처로 바뀐다.
+      onclick: () => openViewer(asset, { list: browseListFor(asset.id), onChange: (id) => ctx.redirect(assetHash(id)) }),
+    },
     photo,
     h('span', { class: 'photo-zoom', 'aria-hidden': 'true' }, icon('zoom', { size: 20 })),
   );
@@ -437,6 +405,8 @@ function build(root, initial, ctx, title) {
     'dl',
     { class: 'info' },
     infoRow('파일명', asset.filename),
+    infoRow('올린 곳', originText(asset)),
+    infoRow('찍은 앱', asset.origin && typeof asset.origin.app === 'string' ? asset.origin.app : ''),
     infoRow('올린 시각', formatDateTime(asset.uploaded_at)),
     infoRow('크기', size),
     infoRow('해상도', dimensions),

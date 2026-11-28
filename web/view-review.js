@@ -13,7 +13,7 @@ import { NONE, TRADE_SIDE_LABEL, assetName, formatShares, formatWon, groupDigits
 import { formatDateWeekday } from './dates.js';
 import { factChips, isAnalyzing, needsReview, resultLine, skippedRows } from './analysis.js';
 import { hasConflict, openTradeDialog, pnlNode, tradePager } from './trades.js';
-import { openViewer } from './view-asset.js';
+import { openViewer } from './viewer.js';
 import { icon } from './icons.js';
 
 const MAX_IDS = 60; // 주소에 담는 캡처 수(한 번에 확인하는 묶음)
@@ -285,7 +285,7 @@ export async function renderReview(container, route, ctx) {
     }
     const photoBtn = h(
       'button',
-      { type: 'button', class: 'photo-btn', 'aria-label': '원본 크게 보기', onclick: () => openViewer(asset) },
+      { type: 'button', class: 'photo-btn', 'aria-label': '원본 크게 보기', onclick: () => openViewer(asset, { list: ids, onChange: (id, i) => show(i) }) },
       photo,
       h('span', { class: 'photo-zoom', 'aria-hidden': 'true' }, icon('zoom', { size: 20 })),
     );

@@ -6,6 +6,7 @@ import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData, getHoldings } from './state.js';
 import { confirmDialog, focusSheetStart, listEditor, navigate, openModal, toast, vibrate } from './components.js';
+import { undoable } from './undo.js';
 import {
   NONE,
   TRADE_SIDE_LABEL,
@@ -88,6 +89,14 @@ export function tradeBody(trade, { showDate = true, showInstrument = true } = {}
         );
   return { body, end };
 }
+// 실행 취소를 기다리는 동안 화면에서 뺀 거래(지우기 전). 목록을 다시 그려도 보이지 않게 한다.
+export const hiddenTrades = new Set();
+
+function hideTrade(id, hide) {
+  if (hide) hiddenTrades.add(id);
+  else hiddenTrades.delete(id);
+  for (const li of document.querySelectorAll(`li.trade[data-trade-id="${CSS.escape(String(id))}"]`)) li.hidden = hide;
+}
 /** 근거 캡처 수(asset_ids가 없는 예전 서버는 asset_id 하나). */
 export function evidenceCount(trade) {
   if (Array.isArray(trade.asset_ids)) return trade.asset_ids.filter((id) => typeof id === 'string' && id).length;
@@ -167,7 +176,7 @@ export function tradeRow(trade, opts = {}) {
   const main = onEdit
     ? h('button', { type: 'button', class: cls, onclick: () => onEdit(trade) }, avatar, body, end)
     : h('div', { class: `${cls} is-static` }, avatar, body, end);
-  const li = h('li', { class: `trade${withThumb ? ' has-thumb' : ''}`, 'data-trade-id': trade.id }, withThumb ? thumbLink(trade) : null, main);
+  const li = h('li', { class: `trade${withThumb ? ' has-thumb' : ''}`, 'data-trade-id': trade.id, hidden: hiddenTrades.has(trade.id) }, withThumb ? thumbLink(trade) : null, main);
   if (confirmable && trade.status === 'needs_review') {
     li.append(h('div', { class: 'trade-actions' }, confirmTradeButton(trade, onConfirmed)));
   }
@@ -920,28 +929,30 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
   });
 
   if (deleteBtn) {
-    deleteBtn.addEventListener('click', async () => {
+    // 확인 창 대신 실행 취소 알림(5초): 화면에서 먼저 빼고, 5초 뒤(또는 창을 닫을 때) 실제로 지운다.
+    deleteBtn.addEventListener('click', () => {
       if (saving) return;
-      const ok = await confirmDialog({
-        title: '이 거래를 삭제할까요?',
-        message: '삭제하면 되돌릴 수 없습니다. 근거 캡처 사진은 지워지지 않습니다.',
-        confirmLabel: '삭제',
-        danger: true,
-      });
-      if (!ok || saving) return;
+      const id = base.id;
       saving = true;
-      setBusy(true, '삭제하는 중…');
-      try {
-        await api.deleteTrade(base.id);
-        bumpData();
-        close();
-        toast('거래를 삭제했습니다.');
-        if (onDeleted) onDeleted(base);
-      } catch (err) {
-        saving = false;
-        setBusy(false);
-        formMsg.textContent = err.message;
-      }
+      close();
+      undoable({
+        message: '거래를 삭제했습니다.',
+        apply: () => {
+          hideTrade(id, true);
+          if (onDeleted) onDeleted(base);
+        },
+        revert: () => {
+          hideTrade(id, false);
+          bumpData();
+          if (onDeleted) onDeleted(base);
+        },
+        run: async ({ keepalive }) => {
+          await api.deleteTrade(id, { keepalive });
+          hiddenTrades.delete(id);
+          bumpData();
+          if (onDeleted && !keepalive) onDeleted(base);
+        },
+      });
     });
   }
 

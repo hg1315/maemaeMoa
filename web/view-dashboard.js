@@ -4,7 +4,8 @@
 
 import { h } from './dom.js';
 import { getDashboard } from './state.js';
-import { NONE, formatCount, formatWon, groupDigits, isNum } from './format.js';
+import { NONE, formatCount, formatPnl, formatWon, groupDigits, isNum, signClass } from './format.js';
+import { reducedMotion } from './components.js';
 import { PERIODS, addMonths, formatDateWeekday, formatMonth, isValidYmd, parseMonth, periodRange, todayYmd } from './dates.js';
 import { openTradeDialog, pnlNode, tradeRow } from './trades.js';
 import { svg } from './charts.js';
@@ -123,6 +124,7 @@ function monthChart(byMonth) {
     }
   });
 
+  drawOnce(root);
   return h(
     'div',
     { class: 'chart' },
@@ -191,6 +193,56 @@ function limitedRows(rows, render, unit, limit = ROW_LIMIT) {
   return box;
 }
 
+// 홈의 주인공 숫자: 값이 바뀌면 400ms 동안 앞 값에서 새 값으로 올라가며 바뀐다(움직임 줄이기면 바로).
+// 지나가는 숫자는 보여 주기만 하고, 끝에는 서버가 준 값 그대로를 둔다.
+const heroLast = new Map(); // 기간·범위 → 마지막으로 보인 값
+
+function heroNumber(value, key) {
+  const el = h('p', { class: 'summary-hero' }, pnlNode(value));
+  const prev = heroLast.get(key);
+  heroLast.set(key, value);
+  if (!isNum(prev) || !isNum(value) || prev === value || reducedMotion()) return el;
+  // 처음 한 프레임에 새 값이 번쩍 보이지 않게 앞 값으로 시작한다.
+  el.replaceChildren(h('span', { class: signClass(prev) }, formatPnl(prev).text));
+  const start = performance.now();
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    el.replaceChildren(pnlNode(value)); // 끝은 언제나 서버가 준 값 그대로
+  };
+  const step = () => {
+    if (done) return;
+    const p = Math.min(1, (performance.now() - start) / 400);
+    if (p >= 1) {
+      finish();
+      return;
+    }
+    const eased = 1 - (1 - p) ** 3;
+    const n = Math.round(prev + (value - prev) * eased);
+    el.replaceChildren(h('span', { class: signClass(n) }, formatPnl(n).text));
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+  // 화면이 가려져 프레임이 멈춰도 400ms 뒤에는 반드시 서버 값으로 끝낸다.
+  setTimeout(finish, 450);
+  return el;
+}
+
+// 차트는 처음 보일 때 한 번만 그려진다(이번 방문에서 한 번).
+let chartDrawn = false;
+
+function drawOnce(root) {
+  if (chartDrawn || reducedMotion() || !('IntersectionObserver' in window)) return;
+  const io = new IntersectionObserver((entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    io.disconnect();
+    if (chartDrawn) return;
+    chartDrawn = true;
+    root.classList.add('is-drawing');
+  });
+  io.observe(root);
+}
 /** 맨 위 카드: 실현손익(가장 큰 숫자)과 매수·매도 금액, 거래 수, 종목 수, 거래 내역·거래 입력. */
 function summaryCard(t, listHash, ctx) {
   const buyCount = num(t.buy_count);
@@ -209,7 +261,7 @@ function summaryCard(t, listHash, ctx) {
     'section',
     { class: 'card summary', 'aria-label': '요약' },
     h('p', { class: 'summary-label' }, '실현손익'),
-    h('p', { class: 'summary-hero' }, pnlNode(num(t.realized_pnl))),
+    heroNumber(num(t.realized_pnl), listHash),
     h('p', { class: 'hint' }, pnlHint),
     h(
       'dl',

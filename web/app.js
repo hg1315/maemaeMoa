@@ -193,6 +193,11 @@ const ctx = {
     location.hash = hash;
     if (location.href === before) route({ force: true });
   },
+  /** 방문 기록을 늘리지 않고 다른 주소로 바꿔 그린다(확대 화면에서 넘긴 캡처로 상세를 바꿀 때). */
+  async redirect(hash) {
+    await historySettled();
+    replaceAndRoute(hash);
+  },
   back(fallback = '#/home') {
     if (historyIndex > 0) history.back();
     else replaceAndRoute(fallback);
@@ -659,6 +664,104 @@ function wireChrome() {
   });
 }
 
+// ---------- 당겨서 새로 고침(F8-4) ----------
+// 홈·캡처·거래 내역의 맨 위에서 아래로 당기면 다시 읽는다(홈 화면에 설치한 앱에는 브라우저의 당겨서 새로 고침이 없다).
+// 같은 일을 상단 바의 '새로 고침' 단추로도 한다. 세로로 먼저 움직였을 때만 시작한다(가로 넘기기와 겹치지 않게).
+
+const PTR_ROUTES = ['home', 'captures', 'trades'];
+const PTR_READY = 64;
+
+async function refreshNow() {
+  bumpData();
+  await route({ force: true });
+}
+
+function wirePullToRefresh() {
+  const el = $('ptr');
+  const text = el.querySelector('.ptr-text');
+  let start = null;
+  let pulling = false;
+  let dist = 0;
+  const enabled = () =>
+    active &&
+    shown === 'main' &&
+    PTR_ROUTES.includes(parseHash().name) &&
+    !document.querySelector('dialog[open]') &&
+    !document.body.classList.contains('is-selecting');
+  const hide = () => {
+    el.hidden = true;
+    el.classList.remove('is-ready', 'is-busy');
+    el.style.removeProperty('--ptr');
+    if (!el.getAttribute('style')) el.removeAttribute('style');
+  };
+  document.addEventListener(
+    'touchstart',
+    (event) => {
+      start = null;
+      if (event.touches.length !== 1 || !enabled() || window.scrollY > 0 || el.classList.contains('is-busy')) return;
+      start = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+      pulling = false;
+      dist = 0;
+    },
+    { passive: true },
+  );
+  document.addEventListener(
+    'touchmove',
+    (event) => {
+      if (!start) return;
+      const t = event.touches[0];
+      const dx = t.clientX - start.x;
+      const dy = t.clientY - start.y;
+      if (!pulling) {
+        if (Math.hypot(dx, dy) < 10) return;
+        if (dy <= 0 || Math.abs(dx) > dy || window.scrollY > 0) {
+          start = null;
+          return;
+        }
+        pulling = true;
+        el.hidden = false;
+      }
+      dist = Math.max(0, Math.min(120, dy * 0.5));
+      el.style.setProperty('--ptr', `${Math.round(dist)}px`);
+      const ready = dist >= PTR_READY;
+      el.classList.toggle('is-ready', ready);
+      text.textContent = ready ? '놓으면 새로 고칩니다' : '당겨서 새로 고침';
+    },
+    { passive: true },
+  );
+  document.addEventListener('touchend', async () => {
+    if (!start) return;
+    const go = pulling && dist >= PTR_READY;
+    start = null;
+    pulling = false;
+    if (!go) {
+      hide();
+      return;
+    }
+    el.classList.add('is-busy');
+    el.style.setProperty('--ptr', `${PTR_READY}px`);
+    text.textContent = '새로 고치는 중…';
+    try {
+      await refreshNow();
+    } finally {
+      hide();
+    }
+  });
+  document.addEventListener('touchcancel', () => {
+    if (start && !el.classList.contains('is-busy')) hide();
+    start = null;
+  });
+  $('refresh-btn').addEventListener('click', async () => {
+    const btn = $('refresh-btn');
+    btn.disabled = true;
+    try {
+      await refreshNow();
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
 // ---------- 끌어다 놓기·붙여넣기·공유로 올리기 ----------
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -809,8 +912,9 @@ function leaveApp() {
 
 // ---------- 로그인·최초 계정 ----------
 
+// 로그인은 제목('로그인')이 할 일을 말하므로 평소 안내 줄이 없다. 이유가 있을 때만(로그인이 끊김·이미 계정 있음) 한 줄을 쓴다.
 const LEAD = {
-  login: '로그인하세요.',
+  login: '',
   setup: '처음 사용합니다. 혼자 쓸 계정을 하나 만드세요.',
   setupCode: '처음 사용합니다. 서버 로그에 찍힌 설정 코드를 넣고 혼자 쓸 계정을 하나 만드세요.',
 };
@@ -869,6 +973,7 @@ function showAuth(mode, lead) {
   if (mode === 'setup') syncSetupCode();
   $('auth-heading').textContent = HEADING[mode];
   els.authLead.textContent = lead || (mode === 'setup' && setupCodeRequired ? LEAD.setupCode : LEAD[mode]);
+  els.authLead.hidden = !els.authLead.textContent;
   const form = mode === 'setup' ? els.setupForm : els.loginForm;
   clearAuthErrors(form);
   if (mode === 'login' && session.username && !form.elements.username.value) {
@@ -1067,6 +1172,7 @@ function wireAuth() {
         setupCodeRequired = true;
         syncSetupCode();
         els.authLead.textContent = LEAD.setupCode;
+        els.authLead.hidden = false;
         fieldError(
           codeInput,
           wasShown
@@ -1111,6 +1217,7 @@ function boot() {
   wireAuth();
   wireChrome();
   wireFileIntake();
+  wirePullToRefresh();
   initUpload(els.upload);
   els.bootRetry.addEventListener('click', checkStatus);
   takeSharedFiles();

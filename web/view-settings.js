@@ -7,6 +7,7 @@ import { api, DOWNLOADS } from './api.js';
 import { bumpData, session } from './state.js';
 import { confirmDialog, toast } from './components.js';
 import { groupDigits } from './format.js';
+import { formatDateTime } from './dates.js';
 import { THEMES, readTheme, setTheme } from './theme.js';
 import { canPromptInstall, isStandalone, onInstallChange, promptInstall, swSupported } from './pwa.js';
 import { dataTable } from './table.js';
@@ -356,6 +357,62 @@ function installCard() {
   return card('홈 화면에 설치', body);
 }
 
+// ---------- 연결된 기기(갤럭시 앱) ----------
+
+/** 이름·마지막 사용·올린 장수, 기기마다 '연결 해제'(확인받기). 폰을 잃어버렸을 때 웹에서 끊는다. */
+function devicesCard() {
+  const body = h('div', { class: 'devices' }, h('p', { class: 'list-status', role: 'status' }, '불러오는 중…'));
+  const msg = msgLine();
+  const empty = () =>
+    h('p', { class: 'hint' }, '연결된 기기가 없습니다. 갤럭시용 앱에서 이 서버 주소로 연결하면 여기에 나타납니다.');
+
+  function row(device) {
+    const last = formatDateTime(device.last_used_at);
+    const uploads = typeof device.uploads === 'number' ? `올린 캡처 ${groupDigits(device.uploads)}장` : '';
+    const sub = [last ? `마지막 사용 ${last}` : '아직 쓰지 않음', uploads].filter(Boolean).join(' · ');
+    const btn = h('button', { type: 'button', class: 'btn btn-small btn-danger' }, '연결 해제');
+    const el = h(
+      'div',
+      { class: 'device-row' },
+      h('span', { class: 'row-avatar', 'aria-hidden': 'true' }, icon('phone', { size: 22 })),
+      h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, device.name || '이름 없는 기기'), h('span', { class: 'row-sub' }, sub)),
+      btn,
+    );
+    btn.addEventListener('click', async () => {
+      const ok = await confirmDialog({
+        title: `‘${device.name || '이 기기'}’ 연결을 해제할까요?`,
+        message: '이 기기의 자동 올리기가 바로 멈춥니다. 다시 쓰려면 앱에서 다시 연결해야 합니다. 올린 캡처는 지워지지 않습니다.',
+        confirmLabel: '연결 해제',
+        danger: true,
+      });
+      if (!ok) return;
+      btn.disabled = true;
+      say(msg, '');
+      try {
+        await api.deleteDevice(device.id);
+        el.remove();
+        if (!body.querySelector('.device-row')) body.replaceChildren(empty());
+        toast(`‘${device.name || '기기'}’ 연결을 해제했습니다.`);
+      } catch (err) {
+        btn.disabled = false;
+        say(msg, err.message, true);
+      }
+    });
+    return el;
+  }
+
+  api
+    .listDevices()
+    .then((res) => {
+      const items = (Array.isArray(res.items) ? res.items : []).filter((d) => d && d.id !== undefined);
+      body.replaceChildren(...(items.length ? items.map(row) : [empty()]));
+    })
+    .catch((err) => {
+      body.replaceChildren(h('p', { class: 'hint' }, err.status === 404 ? '이 서버는 아직 기기 연결을 지원하지 않습니다.' : `기기 목록을 불러오지 못했습니다. ${err.message}`));
+    });
+  return card('연결된 기기', body, msg);
+}
+
 // ---------- 제보·버전 ----------
 
 function reportCard() {
@@ -404,6 +461,7 @@ export async function renderSettings(container, route, ctx) {
       backupCard(),
       passwordCard(),
       installCard(),
+      devicesCard(),
       card(
         '계정',
         h('p', { class: 'hint' }, session.username ? `‘${session.username}’(으)로 로그인했습니다.` : '로그인했습니다.'),

@@ -3,7 +3,7 @@
 // - 껍데기도 네트워크를 먼저 쓰고, 연결할 수 없을 때만 캐시를 쓴다(배포하면 바로 새 화면).
 // - 새 버전을 배포하면 VERSION을 올린다. 활성화할 때 이전 버전의 캐시를 모두 지운다.
 
-const VERSION = 'moa-shell-v9';
+const VERSION = 'moa-shell-v10';
 
 const SHELL = [
   '/',
@@ -22,6 +22,9 @@ const SHELL = [
   '/static/dom.js',
   '/static/format.js',
   '/static/grid.js',
+  '/static/viewer.js',
+  '/static/undo.js',
+  '/static/gestures.js',
   '/static/icons.js',
   '/static/issues.js',
   '/static/pwa.js',
@@ -45,6 +48,7 @@ const SHELL = [
   '/static/fonts/LaundryGothic-Regular.woff2',
   '/static/fonts/LaundryGothic-Bold.woff2',
   '/static/icons/logo.svg',
+  '/static/icons/logo-small.svg',
   '/static/icons/icon-192.png',
   '/static/icons/icon-512.png',
   '/static/icons/icon-maskable-192.png',

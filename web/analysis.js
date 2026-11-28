@@ -4,7 +4,7 @@
 
 import { h } from './dom.js';
 import { api } from './api.js';
-import { formatDateWeekday, isValidYmd } from './dates.js';
+import { formatDateTime, formatDateWeekday, isValidYmd } from './dates.js';
 import { KIND_LABEL, SIDE_LABEL, groupDigits } from './format.js';
 
 const STATES = ['pending', 'running', 'done', 'failed', 'skipped'];
@@ -180,6 +180,18 @@ export function factChips(asset) {
   if (asset.kind && asset.kind !== 'other' && KIND_LABEL[asset.kind]) nodes.push(fact(KIND_LABEL[asset.kind], 'kind'));
   if (asset.side === 'buy' || asset.side === 'sell' || asset.side === 'both') nodes.push(fact(SIDE_LABEL[asset.side], 'side'));
   return nodes;
+}
+
+/**
+ * 기기(갤럭시 앱)에서 자동으로 올린 캡처의 올린 곳: '갤럭시 S24에서 자동으로 올림 · 찍은 시각 2026-11-28 02:15'.
+ * 웹에서 올렸으면(origin 없음) ''. 찍은 시각은 기록 날짜가 아니다(계약 "올린 곳 기록").
+ */
+export function originText(asset) {
+  const o = asset && asset.origin && typeof asset.origin === 'object' ? asset.origin : null;
+  if (!o) return '';
+  const device = typeof o.device === 'string' && o.device.trim() ? o.device.trim() : '연결된 기기';
+  const shot = typeof o.captured_at === 'string' ? formatDateTime(o.captured_at) : '';
+  return `${device}에서 자동으로 올림${shot ? ` · 찍은 시각 ${shot}` : ''}`;
 }
 
 /** 확인할 것이 남았는가: 캡처가 확인 전이거나 확인 전 거래가 있다. */

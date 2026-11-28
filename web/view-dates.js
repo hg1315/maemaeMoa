@@ -24,6 +24,7 @@ import {
 } from './dates.js';
 import { openTradeDialog, pnlNode, tradePager } from './trades.js';
 import { tradesHash } from './view-trades.js';
+import { swipeX } from './gestures.js';
 
 const BASIS_NOTE = {
   record: '기록일 기준: 사진에 직접 연결한 날짜로 봅니다. 날짜가 여러 개인 사진은 각 날짜에 모두 나옵니다.',
@@ -129,6 +130,8 @@ export async function renderDates(container, route, ctx) {
     day,
   );
   container.replaceChildren(root);
+  // 달력을 좌우로 넘겨 달 이동(‹ › 단추와 같은 일).
+  swipeX(grid, { onPrev: () => shiftMonth(-1), onNext: () => shiftMonth(1) });
 
   // ----- 주소 -----
   function syncRoute() {

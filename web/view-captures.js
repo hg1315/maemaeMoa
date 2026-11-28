@@ -14,6 +14,7 @@ import { captureGrid, createSelection, SELECT_LIMIT } from './grid.js';
 import { KIND_TITLES, openCollectionPicker, openKindPicker } from './collections.js';
 import { icon } from './icons.js';
 import { reportButton } from './issues.js';
+import { undoable } from './undo.js';
 
 
 const FILTER_KEYS = ['q', 'from', 'to', 'instrument', 'tag', 'kind', 'side', 'status'];
@@ -311,15 +312,27 @@ function selectionUi(getGrid, { collectionTag = null } = {}) {
     finish();
   }
 
-  async function removeMany(ids) {
-    try {
-      await api.bulkAssets({ ids, remove_tags: [collectionTag] });
-      bumpData();
-      toast(`고른 ${groupDigits(ids.length)}장을 ‘${collectionTag}’에서 뺐습니다.`);
-      finish();
-    } catch (err) {
-      toast(err.message);
-    }
+  // 모음에서 빼기: 확인 창 대신 실행 취소 알림(5초). 칸을 먼저 숨기고 5초 뒤(또는 창을 닫을 때) 실제로 뺀다.
+  function removeMany(ids) {
+    const tag = collectionTag;
+    selection.end();
+    undoable({
+      message: `고른 ${groupDigits(ids.length)}장을 ‘${tag}’에서 뺐습니다.`,
+      apply: () => {
+        const grid = getGrid();
+        if (grid) grid.hide(ids);
+      },
+      revert: () => {
+        const grid = getGrid();
+        if (grid) grid.unhide(ids);
+      },
+      run: async ({ keepalive }) => {
+        await api.bulkAssets({ ids, remove_tags: [tag] }, { keepalive });
+        bumpData();
+        const grid = getGrid();
+        if (grid && grid.el.isConnected && !keepalive) grid.refresh();
+      },
+    });
   }
 
   async function deleteMany(ids) {

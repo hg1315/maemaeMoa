@@ -54,12 +54,14 @@ function withQuery(path, query) {
   return qs ? `${path}?${qs}` : path;
 }
 
-async function request(method, path, { query, body, session = true } = {}) {
+async function request(method, path, { query, body, session = true, keepalive = false } = {}) {
   const init = {
     method,
     credentials: 'same-origin',
     headers: { Accept: 'application/json' },
   };
+  // 창을 닫는 중에도 서버에 닿게(실행 취소 알림이 기다리던 삭제 등)
+  if (keepalive) init.keepalive = true;
   if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
@@ -121,7 +123,7 @@ export const api = {
 
   // 캡처 보관함과 모음(계약 "캡처 보관함과 모음")
   collections: () => request('GET', '/api/collections'),
-  bulkAssets: (body) => request('POST', '/api/assets/bulk', { body }),
+  bulkAssets: (body, { keepalive = false } = {}) => request('POST', '/api/assets/bulk', { body, keepalive }),
   renameCollection: (from, to) => request('POST', '/api/collections/rename', { body: { from, to } }),
   deleteCollection: (name) => request('POST', '/api/collections/delete', { body: { name } }),
 
@@ -136,7 +138,7 @@ export const api = {
   listTrades: (query) => request('GET', '/api/trades', { query }),
   createTrade: (body) => request('POST', '/api/trades', { body }),
   patchTrade: (id, patch) => request('PATCH', `/api/trades/${encodeURIComponent(String(id))}`, { body: patch }),
-  deleteTrade: (id) => request('DELETE', `/api/trades/${encodeURIComponent(String(id))}`),
+  deleteTrade: (id, { keepalive = false } = {}) => request('DELETE', `/api/trades/${encodeURIComponent(String(id))}`, { keepalive }),
   confirmTrades: (body) => request('POST', '/api/trades/confirm', { body }),
   // 같은 거래를 두 번 세지 않기: id의 근거를 into에 합치고 id를 지운다 → 남는 거래 / 둘 다 맞는 거래로 둔다.
   mergeTrade: (id, into) => request('POST', `/api/trades/${encodeURIComponent(String(id))}/merge`, { body: { into } }),
@@ -160,6 +162,10 @@ export const api = {
     form.append('file', file, file.name || 'trades.csv');
     return postForm(dryRun ? '/api/import/trades?dry_run=1' : '/api/import/trades', form);
   },
+
+  // 연결된 기기(갤럭시 앱). 계약 "기기 연결". 지우면 그 기기의 토큰은 바로 401.
+  listDevices: () => request('GET', '/api/devices'),
+  deleteDevice: (id) => request('DELETE', `/api/devices/${encodeURIComponent(String(id))}`),
 
   // 버전과 이슈(버그 제보·요청). 계약 "이슈 (버그 제보·요청)"
   version: () => request('GET', '/api/version'),

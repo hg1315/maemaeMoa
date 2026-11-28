@@ -1371,7 +1371,7 @@ textarea.input {
   gap: var(--s1);
 }
 
-/* 확대 보기 */
+/* 확대 보기(F8-4): 손가락 동작. 배율·위치는 CSSOM으로 --vs·--vx·--vy에 넣는다. */
 .viewer {
   position: fixed;
   inset: 0;
@@ -1383,8 +1383,12 @@ textarea.input {
   margin: 0;
   padding: 0;
   border: 0;
-  background: #0b0d10;
+  background: rgba(11, 13, 16, var(--vfade, 1));
   color: #ffffff;
+}
+
+.viewer::backdrop {
+  background: transparent;
 }
 
 .viewer[open] {
@@ -1395,6 +1399,7 @@ textarea.input {
 .viewer-bar {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
@@ -1407,57 +1412,53 @@ textarea.input {
   color: #ffffff;
 }
 
-.viewer-zoom {
+.viewer-zoom,
+.viewer-nav {
   display: flex;
   align-items: center;
-  gap: var(--s2);
+  gap: var(--s1);
 }
 
-.viewer-level {
-  min-width: 68px;
+.viewer-level,
+.viewer-count {
+  min-width: 56px;
+  font-family: var(--font-num);
   font-size: var(--fs-sm);
   text-align: center;
 }
 
 .viewer-stage {
+  position: relative;
+  display: grid;
   flex: 1 1 auto;
+  place-items: center;
   min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   padding-bottom: env(safe-area-inset-bottom);
+  touch-action: none;
+  overscroll-behavior: contain;
 }
 
 .viewer-img {
   display: block;
-  max-width: none;
-  height: auto;
-  margin: 0 auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transform: translate(var(--vx, 0), var(--vy, 0)) scale(var(--vs, 1));
+  transform-origin: center center;
+  user-select: none;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
   cursor: zoom-in;
 }
 
-.viewer-img.z1 {
-  width: 100%;
+.viewer.is-zoomed .viewer-img {
+  cursor: grab;
 }
 
-.viewer-img.z2 {
-  width: 150%;
+.viewer.is-animating .viewer-img {
+  transition: transform 220ms ease;
 }
-
-.viewer-img.z3 {
-  width: 200%;
-  cursor: zoom-out;
-}
-
-.viewer-img.z4 {
-  width: 300%;
-  cursor: zoom-out;
-}
-
-.viewer-img.z5 {
-  width: 400%;
-  cursor: zoom-out;
-}
-
 /* ================= 틀: 화면·하단 탭·사이드바 ================= */
 
 .boot {
@@ -4175,6 +4176,155 @@ html[data-nav="back"]::view-transition-new(root) {
   ::view-transition-new(*),
   ::view-transition-group(*) {
     animation: none !important;
+  }
+}
+
+/* ================= 마무리(F8-5) ================= */
+
+/* U-2: 같은 단계 제목은 화면이 달라도 같은 크기 — h2 18px, h3 16px
+   (캡처 월 구분선 h2가 16px, 종목 상세의 날짜 묶음 h3가 14px, 달력·설정의 h3가 18px로 서로 달랐다) */
+h2.cap-month,
+h2.group-title,
+h2.block-title {
+  font-size: var(--fs-lg);
+}
+
+h3.block-title,
+h3.group-title {
+  font-size: var(--fs-md);
+}
+
+/* U-3: 보유 화면만 10px이던 모서리를 다른 안내 상자와 같은 14px로 */
+.hold-issues {
+  border-radius: var(--r-md);
+}
+
+/* 기기에서 자동으로 올린 캡처(그리드 왼쪽 아래 작은 휴대폰) */
+.cap-origin {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-pill);
+  background: rgba(0, 0, 0, 0.5);
+  color: #ffffff;
+}
+
+/* 설정의 연결된 기기 */
+.devices {
+  display: grid;
+}
+
+.device-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s3);
+  min-height: var(--h-row);
+}
+
+.device-row + .device-row {
+  border-top: 1px solid var(--line);
+}
+
+/* 확인 화면에서는 하단 탭 대신 확인 막대 위에 알림이 뜬다 */
+body.is-focus .toast {
+  bottom: calc(var(--h-btn-lg) + var(--s6) + env(safe-area-inset-bottom));
+}
+
+/* 월별 막대는 처음 보일 때 한 번 아래에서 자라난다 */
+.chart-svg.is-drawing .bar-buy,
+.chart-svg.is-drawing .bar-sell {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: bar-in 420ms ease-out both;
+}
+
+@keyframes bar-in {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart-svg.is-drawing .bar-buy,
+  .chart-svg.is-drawing .bar-sell {
+    animation: none;
+  }
+}
+
+/* ================= 손가락 동작(F8-4) ================= */
+
+/* 브라우저 자체의 당겨서 새로 고침·고무줄 대신 우리 동작을 쓴다 */
+html {
+  overscroll-behavior-y: contain;
+}
+
+/* 당겨서 새로 고침 표시 */
+.ptr {
+  position: fixed;
+  z-index: 60;
+  top: calc(env(safe-area-inset-top) + 4px);
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s4);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--text-2);
+  box-shadow: var(--shadow-float);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  transform: translate(-50%, calc(var(--ptr, 0px) - 8px));
+  pointer-events: none;
+}
+
+.ptr-icon {
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: var(--r-pill);
+}
+
+.ptr.is-ready {
+  color: var(--accent);
+}
+
+.ptr.is-busy .ptr-icon {
+  animation: ptr-spin 800ms linear infinite;
+}
+
+@keyframes ptr-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 좌우로 넘기기(달력): 세로 스크롤은 브라우저가, 가로는 우리가 */
+.swipe-x {
+  touch-action: pan-y;
+}
+
+.swipe-x.is-swiping {
+  transform: translateX(var(--swipe-x, 0));
+}
+
+.swipe-x:not(.is-swiping) {
+  transition: transform 200ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ptr.is-busy .ptr-icon {
+    animation: none;
+  }
+
+  .swipe-x:not(.is-swiping) {
+    transition: none;
   }
 }
 

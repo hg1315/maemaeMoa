@@ -8,8 +8,10 @@ import { h } from './dom.js';
 import { api } from './api.js';
 import { assetHash, assetName, groupDigits, thumbUrl } from './format.js';
 import { formatDateWeekday, formatMonth, isValidYmd } from './dates.js';
-import { isAnalyzing } from './analysis.js';
+import { isAnalyzing, originText } from './analysis.js';
 import { icon } from './icons.js';
+import { setBrowseList } from './viewer.js';
+import { vibrate } from './components.js';
 
 const PAGE = 60;
 const LONG_PRESS_MS = 450;
@@ -77,6 +79,8 @@ function cellLabel(asset) {
   const parts = [assetName(asset), dates.length ? formatDateWeekday(dates[dates.length - 1]) : '날짜 없음'];
   if (asset.status === 'needs_review') parts.push('확인 필요');
   if (isAnalyzing(asset)) parts.push('인식 중');
+  const origin = originText(asset);
+  if (origin) parts.push(origin);
   return parts.join(', ');
 }
 
@@ -185,6 +189,8 @@ export function captureGrid({ query, group = 'month', selection = null, onFirst,
       { type: 'button', class: `cap shape-${shape}`, 'data-id': asset.id, 'aria-label': cellLabel(asset), role: 'listitem' },
       img,
       marks.length ? h('span', { class: 'cap-marks', 'aria-hidden': 'true' }, marks) : null,
+      // 기기에서 자동으로 올린 캡처: 왼쪽 아래 작은 휴대폰 표시(뜻은 칸 이름에)
+      originText(asset) ? h('span', { class: 'cap-origin', 'aria-hidden': 'true' }, icon('phone', { size: 14 })) : null,
       h('span', { class: 'cap-check', 'aria-hidden': 'true' }, icon('check', { size: 16 })),
     );
     if (selection && selection.active) btn.setAttribute('aria-pressed', String(selection.has(asset.id)));
@@ -208,6 +214,8 @@ export function captureGrid({ query, group = 'month', selection = null, onFirst,
       cancel();
       timer = setTimeout(() => {
         longPressed = true;
+        // 길게 눌러 선택이 시작될 때 짧은 진동(안드로이드)
+        vibrate(12);
         if (!selection.active) selection.start(asset.id);
         else selection.toggle(asset.id);
       }, LONG_PRESS_MS);
@@ -228,7 +236,11 @@ export function captureGrid({ query, group = 'month', selection = null, onFirst,
         return;
       }
       if (selection && selection.active) selection.toggle(asset.id);
-      else location.hash = assetHash(asset.id);
+      else {
+        // 상세의 확대 화면에서 이 그리드 순서대로 앞뒤 캡처를 넘길 수 있게 알려 둔다.
+        setBrowseList(items.map((a) => a.id), asset.id);
+        location.hash = assetHash(asset.id);
+      }
     });
     cells.set(asset.id, btn);
     return { btn, ratio };
