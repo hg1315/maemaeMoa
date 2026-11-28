@@ -231,6 +231,8 @@ def update_asset(connection: sqlite3.Connection, asset_id: str, changes: dict[st
     if row is None:
         return None
     apply_changes(connection, row["seq"], changes)
+    if "dates" in changes:
+        connection.execute("INSERT OR IGNORE INTO asset_date_protection (asset_seq) VALUES (?)", (row["seq"],))
     drop_applied(connection, row["seq"], changes)
     return get_asset(connection, asset_id)
 

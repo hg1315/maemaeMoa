@@ -52,6 +52,11 @@ CREATE TABLE IF NOT EXISTS asset_dates (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS asset_dates_by_date ON asset_dates (date, asset_seq);
 
+-- 명시한 빈 배열과 메타데이터 기본값을 재인식에서 보호한다. 기존 사진에는 추가하지 않는다.
+CREATE TABLE IF NOT EXISTS asset_date_protection (
+    asset_seq INTEGER PRIMARY KEY REFERENCES assets(seq) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS instruments (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,

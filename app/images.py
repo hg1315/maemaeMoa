@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass
+from datetime import date
 
 from PIL import Image, ImageOps
 
 from .config import MAX_PIXELS, THUMBNAIL_EDGE
+from .capture_dates import exif_dates
 
 # 이 세 디코더만 시도한다. 다른 형식은 열어 보지도 않는다.
 _OPENERS = ("JPEG", "PNG", "WEBP")
@@ -38,6 +40,7 @@ class Inspected:
     width: int
     height: int
     thumbnail: bytes
+    capture_dates: tuple[date, ...] = ()
 
 
 def inspect(data: bytes) -> Inspected:
@@ -56,6 +59,7 @@ def inspect(data: bytes) -> Inspected:
         # 헤더만 읽은 상태다. 화소 수는 디코딩 전에 막는다.
         if width * height > MAX_PIXELS:
             raise TooManyPixels
+        captured = exif_dates(image)
         try:
             small = _decode_small(image)
         except MemoryError:
@@ -68,7 +72,7 @@ def inspect(data: bytes) -> Inspected:
 
     if turned:
         width, height = height, width
-    return Inspected(image_format, width, height, thumbnail)
+    return Inspected(image_format, width, height, thumbnail, captured)
 
 
 def _has_alpha(image: Image.Image) -> bool:

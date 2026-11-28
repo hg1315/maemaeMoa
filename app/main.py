@@ -218,6 +218,7 @@ def create_app(
             uploads: list[UploadFile] = []
             metadata: str | None = None
             origin: str | None = None
+            file_metadata: str | None = None
             for key, value in form.multi_items():
                 if key == "files":
                     if not isinstance(value, UploadFile):
@@ -231,9 +232,13 @@ def create_app(
                     if not isinstance(value, str):
                         raise invalid("origin은 JSON 문자열로 보내 주세요.")
                     origin = value
+                elif key == "file_metadata":
+                    if file_metadata is not None or not isinstance(value, str):
+                        raise invalid("file_metadata는 한 개의 JSON 문자열로 보내 주세요.")
+                    file_metadata = value
             # 기기 토큰으로 올렸으면 그 기기를 올린 곳으로 기록한다(가드가 토큰을 확인해 넣어 둔다).
             device = request.scope.get(devices.DEVICE_SCOPE_KEY)
-            new_ids, duplicate_ids = await run_in_threadpool(runtime.uploads.store, uploads, metadata, origin, device)
+            new_ids, duplicate_ids = await run_in_threadpool(runtime.uploads.store, uploads, metadata, origin, device, file_metadata)
         finally:
             await form.close()
         # 기본은 백그라운드 작업자를 깨우기만 한다. 동기 모드면 여기서 인식을 끝낸다.
