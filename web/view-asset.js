@@ -7,7 +7,7 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
-import { confirmDialog, metaForm, openModal, toast } from './components.js';
+import { confirmDialog, metaForm, openModal, toast, vibrate } from './components.js';
 import { assetName, downloadUrl, formatBytes, originalUrl } from './format.js';
 import { formatDateTime } from './dates.js';
 import { analysisOf, dateCandidates, factChips, isAnalyzing, pollAsset, resultLine, skippedRows } from './analysis.js';
@@ -323,20 +323,27 @@ function build(root, initial, ctx, title) {
   allBtn.addEventListener('click', async () => {
     if (busy) return;
     const pending = tradeItems ? tradeItems.filter((t) => t.status === 'needs_review').length : 0;
+    const before = { asset, trades: tradeItems };
     busy = true;
-    say('');
+    // 화면을 먼저 바꾼다: '모두 확인했습니다'를 바로 보이고 서버에 보낸다. 실패하면 되돌린다.
+    asset = { ...asset, status: 'confirmed' };
+    tradeItems = (tradeItems || []).map((t) => ({ ...t, status: 'confirmed' }));
+    say(pending > 0 ? `캡처와 거래 ${groupDigits(pending)}건을 확인했습니다.` : '캡처를 확인했습니다.');
     renderFoot();
+    vibrate(15);
     let confirmedTrades = 0;
     try {
       if (pending > 0) {
-        const res = await api.confirmTrades({ asset_id: asset.id });
+        const res = await api.confirmTrades({ asset_id: before.asset.id });
         confirmedTrades = typeof res.updated === 'number' ? res.updated : pending;
       }
-      if (asset.status !== 'confirmed') setAsset(await api.patchAsset(asset.id, { status: 'confirmed' }));
+      if (before.asset.status !== 'confirmed') setAsset(await api.patchAsset(before.asset.id, { status: 'confirmed' }));
       bumpData();
       say(confirmedTrades > 0 ? `캡처와 거래 ${groupDigits(confirmedTrades)}건을 확인했습니다.` : '캡처를 확인했습니다.');
     } catch (err) {
-      say(err.message, true);
+      asset = before.asset;
+      tradeItems = before.trades;
+      say(`확인하지 못해 되돌렸습니다. ${err.message}`, true);
       if (confirmedTrades > 0) bumpData();
     } finally {
       busy = false;
@@ -377,6 +384,11 @@ function build(root, initial, ctx, title) {
     await openCollectionPicker({
       ids: [asset.id],
       current,
+      // 화면 먼저: 고른 모음을 바로 칩으로 보이고, 서버 응답 뒤에 서버 값으로 다시 그린다(실패면 되돌아간다).
+      onApply: ({ tags }) => {
+        asset = { ...asset, tags };
+        renderCollections();
+      },
       onDone: async () => {
         try {
           setAsset(await api.getAsset(asset.id));
