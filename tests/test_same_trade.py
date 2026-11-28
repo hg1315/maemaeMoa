@@ -238,6 +238,26 @@ class LaterCaptureTests(SameTradeCase):
         self.assert_evidence_order(again, [first["id"], second["id"]])
         self.assert_updates(again_first, [])
 
+    def test_captures_uploaded_together_do_not_flip_on_reanalysis(self):
+        """계약 81485a2(C-10): 한 번에 올린 캡처들은 시각이 같다. 나중 것으로 보지 않으므로 다시 인식해도 값이 뒤집히지 않는다."""
+        if not has_feature("same_trade_rules"):
+            self.skipTest("같은 시각 규칙(계약 81485a2)의 Ledger 수정이 main에 없다")
+        self.ocr.by_size = {(24, 24): OPEN_SCREEN, (40, 40): CLOSE_SCREEN}
+        body = self.upload_ok([("open.png", unique_png((24, 24))), ("close.png", unique_png((40, 40)))])
+        self.assertEqual(len(body["items"]), 2)
+        self.assertEqual(len({item["uploaded_at"] for item in body["items"]}), 1, "시험 전제: 한 요청의 캡처는 올린 시각이 같다")
+        ids = {item["filename"]: item["id"] for item in body["items"]}
+        trades = self.all_trades()
+        self.assertEqual(len(trades), 2, [values(t) for t in trades])
+        buy = self.one(trades, side="buy")
+        self.assertIn(values(buy), (BUY, BUY_CLOSE))
+        self.assertCountEqual(buy["asset_ids"], list(ids.values()))
+        for name in ("open.png", "close.png", "open.png", "close.png"):
+            self.reanalyze(ids[name], "")
+            again = self.one(self.all_trades(), side="buy")
+            self.assertEqual((again["id"], values(again), again["asset_ids"]), (buy["id"], values(buy), buy["asset_ids"]),
+                             f"{name}을 다시 인식했더니 값이나 근거 순서가 바뀌었습니다.")
+
     def test_confirmed_trade_is_kept_and_new_value_conflicts(self):
         first = self.analyzed(OPEN_SCREEN)
         self.assertEqual(self.client.post("/api/trades/confirm", json={"asset_id": first["id"]}).json(), {"updated": 2})
