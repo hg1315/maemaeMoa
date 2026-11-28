@@ -3475,22 +3475,24 @@ body.is-selecting .tabbar {
   color: var(--text-2);
 }
 
-/* 읽은 값 칩: 한 줄로 두고 넘치면 옆으로 민다(판이 길어져 첫 거래가 밀려나지 않게) */
+/* 인식 결과와 태그는 전체를 여러 줄로 보여 준다. */
 .ana-panel .detail-facts {
-  flex-wrap: nowrap;
-  margin: 0 calc(var(--s4) * -1);
-  padding: 0 var(--s4);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.ana-panel .detail-facts::-webkit-scrollbar {
-  display: none;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .ana-panel .fact {
-  flex: none;
-  white-space: nowrap;
+  flex: 0 1 auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.trade-photo-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-block: var(--s3);
 }
 
 .ana-trades {

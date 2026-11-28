@@ -16,6 +16,7 @@ import { hasConflict, openTradeDialog, pnlNode, tradePager } from './trades.js';
 import { openViewer } from './view-asset.js';
 import { icon } from './icons.js';
 import { instrumentActionLabel, openInstrumentSheet } from './asset-instruments.js';
+import { openAssetTrade, photoTradeDefaults } from './asset-trades.js';
 
 const MAX_IDS = 60; // 주소에 담는 캡처 수(한 번에 확인하는 묶음)
 const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
@@ -291,7 +292,13 @@ export async function renderReview(container, route, ctx) {
       h('span', { class: 'photo-zoom', 'aria-hidden': 'true' }, icon('zoom', { size: 20 })),
     );
     const instrumentBtn = h('button', { type: 'button', class: 'btn photo-instruments', onclick: () => editInstruments() }, instrumentActionLabel(asset));
-    const facts = h('div', { class: 'detail-facts' }, factChips(asset, { onEditInstruments: editInstruments }));
+    const facts = h('div', { class: 'detail-facts' });
+    function renderFacts() {
+      facts.replaceChildren(...factChips(asset, {
+        onInstrument: (instrument) => openAssetTrade({ asset, instrument, onSaved: () => pager.refresh() }),
+        onTag: (tag) => openAssetTrade({ asset, tag, onSaved: () => pager.refresh() }),
+      }));
+    }
     function editInstruments(selectedName = '') {
       openInstrumentSheet({ asset, selectedName,
         onSaved: (updated) => {
@@ -299,7 +306,7 @@ export async function renderReview(container, route, ctx) {
           entry.asset = updated;
           cache.set(updated.id, entry);
           instrumentBtn.textContent = instrumentActionLabel(updated);
-          facts.replaceChildren(...factChips(updated, { onEditInstruments: editInstruments }));
+          renderFacts();
           paintState();
           syncBar();
         },
@@ -328,14 +335,9 @@ export async function renderReview(container, route, ctx) {
       renderEmpty: () => h('p', { class: 'hint' }, '이 캡처에서 읽은 거래가 없습니다. 체결 내역이면 ‘거래 추가’로 적을 수 있습니다.'),
     });
     current.pager = pager;
+    renderFacts();
     addBtn.addEventListener('click', () => {
-      const dates = Array.isArray(asset.dates) ? asset.dates : [];
-      const insts = Array.isArray(asset.instruments) ? asset.instruments : [];
-      const defaults = {};
-      if (dates.length) defaults.date = dates[dates.length - 1];
-      if (insts.length === 1) defaults.instrument = insts[0];
-      if (asset.side === 'buy' || asset.side === 'sell') defaults.side = asset.side;
-      openTradeDialog({ assetId: asset.id, defaults, onSaved: () => pager.refresh() });
+      openTradeDialog({ asset, assetId: asset.id, defaults: photoTradeDefaults(asset), onSaved: () => pager.refresh() });
     });
 
     function paintConflicts() {

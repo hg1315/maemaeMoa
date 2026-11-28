@@ -18,17 +18,7 @@ import { collectionHash } from './view-captures.js';
 import { icon } from './icons.js';
 import { openIssueSheet, reportButton } from './issues.js';
 import { instrumentActionLabel, openInstrumentSheet } from './asset-instruments.js';
-
-/** 이 캡처로 거래를 새로 적을 때 미리 채울 값: 기록 날짜 중 가장 최근, 종목이 하나뿐이면 그 종목, 매수/매도. */
-function tradeDefaults(asset) {
-  const dates = Array.isArray(asset.dates) ? asset.dates : [];
-  const instruments = Array.isArray(asset.instruments) ? asset.instruments : [];
-  const defaults = {};
-  if (dates.length) defaults.date = dates[dates.length - 1];
-  if (instruments.length === 1) defaults.instrument = instruments[0];
-  if (asset.side === 'buy' || asset.side === 'sell') defaults.side = asset.side;
-  return defaults;
-}
+import { openAssetTrade, photoTradeDefaults } from './asset-trades.js';
 
 const ZOOM_CLASSES = ['z1', 'z2', 'z3', 'z4', 'z5'];
 const ZOOM_LABELS = ['화면 맞춤', '1.5배', '2배', '3배', '4배'];
@@ -115,7 +105,7 @@ function build(root, initial, ctx, title) {
   const anaDetail = h('p', { class: 'hint ana-detail' });
   const reBtn = h('button', { type: 'button', class: 'btn btn-small ana-re' }, icon('refresh', { size: 18 }), h('span', null, '다시 인식'));
   const reLabel = reBtn.querySelector('span');
-  const facts = h('div', { class: 'detail-facts', 'aria-label': '읽은 날짜·종목·유형' });
+  const facts = h('div', { class: 'detail-facts', 'aria-label': '기록 날짜·종목·태그·유형' });
   const candBox = h('div', { class: 'candidates' });
   const skipBox = h('div', { class: 'notice notice-row skipped-rows', hidden: true });
 
@@ -190,7 +180,10 @@ function build(root, initial, ctx, title) {
   }
 
   function renderFacts() {
-    facts.replaceChildren(...factChips(asset, { onEditInstruments: editInstruments }));
+    facts.replaceChildren(...factChips(asset, {
+      onInstrument: (instrument) => openAssetTrade({ asset, instrument, onSaved: () => pager.refresh() }),
+      onTag: (tag) => openAssetTrade({ asset, tag, onSaved: () => pager.refresh() }),
+    }));
     instrumentBtn.textContent = instrumentActionLabel(asset);
   }
 
@@ -219,7 +212,7 @@ function build(root, initial, ctx, title) {
 
   function openAdd() {
     say('');
-    openTradeDialog({ assetId: asset.id, defaults: tradeDefaults(asset), onSaved: () => pager.refresh() });
+    openTradeDialog({ asset, assetId: asset.id, defaults: photoTradeDefaults(asset), onSaved: () => pager.refresh() });
   }
   addBtn.addEventListener('click', openAdd);
 

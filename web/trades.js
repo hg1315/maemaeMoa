@@ -17,6 +17,8 @@ import {
   groupDigits,
   isNum,
   normalizeName,
+  originalUrl,
+  assetName,
 } from './format.js';
 import { formatDateLong, formatDateWeekday, isValidYmd, todayYmd } from './dates.js';
 
@@ -420,11 +422,12 @@ function roundDiv(a, b) {
  * assetId: 새 거래를 연결할 근거 캡처. defaults: {date, instrument, side}.
  * onSaved(trade): 저장했을 때. onDeleted(trade): 지웠을 때.
  */
-export function openTradeDialog({ trade = null, assetId = null, defaults = {}, onSaved, onDeleted } = {}) {
+export function openTradeDialog({ trade = null, assetId = null, asset = null, defaults = {}, onSaved, onDeleted } = {}) {
   const editing = Boolean(trade && trade.id);
   const base = editing ? trade : {};
   const titleId = uid('dlg');
-  let side = (editing ? base.side : defaults.side) === 'sell' ? 'sell' : 'buy';
+  let side = editing ? base.side : defaults.side === 'sell' || defaults.side === 'buy'
+    ? defaults.side : asset ? null : 'buy';
   let saving = false;
   let asking = false;
 
@@ -455,7 +458,7 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
     required: true,
     min: '1900-01-01',
     max: '9999-12-31',
-    value: editing ? base.date : isValidYmd(defaults.date) ? defaults.date : todayYmd(),
+    value: editing ? base.date : isValidYmd(defaults.date) ? defaults.date : asset ? '' : todayYmd(),
   });
 
   // 매수/매도
@@ -542,6 +545,16 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
   const badges = [];
   if (editing && base.status === 'needs_review') badges.push(h('span', { class: 'badge badge-warn' }, '확인 전'));
   if (editing && base.source === 'auto') badges.push(h('span', { class: 'badge badge-info' }, '자동 인식'));
+  const photoDates = asset && Array.isArray(asset.dates) ? asset.dates.filter(isValidYmd) : [];
+  const photoDateChoices = asset && !editing && photoDates.length > 1
+    ? h('div', { class: 'trade-photo-dates', 'aria-label': '사진의 기록 날짜' }, photoDates.map((date) =>
+      h('button', { type: 'button', class: 'btn', onclick: () => {
+        dateIn.value = date;
+        dateIn.dispatchEvent(new Event('change', { bubbles: true }));
+      } }, formatDateWeekday(date)))) : null;
+  const photoMsg = h('p', { class: 'hint', role: 'status' });
+  const photo = asset ? h('img', { class: 'instrument-preview', src: originalUrl(asset), alt: `${assetName(asset)} 근거 사진` }) : null;
+  if (photo) photo.addEventListener('error', () => { photoMsg.textContent = '근거 사진을 불러오지 못했습니다. 입력한 내용은 유지됩니다.'; });
 
   const fieldset = h(
     'fieldset',
@@ -552,6 +565,7 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
       fieldBox('date', '날짜', dateIn),
       fieldBox('side', '매수/매도', sideGroup, { labelEl: h('p', { class: 'field-label', id: sideLabelId }, '매수/매도') }),
     ),
+    photoDateChoices,
     fieldBox('instrument', '종목', instIn),
     h('div', { class: 'field-pair' }, fieldBox('quantity', '수량(주)', qtyIn), fieldBox('price', '단가(원)', priceIn)),
     fieldBox('amount', '금액(원)', amountIn, {
@@ -581,6 +595,11 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
       badges.length || evidence.length ? h('div', { class: 'sheet-meta' }, badges, evidence) : null,
       editing ? null : h('p', { class: 'hint' }, '캡처에 보이는 값만 넣고, 모르는 칸은 비워 두세요. 빈 칸은 —로 보입니다.'),
     ),
+    photo ? h('div', { class: 'instrument-preview-frame' }, photo) : null,
+    photo ? photoMsg : null,
+    asset && !editing ? h('p', { class: 'hint' }, photoDates.length
+      ? '사진의 기록 날짜를 기본으로 넣었습니다. 거래 날짜가 다르면 고쳐 주세요.'
+      : '사진의 기록 날짜가 없습니다. 거래 날짜를 직접 골라 주세요.') : null,
     form,
   );
 
@@ -772,6 +791,10 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
   function collect() {
     const errors = [];
     if (!isValidYmd(dateIn.value)) errors.push(['date', '날짜를 고르세요.']);
+    if (side !== 'buy' && side !== 'sell') errors.push(['side', '매수 또는 매도를 골라 주세요.']);
+    if (tags.values().length > 10 || tags.values().some((name) => !name.trim() || [...name].length > 20 || TAG_FORBIDDEN.test(name))) {
+      errors.push(['tags', '거래 태그는 10개까지, 이름은 1~20자로 넣고 쉼표·세미콜론·줄바꿈을 빼 주세요.']);
+    }
     const read = (key, input) => {
       const n = parseDigits(input.value);
       if (n === null) return null;
@@ -834,7 +857,8 @@ export function openTradeDialog({ trade = null, assetId = null, defaults = {}, o
   const close = openModal(dialog, {
     // 브라우저가 Esc·뒤로 가기를 막지 못하게 한 경우: 내용이 있으면 다시 열고 먼저 묻는다.
     keepOpen: () => {
-      if (saving || !isDirty()) return false;
+      if (saving) return true;
+      if (!isDirty()) return false;
       setTimeout(requestClose, 0);
       return true;
     },

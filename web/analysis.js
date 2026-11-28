@@ -162,27 +162,26 @@ export function resultLine(asset, trades) {
   return { text: '읽은 값이 없습니다', kind: 'done' };
 }
 
-/** 읽은 값 칩: 기록 날짜(최근 3개)·종목(6개)·유형·매수/매도, 자동으로 채운 값에는 '자동' 표시. */
-export function factChips(asset, { onEditInstruments } = {}) {
+/** 읽은 값과 태그를 모두 펼친다. 종목·태그는 사진에 연결된 거래 입력으로 이어진다. */
+export function factChips(asset, { onInstrument, onTag } = {}) {
   const auto = autoFields(asset);
-  const fact = (text, key, missing = false) => {
-    const editable = key === 'instruments' && onEditInstruments;
-    return h(editable ? 'button' : 'span', {
-      class: `fact${missing ? ' is-missing' : ''}${editable ? ' fact-edit' : ''}`,
-      ...(editable ? { type: 'button', 'aria-label': `${text} · 사진 종목 수정`, onclick: () => onEditInstruments(text) } : {}),
+  const fact = (text, key, missing = false, onClick) => {
+    return h(onClick ? 'button' : 'span', {
+      class: `fact${missing ? ' is-missing' : ''}${onClick ? ' fact-edit' : ''}`,
+      ...(onClick ? { type: 'button', 'aria-label': `${text} · 거래 입력 또는 수정`, onclick: onClick } : {}),
     }, text, key && auto.has(key) ? autoMark() : null);
   };
   const dates = (Array.isArray(asset.dates) ? asset.dates : []).filter(isValidYmd);
   const instruments = Array.isArray(asset.instruments) ? asset.instruments.filter((n) => typeof n === 'string') : [];
+  const tags = Array.isArray(asset.tags) ? asset.tags.filter((n) => typeof n === 'string') : [];
   const nodes = [];
   if (dates.length) {
-    for (const d of dates.slice(-3).reverse()) nodes.push(fact(formatDateWeekday(d), 'dates'));
-    if (dates.length > 3) nodes.push(fact(`외 ${dates.length - 3}일`));
+    for (const d of [...dates].reverse()) nodes.push(fact(formatDateWeekday(d), 'dates'));
   } else {
     nodes.push(fact('날짜 없음', null, true));
   }
-  for (const name of instruments.slice(0, 6)) nodes.push(fact(name, 'instruments'));
-  if (instruments.length > 6) nodes.push(fact(`외 ${instruments.length - 6}개`));
+  for (const name of instruments) nodes.push(fact(name, 'instruments', false, onInstrument ? () => onInstrument(name) : null));
+  for (const name of tags) nodes.push(fact(`#${name}`, 'tags', false, onTag ? () => onTag(name) : null));
   if (asset.kind && asset.kind !== 'other' && KIND_LABEL[asset.kind]) nodes.push(fact(KIND_LABEL[asset.kind], 'kind'));
   if (asset.side === 'buy' || asset.side === 'sell' || asset.side === 'both') nodes.push(fact(SIDE_LABEL[asset.side], 'side'));
   return nodes;
