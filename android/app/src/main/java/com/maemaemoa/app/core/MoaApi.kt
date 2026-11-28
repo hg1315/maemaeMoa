@@ -112,11 +112,11 @@ class MoaApi(private val origin: String, private val token: String? = null) : Up
         if (cookie != null) connection.setRequestProperty("Cookie", cookie)
         try {
             if (body != null) {
+                // 작은 JSON은 스트리밍 모드로 보내지 않는다. 스트리밍 모드에서 401을 받으면 JDK의 HttpURLConnection이
+                // 응답 본문을 버려(HttpRetryException) 서버의 한국어 문장(틀린 비밀번호 등)을 보여 줄 수 없다.
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                val bytes = body.toByteArray()
-                connection.setFixedLengthStreamingMode(bytes.size)
-                connection.outputStream.use { it.write(bytes) }
+                connection.outputStream.use { it.write(body.toByteArray()) }
             }
             return read(connection)
         } finally {
