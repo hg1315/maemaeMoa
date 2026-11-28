@@ -184,7 +184,7 @@ export function tradeRow(trade, opts = {}) {
  * rowOpts: tradeRow 옵션. 줄을 누르면 수정 시트가 열리고, 고치거나 지우거나 확인하면 목록을 다시 읽는다.
  * onFirst(total, items): 처음 읽었을 때와 다시 읽을 때마다 부른다. onChange(): 거래가 바뀐 뒤 부른다.
  */
-export function tradePager({ query, pageSize = 50, groupByDate = false, rowOpts = {}, renderEmpty, onFirst, onChange }) {
+export function tradePager({ query, pageSize = 50, groupByDate = false, rowOpts = {}, renderEmpty, onFirst, onChange, onError }) {
   const body = h('div', { class: 'tpager-body' });
   const status = h('p', { class: 'list-status', role: 'status' });
   const retryBtn = h('button', { type: 'button', class: 'btn', hidden: true }, '다시 시도');
@@ -275,6 +275,7 @@ export function tradePager({ query, pageSize = 50, groupByDate = false, rowOpts 
     } catch (err) {
       if (mine !== token) return;
       status.textContent = `거래를 불러오지 못했습니다. ${err.message}`;
+      if (onError) onError(err);
       retryBtn.hidden = false;
     }
   }

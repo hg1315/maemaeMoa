@@ -95,7 +95,7 @@ function shapeOf(asset) {
  * query: GET /api/assets 쿼리. group: 'month'면 기록 날짜의 달로 나눈다(정렬은 서버 그대로).
  * onFirst(total): 처음 읽었을 때. renderEmpty(): 한 장도 없을 때.
  */
-export function captureGrid({ query, group = 'month', selection = null, onFirst, renderEmpty, compact = false }) {
+export function captureGrid({ query, group = 'month', selection = null, onFirst, onError, renderEmpty, compact = false }) {
   const body = h('div', { class: 'cap-body' });
   const status = h('p', { class: 'list-status', role: 'status' });
   const retryBtn = h('button', { type: 'button', class: 'btn', hidden: true }, '다시 시도');
@@ -300,6 +300,7 @@ export function captureGrid({ query, group = 'month', selection = null, onFirst,
       if (mine !== token) return;
       if (!items.length) body.replaceChildren();
       status.textContent = `캡처를 불러오지 못했습니다. ${err.message}`;
+      if (onError) onError(err);
       retryBtn.hidden = false;
     } finally {
       if (mine === token) {

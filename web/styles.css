@@ -3495,6 +3495,103 @@ body.is-selecting .tabbar {
   margin-block: var(--s3);
 }
 
+/* 기록 있는 달의 초록 음영과 선택·초점 표시는 서로 구분한다. */
+.calendar-levels {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.calendar-year-form {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: var(--s1);
+  margin-block: var(--s3);
+}
+
+.cal-year-input {
+  min-width: 0;
+  font-size: var(--fs-md);
+  text-align: center;
+}
+
+.month-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s2);
+  margin-block: var(--s3);
+}
+
+.month-choice {
+  flex-direction: column;
+  min-height: 64px;
+  padding: var(--s2) var(--s1);
+}
+
+.month-record-note {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.month-choice.has-records,
+.calendar-period.has-records {
+  background: var(--ok-soft);
+}
+
+.has-records > .month-record-note {
+  color: var(--ok);
+}
+
+.month-choice.is-selected,
+.calendar-period.is-selected {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.month-choice:focus-visible,
+.period-open:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.month-select-title {
+  padding-inline: var(--s2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.calendar-overview,
+.calendar-overview-body,
+.calendar-period-grid {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.period-open {
+  width: 100%;
+  justify-content: space-between;
+  text-align: start;
+  background: transparent;
+}
+
+.overview-metrics,
+.calendar-period > .hint {
+  padding-inline: var(--s2);
+}
+
+.day-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+@media (min-width: 600px) {
+  .calendar-period-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .ana-trades {
   display: grid;
   justify-items: stretch;

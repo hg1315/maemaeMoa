@@ -15,6 +15,7 @@ export function dataVersion() {
 
 export function onDataChange(fn) {
   listeners.add(fn);
+  return () => listeners.delete(fn);
 }
 
 export function bumpData() {
@@ -103,4 +104,13 @@ export function getCalendar(month, basis) {
     },
     FRESH_MS,
   );
+}
+
+/** 통화·기간별 사진 중복 제거 집계는 서버 응답을 그대로 쓴다. */
+export function getCalendarMonths(year, basis) {
+  return cached(`calendar-months:${year}:${basis}`, () => api.calendarMonths(year, basis), FRESH_MS);
+}
+
+export function getCalendarOverview(unit, year) {
+  return cached(`calendar-overview:${unit}:${unit === 'month' ? year : ''}`, () => api.calendarOverview(unit, year), FRESH_MS);
 }

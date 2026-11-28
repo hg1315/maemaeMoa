@@ -117,6 +117,10 @@ export const api = {
   tags: () => request('GET', '/api/tags'),
   calendar: (month, basis) =>
     request('GET', '/api/calendar', { query: { month, date_basis: basis } }),
+  calendarMonths: (year, basis = 'record') =>
+    request('GET', '/api/calendar/months', { query: { year, date_basis: basis } }),
+  calendarOverview: (unit, year) =>
+    request('GET', '/api/calendar/overview', { query: { unit, ...(unit === 'month' ? { year } : {}) } }),
   stats: () => request('GET', '/api/stats'),
 
   // 캡처 보관함과 모음(계약 "캡처 보관함과 모음")
