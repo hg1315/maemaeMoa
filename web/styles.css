@@ -1575,6 +1575,13 @@ textarea.input {
     max(var(--gutter), env(safe-area-inset-left));
 }
 
+/* 앱 셸의 제목줄만 쓴다. 웹 설정·제보는 네이티브 메뉴의 같은 출처 경로로 접근한다.
+   상세의 view-head(뒤로가기·화면 제목·제보)와 하단 탭은 유지한다. */
+html[data-android-shell='1'] .topbar,
+html[data-android-shell='1'] .side-brand {
+  display: none;
+}
+
 .brand {
   display: inline-flex;
   align-items: center;
