@@ -35,7 +35,7 @@ import { renderDashboard } from './view-dashboard.js';
 import { renderTrades } from './view-trades.js';
 import { renderDates } from './view-dates.js';
 import { renderInstruments } from './view-instruments.js';
-import { renderCaptures, collectionHash } from './view-captures.js';
+import { renderCaptures, collectionHash, clearRecentCaptureSearches } from './view-captures.js';
 import { renderAsset } from './view-asset.js';
 import { icon } from './icons.js';
 import { openIssueSheet, renderIssues } from './issues.js';
@@ -669,13 +669,13 @@ function imageFiles(list) {
 }
 
 /** 받은 이미지를 올리기 대기열에 넣고 올리기 화면으로 간다. */
-function takeFiles(files, how) {
+function takeFiles(files, how, options) {
   const list = imageFiles(files);
   if (!list.length) {
     toast('JPEG·PNG·WebP 이미지만 올릴 수 있습니다.');
     return;
   }
-  addUploadFiles(list);
+  addUploadFiles(list, options);
   if (!(shown === 'upload')) ctx.go('#/upload');
   toast(`${how} 캡처 ${list.length}장을 올립니다.`);
 }
@@ -719,7 +719,7 @@ function wireFileIntake() {
     const files = imageFiles(event.clipboardData && event.clipboardData.files);
     if (!files.length) return;
     event.preventDefault();
-    takeFiles(files, '붙여 넣은');
+    takeFiles(files, '붙여 넣은', { fileTimestamp: false });
   });
 }
 
@@ -781,6 +781,7 @@ async function logout() {
       return;
     }
   }
+  clearRecentCaptureSearches();
   leaveApp();
   showAuth('login');
 }

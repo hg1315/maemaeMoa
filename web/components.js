@@ -2,7 +2,7 @@
 
 import { h, uid } from './dom.js';
 import { api } from './api.js';
-import { bumpData } from './state.js';
+import { bumpData, getRegisteredInstruments } from './state.js';
 import { isValidYmd, formatDateWeekday, formatDateTime } from './dates.js';
 import { analysisOf, autoFields, autoMark, isAnalyzing, textIsAuto, AUTO_TEXT_NOTE } from './analysis.js';
 import {
@@ -417,6 +417,93 @@ export function confirmDialog({ title, message, confirmLabel = '확인', cancelL
 
 // ---------- 폼 부품 ----------
 
+/** 기존 종목을 명시적으로 펼친다. 선택은 해당 입력 초안만 바꾸며 저장하지 않는다. */
+export function instrumentPickerButton({ input, onSelect } = {}) {
+  const button = h('button', { type: 'button', class: 'btn instrument-picker-button',
+    'aria-label': '기존 종목 선택', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }, '기존 종목 선택 ▾');
+  button.addEventListener('click', () => {
+    const titleId = uid('instrument-picker');
+    const title = h('h2', { id: titleId, class: 'dialog-title', tabindex: '-1' }, '기존 종목 선택');
+    const search = h('input', { type: 'search', class: 'input', placeholder: '기존 종목 이름 검색', 'aria-label': '기존 종목 이름 검색' });
+    const list = h('div', { class: 'instrument-picker-list', role: 'group', 'aria-label': '사진과 거래에 등록된 종목' });
+    const status = h('p', { class: 'list-status', role: 'status' }, '기존 종목을 불러오는 중…');
+    const retry = h('button', { type: 'button', class: 'btn', hidden: true }, '다시 조회');
+    const cancel = h('button', { type: 'button', class: 'btn btn-block' }, '취소');
+    const dialog = h('dialog', { class: 'dialog dialog-sheet', 'aria-labelledby': titleId },
+      h('header', { class: 'sheet-head' }, title),
+      h('p', { class: 'hint' }, '사진과 거래에 등록한 종목입니다. 새 이름은 원래 입력칸에 직접 적을 수 있습니다.'),
+      search, list, status, retry, cancel);
+    let finished = false;
+    let loading = false;
+    let selected = false;
+    let names = [];
+    const close = openModal(dialog, { onClose: () => {
+      finished = true;
+      button.setAttribute('aria-expanded', 'false');
+      const target = selected ? input : button;
+      if (target.isConnected) target.focus({ preventScroll: true });
+    } });
+    button.setAttribute('aria-expanded', 'true');
+    function choose(name) {
+      if (finished) return;
+      if (onSelect) {
+        const problem = onSelect(name);
+        if (typeof problem === 'string' && problem) { status.textContent = problem; return; }
+      } else {
+        input.value = name;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      selected = true;
+      close();
+    }
+    function paint() {
+      const query = foldName(search.value);
+      const found = names.filter((name) => foldName(name).includes(query));
+      list.replaceChildren(...found.map((name) => h('button', {
+        type: 'button', class: 'btn instrument-picker-option', onclick: () => choose(name),
+      }, name)));
+      status.textContent = found.length ? '' : names.length ? '일치하는 종목이 없습니다. 새 이름은 직접 입력하세요.' : '등록된 종목이 없습니다. 새 이름을 직접 입력할 수 있습니다.';
+    }
+    async function load() {
+      if (loading || finished) return;
+      loading = true;
+      retry.hidden = true;
+      status.textContent = '기존 종목을 불러오는 중…';
+      try {
+        names = await getRegisteredInstruments();
+        if (!finished) paint();
+      } catch (err) {
+        if (finished) return;
+        status.textContent = `기존 종목을 불러오지 못했습니다. ${err.message} 취소한 뒤 직접 입력하거나 다시 조회하세요.`;
+        retry.hidden = false;
+      } finally { loading = false; }
+    }
+    search.addEventListener('input', () => { if (!loading && retry.hidden) paint(); });
+    search.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowDown') { event.preventDefault(); const first = list.querySelector('button'); if (first) first.focus(); }
+      if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault(); const first = list.querySelector('button'); if (first) first.click();
+      }
+    });
+    list.addEventListener('keydown', (event) => {
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+      const options = [...list.querySelectorAll('button')];
+      if (!options.length) return;
+      event.preventDefault();
+      const at = options.indexOf(document.activeElement);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1
+        : Math.max(0, Math.min(options.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1)));
+      options[next].focus();
+    });
+    retry.addEventListener('click', load);
+    cancel.addEventListener('click', close);
+    load();
+    focusSheetStart(title, search);
+  });
+  return button;
+}
+
 function selectEl(options, value) {
   return h(
     'select',
@@ -574,6 +661,15 @@ export function listEditor({ kind, label, values = [], max, maxLength = 60, data
     msg,
     clearBtn,
   );
+  if (datalist === 'dl-instruments') {
+    el.append(instrumentPickerButton({ input, onSelect: (name) => {
+      const pending = input.value;
+      input.value = name;
+      if (!add()) { const problem = msg.textContent; input.value = pending; return problem; }
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return null;
+    } }));
+  }
 
   return {
     el,

@@ -481,6 +481,7 @@ async function uploadOne(item) {
   notify();
   try {
     const res = await uploadFile(item.file, item.meta, {
+      lastModified: item.lastModified,
       onProgress: (loaded, total) => setProgress(item, loaded, total),
       onStart: (xhr) => {
         item.xhr = xhr;
@@ -580,7 +581,7 @@ function removeItem(item) {
   resume();
 }
 
-function addFiles(fileList) {
+function addFiles(fileList, { fileTimestamp = true } = {}) {
   const files = Array.from(fileList || []);
   if (!files.length) return;
   const meta = commonMeta();
@@ -589,6 +590,8 @@ function addFiles(fileList) {
     const item = {
       id: seq,
       file,
+      // 붙여넣기 이미지의 생성 시각을 촬영·파일 수정 시각으로 쓰지 않는다.
+      lastModified: fileTimestamp ? file.lastModified : null,
       meta,
       state: 'waiting',
       progress: 0,
@@ -808,10 +811,10 @@ export function resumeUploads() {
 }
 
 /** 끌어다 놓기·붙여넣기·공유로 받은 파일을 대기열에 넣는다(함께 넣을 정보 칸의 값도 같이 저장). */
-export function addUploadFiles(files) {
+export function addUploadFiles(files, options) {
   if (!ui) return 0;
   const list = Array.from(files || []);
-  addFiles(list);
+  addFiles(list, options);
   return list.length;
 }
 

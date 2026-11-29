@@ -2,6 +2,7 @@
 // 사진이 바뀌면(올리기·수정·삭제) bumpData()로 버전을 올리고, 목록 화면은 다음에 열릴 때 다시 불러온다.
 
 import { api } from './api.js';
+import { foldName, normalizeName } from './format.js';
 
 export const session = { username: null };
 
@@ -15,6 +16,7 @@ export function dataVersion() {
 
 export function onDataChange(fn) {
   listeners.add(fn);
+  return () => listeners.delete(fn);
 }
 
 export function bumpData() {
@@ -54,6 +56,20 @@ export function getStats() {
 
 export function getInstruments() {
   return cached('instruments', async () => itemsOf(await api.instruments()));
+}
+
+/** 사진과 거래에 등록된 이름을 하나의 선택 목록으로 제공한다. */
+export function getRegisteredInstruments() {
+  return cached('registered-instruments', async () => {
+    const [photos, dashboard] = await Promise.all([getInstruments(), getDashboard({})]);
+    const names = new Map();
+    for (const row of [...photos, ...(Array.isArray(dashboard.by_instrument) ? dashboard.by_instrument : [])]) {
+      if (!row || typeof row.name !== 'string') continue;
+      const name = normalizeName(row.name);
+      if (name && !names.has(foldName(name))) names.set(foldName(name), name);
+    }
+    return [...names.values()];
+  }, FRESH_MS);
 }
 
 export function getTags() {
@@ -103,4 +119,13 @@ export function getCalendar(month, basis) {
     },
     FRESH_MS,
   );
+}
+
+/** 통화·기간별 사진 중복 제거 집계는 서버 응답을 그대로 쓴다. */
+export function getCalendarMonths(year, basis) {
+  return cached(`calendar-months:${year}:${basis}`, () => api.calendarMonths(year, basis), FRESH_MS);
+}
+
+export function getCalendarOverview(unit, year) {
+  return cached(`calendar-overview:${unit}:${unit === 'month' ? year : ''}`, () => api.calendarOverview(unit, year), FRESH_MS);
 }

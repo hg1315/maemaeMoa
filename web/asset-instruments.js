@@ -1,7 +1,7 @@
 // 사진을 보며 종목만 편집한다. 저장 전 초안은 이 시트 안에만 보관한다.
 import { h, uid } from './dom.js';
 import { api } from './api.js';
-import { bumpData } from './state.js';
+import { bumpData, getRegisteredInstruments } from './state.js';
 import { confirmDialog, focusSheetStart, listEditor, openModal, toast } from './components.js';
 import { assetName, foldName, normalizeName, originalUrl } from './format.js';
 
@@ -17,6 +17,7 @@ export function openInstrumentSheet({ asset, selectedName = '', onSaved, returnF
   const editor = listEditor({
     kind: 'text', label: '사진에 연결할 종목', values: initial,
     max: 30, maxLength: 60, placeholder: '사진에서 확인한 종목 이름',
+    datalist: 'dl-instruments',
     emptyText: '연결된 종목이 없습니다.',
   });
   const input = editor.el.querySelector('input');
@@ -112,9 +113,9 @@ export function openInstrumentSheet({ asset, selectedName = '', onSaved, returnF
     failed = false;
     paintCandidates();
     try {
-      const res = await api.instruments();
+      const names = await getRegisteredInstruments();
       if (finished) return;
-      registered = (Array.isArray(res.items) ? res.items : []).map((item) => item.name);
+      registered = names;
     } catch {
       if (finished) return;
       failed = true;

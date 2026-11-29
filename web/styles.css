@@ -1486,6 +1486,25 @@ textarea.input {
   color: var(--accent);
 }
 
+.instrument-picker-button {
+  justify-self: start;
+}
+
+.instrument-picker-list {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+  margin-block: var(--s3);
+}
+
+.instrument-picker-option {
+  justify-content: flex-start;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
 .viewer-stage {
   flex: 1 1 auto;
   min-height: 0;
@@ -1554,6 +1573,13 @@ textarea.input {
   margin: 0 auto;
   padding: calc(var(--s1) + env(safe-area-inset-top)) max(var(--s2), env(safe-area-inset-right)) 0
     max(var(--gutter), env(safe-area-inset-left));
+}
+
+/* 앱 셸의 제목줄만 쓴다. 웹 설정·제보는 네이티브 메뉴의 같은 출처 경로로 접근한다.
+   상세의 view-head(뒤로가기·화면 제목·제보)와 하단 탭은 유지한다. */
+html[data-android-shell='1'] .topbar,
+html[data-android-shell='1'] .side-brand {
+  display: none;
 }
 
 .brand {
@@ -2018,6 +2044,8 @@ textarea.input {
 
 .range-text {
   padding: 0 var(--s1);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .summary {
@@ -2934,6 +2962,62 @@ details[open] > .filters-summary::after {
   gap: var(--s3);
 }
 
+.capture-search-stack,
+.recent-searches {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.capture-search-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s2);
+}
+
+.recent-search-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.recent-search-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.recent-search {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.cond-line {
+  overflow-wrap: anywhere;
+}
+
+/* 좁은 폰의 기간 입력은 한 칸씩 충분한 너비를 준다. */
+.date-range-fields {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 599px) {
+  .date-range-fields,
+  .filter-grid > .field-pair:has(input[type='date']) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-column: 1 / -1;
+  }
+}
+
+.filter-grid input[type='date'] {
+  width: 100%;
+  min-width: 0;
+  font-size: 16px;
+}
+
 .cap-section {
   display: grid;
   gap: var(--s2);
@@ -3475,22 +3559,121 @@ body.is-selecting .tabbar {
   color: var(--text-2);
 }
 
-/* 읽은 값 칩: 한 줄로 두고 넘치면 옆으로 민다(판이 길어져 첫 거래가 밀려나지 않게) */
+/* 인식 결과와 태그는 전체를 여러 줄로 보여 준다. */
 .ana-panel .detail-facts {
-  flex-wrap: nowrap;
-  margin: 0 calc(var(--s4) * -1);
-  padding: 0 var(--s4);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.ana-panel .detail-facts::-webkit-scrollbar {
-  display: none;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .ana-panel .fact {
-  flex: none;
-  white-space: nowrap;
+  flex: 0 1 auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.trade-photo-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-block: var(--s3);
+}
+
+/* 기록 있는 달의 초록 음영과 선택·초점 표시는 서로 구분한다. */
+.calendar-levels {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.calendar-year-form {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: var(--s1);
+  margin-block: var(--s3);
+}
+
+.cal-year-input {
+  min-width: 0;
+  font-size: var(--fs-md);
+  text-align: center;
+}
+
+.month-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s2);
+  margin-block: var(--s3);
+}
+
+.month-choice {
+  flex-direction: column;
+  min-height: 64px;
+  padding: var(--s2) var(--s1);
+}
+
+.month-record-note {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.month-choice.has-records,
+.calendar-period.has-records {
+  background: var(--ok-soft);
+}
+
+.has-records > .month-record-note {
+  color: var(--ok);
+}
+
+.month-choice.is-selected,
+.calendar-period.is-selected {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.month-choice:focus-visible,
+.period-open:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.month-select-title {
+  padding-inline: var(--s2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.calendar-overview,
+.calendar-overview-body,
+.calendar-period-grid {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.period-open {
+  width: 100%;
+  justify-content: space-between;
+  text-align: start;
+  background: transparent;
+}
+
+.overview-metrics,
+.calendar-period > .hint {
+  padding-inline: var(--s2);
+}
+
+.day-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+@media (min-width: 600px) {
+  .calendar-period-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .ana-trades {
