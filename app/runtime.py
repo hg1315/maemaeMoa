@@ -10,7 +10,7 @@ from pathlib import Path
 from . import config, ledger, ocr, version
 from .analysis import Analyzer, Recognizer
 from .auth import AuthService
-from .database import Database
+from .database import DATABASE_NAME, Database
 from .devices import DeviceStore
 from .issues import IssueStore
 from .ocr import EngineStatus
@@ -18,7 +18,6 @@ from .security import LoginLimiter
 from .setup_code import SetupCode
 from .uploads import UploadService
 
-DATABASE_NAME = "moa.sqlite3"
 INJECTED_ENGINE = "사용자 지정 인식기"
 
 

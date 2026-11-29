@@ -6,6 +6,8 @@
   열리지 않는다(기본 닫힘). 토큰은 사진 목록·대시보드·백업 같은 전체 데이터를 읽는 길이 아니다. 전체 화면은
   POST /api/devices/session으로 세션을 받아서 본다.
 - 토큰은 로그에 찍지 않는다.
+- 기기는 연결한 관리자의 것이다(계약 F13). 세션 교환은 그 관리자의 세션을 열고, 기기 목록·해제·10대 한도는 관리자마다
+  따로다. 사진 접근 제한(그 기기가 올린 사진만)은 관리자와 무관하게 기기 단위 그대로다.
 """
 
 from __future__ import annotations
@@ -63,6 +65,7 @@ _NOT_FOUND = "연결된 기기를 찾을 수 없습니다."
 class Device:
     id: str
     name: str
+    user_id: int
 
 
 def _now() -> str:
@@ -90,16 +93,16 @@ class DeviceStore:
             return None
         digest = hash_token(token)
         with self._database.read() as connection:
-            rows = connection.execute("SELECT id, name, token_hash, last_used_at FROM devices").fetchall()
+            rows = connection.execute("SELECT id, user_id, name, token_hash, last_used_at FROM devices").fetchall()
         found = None
         for row in rows:
-            # 많아야 10대. 맞는 것을 찾아도 멈추지 않고 모두 상수 시간으로 비교한다.
+            # 관리자마다 많아야 10대. 맞는 것을 찾아도 멈추지 않고 모두 상수 시간으로 비교한다.
             if hmac.compare_digest(row["token_hash"], digest):
                 found = row
         if found is None:
             return None
         self._touch(found)
-        return Device(found["id"], found["name"])
+        return Device(found["id"], found["name"], found["user_id"])
 
     def _touch(self, row: sqlite3.Row) -> None:
         last = row["last_used_at"]
@@ -159,14 +162,18 @@ class DeviceStore:
                 raise ApiError(401, "기기 연결이 해제되었습니다. 앱에서 다시 연결해 주세요.")
             return self._json(connection, row)
 
-    def list(self) -> list[dict[str, Any]]:
+    def list(self, user_id: int) -> list[dict[str, Any]]:
+        """이 관리자가 연결한 기기(연결한 순서)."""
         with self._database.read() as connection:
-            rows = connection.execute("SELECT * FROM devices ORDER BY created_at, rowid").fetchall()
+            rows = connection.execute(
+                "SELECT * FROM devices WHERE user_id = ? ORDER BY created_at, rowid", (user_id,)
+            ).fetchall()
             return [self._json(connection, row) for row in rows]
 
-    def delete(self, device_id: str) -> None:
+    def delete(self, user_id: int, device_id: str) -> None:
+        """이 관리자의 기기만 해제한다. 다른 관리자의 기기는 없는 것과 같이 404."""
         with self._database.write() as connection:
-            if connection.execute("DELETE FROM devices WHERE id = ?", (device_id,)).rowcount == 0:
+            if connection.execute("DELETE FROM devices WHERE id = ? AND user_id = ?", (device_id, user_id)).rowcount == 0:
                 raise ApiError(404, _NOT_FOUND)
 
     # 연결
@@ -183,17 +190,19 @@ class DeviceStore:
         if not 1 <= len(name) <= NAME_MAX:
             raise invalid(f"기기 이름은 1~{NAME_MAX}자로 입력해 주세요.")
         # 비밀번호 확인은 로그인과 같은 함수·같은 시도 제한 기록(IP별)을 쓴다. 이름 검사는 그 앞에 한다.
-        auth.check_credentials({"username": payload.get("username"), "password": payload.get("password")}, ip)
+        user_id, _username = auth.check_credentials(
+            {"username": payload.get("username"), "password": payload.get("password")}, ip
+        )
         token = new_session_token()
         now = _now()
         with self._database.write() as connection:
-            count = connection.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
+            count = connection.execute("SELECT COUNT(*) FROM devices WHERE user_id = ?", (user_id,)).fetchone()[0]
             if count >= MAX_DEVICES:
                 raise ApiError(409, f"기기는 {MAX_DEVICES}대까지 연결할 수 있습니다. 쓰지 않는 기기를 해제해 주세요.")
             device_id = str(uuid.uuid4())
             connection.execute(
-                "INSERT INTO devices (id, name, token_hash, created_at, last_used_at) VALUES (?, ?, ?, ?, NULL)",
-                (device_id, name, hash_token(token), now),
+                "INSERT INTO devices (id, user_id, name, token_hash, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, NULL)",
+                (device_id, user_id, name, hash_token(token), now),
             )
             row = connection.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
             device = self._json(connection, row)
@@ -220,6 +229,14 @@ def _device_of(request: Request) -> Device:
 
 def register(app: FastAPI, runtime: Runtime) -> None:
     """기기 경로. 인증·Origin·본문 크기와 토큰 허용 목록은 GuardMiddleware가 먼저 본다."""
+    # guard가 이 모듈을 가져오므로 순환을 피해 여기서 가져온다(앱을 만들 때 한 번).
+    from .guard import SESSION_SCOPE_KEY
+
+    def session_user(request: Request) -> int:
+        session = request.scope.get(SESSION_SCOPE_KEY)
+        if session is None:
+            raise ApiError(401, "로그인이 필요합니다.")
+        return session.user_id
 
     @app.post("/api/devices/pair")
     async def pair_device(request: Request) -> JSONResponse:
@@ -228,12 +245,12 @@ def register(app: FastAPI, runtime: Runtime) -> None:
         return JSONResponse(await run_in_threadpool(runtime.devices.pair, runtime.auth, payload, ip))
 
     @app.get("/api/devices")
-    def list_devices() -> JSONResponse:
-        return JSONResponse({"items": runtime.devices.list()})
+    def list_devices(request: Request) -> JSONResponse:
+        return JSONResponse({"items": runtime.devices.list(session_user(request))})
 
     @app.delete("/api/devices/{device_id}")
-    def delete_device(device_id: str) -> JSONResponse:
-        runtime.devices.delete(device_id)
+    def delete_device(request: Request, device_id: str) -> JSONResponse:
+        runtime.devices.delete(session_user(request), device_id)
         return JSONResponse({"ok": True})
 
     @app.get("/api/devices/me")
@@ -242,8 +259,9 @@ def register(app: FastAPI, runtime: Runtime) -> None:
 
     @app.post("/api/devices/session")
     def device_session(request: Request) -> JSONResponse:
-        runtime.devices.get(_device_of(request))  # 그사이 해제됐으면 401
-        username, token = runtime.auth.open_owner_session()
+        device = _device_of(request)
+        runtime.devices.get(device)  # 그사이 해제됐으면 401
+        username, token = runtime.auth.open_session_for(device.user_id)
         response = JSONResponse({"username": username})
         response.headers.append("Set-Cookie", session_cookie(token, SESSION_SECONDS, runtime.secure_cookie))
         return response
