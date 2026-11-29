@@ -216,6 +216,59 @@ export async function renderDates(container, route, ctx) {
   );
   container.replaceChildren(root);
 
+  // ----- 좌우 밀기: 오른쪽으로 일→월→년, 왼쪽으로 년→월→일 -----
+  const SWIPE_MIN = 50;
+  const SWIPE_RATIO = 1.5;
+  const EDGE = 24;
+  let swipe = null;
+  let swipedAt = 0;
+  stage.el.addEventListener('pointerdown', (event) => {
+    swipedAt = 0; // 새 누름이 시작되면 이전 밀기의 칸 누름 막기를 푼다
+    if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
+    // 첫 손가락(isPrimary)이 아니면 두 손가락 이상이다. 그 동작은 버린다.
+    // 첫 손가락이면 이전 동작의 손 뗌을 놓쳤어도 새로 시작한다.
+    if (!event.isPrimary) {
+      if (swipe) swipe.dead = true;
+      return;
+    }
+    const nearEdge = event.clientX < EDGE || event.clientX > window.innerWidth - EDGE;
+    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, dead: nearEdge };
+  });
+  stage.el.addEventListener('pointerup', (event) => {
+    const s = swipe;
+    if (!s || s.id !== event.pointerId) return;
+    swipe = null;
+    if (s.dead) return;
+    const dx = event.clientX - s.x;
+    const dy = event.clientY - s.y;
+    if (Math.abs(dx) < SWIPE_MIN || Math.abs(dx) < Math.abs(dy) * SWIPE_RATIO) return;
+    swipedAt = Date.now();
+    if (stage.el.querySelector(':scope > [inert]')) return;
+    const index = LEVELS.indexOf(unit) + (dx > 0 ? 1 : -1);
+    if (index >= 0 && index < LEVELS.length) setUnit(LEVELS[index]);
+  });
+  stage.el.addEventListener('pointercancel', () => { swipe = null; });
+  // 가로로 판정된 밀기는 브라우저의 스크롤·관성 동작이 시작되지 않게 막는다.
+  // 그대로 두면 빠른 밀기 뒤 다음 탭이 관성을 멈추는 데 쓰여 click이 생기지 않는다.
+  stage.el.addEventListener('touchmove', (event) => {
+    const s = swipe;
+    if (!s || s.dead || event.touches.length !== 1 || !event.cancelable) return;
+    if (!s.horizontal) {
+      const t = event.touches[0];
+      const dx = Math.abs(t.clientX - s.x);
+      const dy = Math.abs(t.clientY - s.y);
+      if (dx < 10 || dx < dy * SWIPE_RATIO) return;
+      s.horizontal = true;
+    }
+    event.preventDefault();
+  }, { passive: false });
+  stage.el.addEventListener('click', (event) => {
+    if (!swipedAt || Date.now() - swipedAt > 600) return;
+    swipedAt = 0;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+
   // ----- 주소 -----
   function syncRoute() {
     const query = new URLSearchParams();
