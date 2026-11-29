@@ -40,6 +40,21 @@ class RetryPolicyTest {
 class UploadQueueTest {
     private fun shot(id: Long, added: Long = 1000) = ScreenshotCandidate(id, "Screenshot_20261128_021500_M-STOCK.jpg", "DCIM/Screenshots/", added)
 
+    @Test fun capturedMetadataSurvivesSerializationAndOldQueuesUseTheirStoredAddedTime() {
+        val taken = java.time.Instant.parse("2026-11-27T17:15:07Z").toEpochMilli()
+        val queue = UploadQueue().apply { add(shot(1).copy(dateTakenMillis = taken)) }
+        val restored = UploadQueue.deserialize(queue.serialize()).all().single()
+        assertEquals(taken, requireNotNull(restored.dateTakenMillis))
+        assertEquals(1000L, restored.dateAddedMillis)
+
+        val old = """{"items":[{"media_id":2,"name":"Screenshot_20261128_021500_M-STOCK.jpg","path":"DCIM/Screenshots/","added":1000}],"seen":[]}"""
+        val legacy = UploadQueue.deserialize(old).all().single()
+        assertNull(legacy.dateTakenMillis)
+        assertEquals(1000L, legacy.dateAddedMillis)
+        val candidate = ScreenshotCandidate(legacy.mediaId, legacy.displayName, legacy.relativePath, legacy.dateAddedMillis, legacy.dateTakenMillis)
+        assertEquals("1970-01-01T09:00:01+09:00", UploadPolicy.origin(candidate, java.time.ZoneId.of("Asia/Seoul"))["captured_at"])
+    }
+
     @Test
     fun samePhotoIsQueuedOnce() {
         val queue = UploadQueue()

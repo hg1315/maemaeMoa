@@ -157,7 +157,8 @@ class UploadWorkerTest : RoboTestBase() {
         val server = server()
         connect(server.origin)
         pick("M-STOCK")
-        store.add(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", t + 60, png(1), folder.root)
+        val taken = java.time.Instant.parse("2026-11-27T23:15:00Z").toEpochMilli()
+        store.add(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", t + 60, png(1), folder.root, takenMillis = taken)
         run()
 
         val upload = server.requests.single { it.method == "POST" && it.path == "/api/assets" }
@@ -169,7 +170,7 @@ class UploadWorkerTest : RoboTestBase() {
         val origin = MiniJson.parseObject(originJson)
         assertEquals("M-STOCK", origin.string("app"))
         assertEquals("DCIM/Screenshots", origin.string("path"))
-        assertTrue(origin.string("captured_at")!!.startsWith("2026-11-28T09:15:00"))
+        assertTrue(origin.string("captured_at")!!.startsWith("2026-11-28T08:15:00"))
         assertEquals(setOf("app", "captured_at", "path"), origin.keys)
 
         val notice = notifications().single()

@@ -105,7 +105,8 @@ class UploadRunner(
                 val result = gallery.open(item).use { input ->
                     // 파일을 여는 사이 권한·설정이 바뀐 경우도 전송 전에 다시 확인한다.
                     if (isStopped() || !eligible(item)) return report.copy(paused = true)
-                    val candidate = ScreenshotCandidate(item.mediaId, item.displayName, item.relativePath, item.dateAddedMillis)
+                    val candidate = ScreenshotCandidate(item.mediaId, item.displayName, item.relativePath,
+                        item.dateAddedMillis, item.dateTakenMillis)
                     server.upload(item.displayName, gallery.mimeType(item), input, UploadPolicy.origin(candidate, zone))
                 }
                 outcome = Outcome.DONE

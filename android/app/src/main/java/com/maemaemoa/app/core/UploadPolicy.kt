@@ -1,7 +1,7 @@
 package com.maemaemoa.app.core
 
 import java.time.Instant
-import java.time.LocalDateTime
+import java.time.ZonedDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -11,6 +11,8 @@ data class ScreenshotCandidate(
     val displayName: String,
     val relativePath: String,
     val dateAddedMillis: Long,
+    /** MediaStore.DATE_TAKEN(epoch 밀리초). 없던 기존 자료는 null로 읽는다. */
+    val dateTakenMillis: Long? = null,
 )
 
 /** [UploadPolicy.decide]의 답. UPLOAD가 아니면 올리지 않는 까닭이다. */
@@ -53,7 +55,7 @@ data class UploadSettings(
  */
 object UploadPolicy {
     fun canUpload(item: QueueItem, settings: UploadSettings): Boolean = shouldUpload(
-        ScreenshotCandidate(item.mediaId, item.displayName, item.relativePath, item.dateAddedMillis), settings, item.includeOlder,
+        ScreenshotCandidate(item.mediaId, item.displayName, item.relativePath, item.dateAddedMillis, item.dateTakenMillis), settings, item.includeOlder,
     )
 
     /** 앱 이름을 읽지 못한 스크린샷을 고를 때의 키. 실제 앱 이름은 비어 있지 않으므로 겹치지 않는다. */
@@ -85,14 +87,23 @@ object UploadPolicy {
     fun startOf(settings: UploadSettings, selectedAtMillis: Long): Long =
         maxOf(settings.pairedAtMillis, settings.enabledSinceMillis, selectedAtMillis)
 
-    /** 올릴 때 함께 보내는 origin: {app, captured_at, path}. captured_at은 파일 이름의 시각(기기 시간대), 없으면 저장 시각. */
+    /** origin 시각은 DATE_TAKEN → DATE_ADDED 메타데이터만 사용한다. 파일명은 앱 구분에만 쓴다. */
     fun origin(candidate: ScreenshotCandidate, zone: ZoneId): Map<String, String> {
         val info = ScreenshotName.parse(candidate.displayName)
-        val captured = info.capturedAt ?: LocalDateTime.ofInstant(Instant.ofEpochMilli(candidate.dateAddedMillis), zone)
+        val captured = metadataTime(candidate.dateTakenMillis, zone) ?: metadataTime(candidate.dateAddedMillis, zone)
         val result = LinkedHashMap<String, String>()
         info.app?.let { result["app"] = it.take(200) }
-        result["captured_at"] = captured.atZone(zone).withNano(0).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+        captured?.let { result["captured_at"] = it.withNano(0).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME) }
         result["path"] = candidate.relativePath.trimEnd('/').take(200)
         return result
+    }
+
+    private fun metadataTime(millis: Long?, zone: ZoneId): ZonedDateTime? {
+        if (millis == null || millis <= 0) return null
+        return try {
+            Instant.ofEpochMilli(millis).atZone(zone).takeIf { it.year in 1900..9999 }
+        } catch (_: java.time.DateTimeException) {
+            null
+        }
     }
 }
