@@ -45,14 +45,9 @@ class Session:
 
 
 def normalize_username(value: str) -> str:
-    """저장·로그인에 쓰는 사용자명 표기(NFC, 앞뒤 공백 제거). 로그인은 이 표기가 정확히 같아야 한다."""
+    """저장·로그인에 쓰는 사용자명 표기(NFC, 앞뒤 공백 제거, 대소문자 구별). 로그인은 이 표기가 정확히 같아야 하고,
+    관리자를 추가할 때도 이 결과가 같은 이름만 중복으로 본다(NFKC·casefold로 다른 이름을 합치지 않는다, 계약 F13)."""
     return unicodedata.normalize("NFC", value).strip()
-
-
-def username_key(value: str) -> str:
-    """관리자를 추가할 때 같은 사용자명인지 보는 키. 대소문자·전각 차이만 다른 이름은 같은 이름으로 보고 거절한다
-    (로그인 화면에서 헷갈리는 두 계정을 만들지 않는다). 로그인 자체는 normalize_username이 정확히 같아야 한다."""
-    return unicodedata.normalize("NFKC", normalize_username(value)).casefold()
 
 
 def check_username(username: str) -> None:
