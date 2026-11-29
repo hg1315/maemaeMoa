@@ -133,6 +133,29 @@ class UploadPolicyTest {
         assertTrue(UploadPolicy.shouldUpload(candidate.copy(dateAddedMillis = paired + 1000), settings))
     }
 
+    @Test fun futureTakenDateFallsBackToAddedUsingTheSeoulDayEvenWhenOutputIsUtc() {
+        val today = java.time.LocalDate.of(2026, 11, 28)
+        val added = java.time.Instant.parse("2026-11-27T18:00:00Z").toEpochMilli()
+        // UTC는 28일이지만 한국에서는 29일이다.
+        val tomorrow = java.time.Instant.parse("2026-11-28T15:00:00Z").toEpochMilli()
+        val candidate = shot("Screenshot_20261128_021500_M-STOCK.jpg", added = added).copy(dateTakenMillis = tomorrow)
+        assertEquals("2026-11-27T18:00:00Z", UploadPolicy.origin(candidate, ZoneId.of("UTC"), today)["captured_at"])
+    }
+
+    @Test fun slightlyLaterTimeOnTheSameDayRemainsValid() {
+        val today = java.time.LocalDate.of(2026, 11, 28)
+        val added = java.time.Instant.parse("2026-11-28T01:00:00Z").toEpochMilli()
+        val candidate = shot("Screenshot_20200101_000000_M-STOCK.jpg", added = added).copy(dateTakenMillis = added + 5_000)
+        assertEquals("2026-11-28T10:00:05+09:00", UploadPolicy.origin(candidate, ZoneId.of("Asia/Seoul"), today)["captured_at"])
+    }
+
+    @Test fun twoFutureMetadataDatesDoNotInventAnUploadDate() {
+        val today = java.time.LocalDate.of(2026, 11, 28)
+        val tomorrow = java.time.Instant.parse("2026-11-28T15:00:00Z").toEpochMilli()
+        val candidate = shot("Screenshot_20261128_021500_M-STOCK.jpg", added = tomorrow).copy(dateTakenMillis = tomorrow + 1000)
+        assertFalse(UploadPolicy.origin(candidate, ZoneId.of("Asia/Seoul"), today).containsKey("captured_at"))
+    }
+
     @Test
     fun originWithoutAppUsesSavedTime() {
         val seoul = ZoneId.of("Asia/Seoul")
