@@ -15,7 +15,7 @@
 - **CSV 내보내기·가져오기**, 전체 백업 zip, 비밀번호 변경.
 - **홈 화면 설치(PWA)**와 밝게·어둡게 테마.
 
-검증 결과와 아직 확인하지 못한 것은 [docs/verification.md](docs/verification.md). 현재 버전과 실제 반영 상태는 [docs/handover.md](docs/handover.md) 1절에 있다. 지금은 서버 0.9.0이 후보 검증까지 끝났고 배포 전이며, 갤럭시 앱은 0.8.0이다.
+검증 결과와 아직 확인하지 못한 것은 [docs/verification.md](docs/verification.md). 현재 버전과 실제 반영 상태는 [docs/handover.md](docs/handover.md) 1절에 있다. 서버 0.9.0은 2026-11-30 8780에 반영됐고, 갤럭시 앱은 0.8.0이다.
 
 ## 팀
 
