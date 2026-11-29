@@ -1,6 +1,6 @@
 // F9 독립 UI 회귀 검사 + F10 인식 칩의 거래 입력 계약(101acac).
 // 2D9yeT는 이전 F9 버전의 실행 결과다. F10으로 바꾼 칩 검사는 아직 실행하지 않았다.
-// 실행(별도 승인 후): node tests/check_instrument_entry.mjs <seeded-assets.json> [--f10|--f10-only]
+// 실행(별도 승인 후): node tests/check_instrument_entry.mjs <seeded-assets.json> [--f10|--f10-only|--f10-cards-only]
 // backend가 계정/합성 fixture/8774 서버를 준비한다. 이 파일은 setup·seed를 하지 않는다.
 // fixture-preflight는 초기값을 엄격히 검사한다. 재실행 전에는 새 fixture 또는 승인된 합성
 // user-metadata의 instruments 초기 복원이 필요하다. 이전 실행의 저장을 무변경으로 오인하지 않는다.
@@ -12,10 +12,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve, relative, isAbsolute } from 'node:path';
 
 const BASE = 'http://127.0.0.1:8774';
-const f10Only = process.argv.slice(3).includes('--f10-only');
+const cardsOnly = process.argv.slice(3).includes('--f10-cards-only');
+const f10Only = cardsOnly || process.argv.slice(3).includes('--f10-only');
 const fixturePath = process.argv[2];
 if (!fixturePath || fixturePath.startsWith('--')) {
-  console.error('사용법: node tests/check_instrument_entry.mjs <seeded-assets.json> [--f10|--f10-only]');
+  console.error('사용법: node tests/check_instrument_entry.mjs <seeded-assets.json> [--f10|--f10-only|--f10-cards-only]');
   process.exit(2);
 }
 const fixtures = JSON.parse(readFileSync(resolve(fixturePath), 'utf8'));
@@ -376,6 +377,30 @@ try {
   });
   await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
 
+  if (cardsOnly) {
+    await check('f10-date-cards-comparison-capture', async () => {
+      const f = fixture('trade-one'), before = await snapshot(f.asset_id);
+      const date = before.asset.dates[0];
+      assert(date, '날짜 카드 촬영용 합성 날짜 없음');
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 1100, deviceScaleFactor: 1, mobile: true });
+      await navigate(`${BASE}/#/calendar?date=${date}&month=${date.slice(0, 7)}`);
+      const trade = await until(() => find(['heading'], /^이날의 거래$/, null, false), '이날의 거래 제목 없음');
+      const captures = await until(() => find(['heading'], /^이날의 캡처$/, null, false), '이날의 캡처 제목 없음');
+      await until(() => photoVisible(f.asset_id), '촬영용 합성 사진이 그리드에 없습니다.');
+      await cdp.call(trade, 'function(){this.closest("section,article").scrollIntoView({block:"start",behavior:"instant"});}');
+      const metrics = [];
+      for (const node of [trade, captures]) metrics.push(await cdp.call(node, `function(){
+        const e=this.closest('section,article'),r=e.getBoundingClientRect(),s=getComputedStyle(e);
+        return {top:r.top,bottom:r.bottom,width:r.width,padding:s.padding,borderRadius:s.borderRadius,background:s.backgroundColor};
+      }`));
+      assert(metrics.every((r) => r.top >= 0 && r.bottom < 1020), '두 날짜 카드가 한 화면에 모두 보이지 않습니다.');
+      const png = await cdp.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(output, 'f10-day-cards-comparison.png'), Buffer.from(png.data, 'base64'));
+      report.checks.push({ name: 'f10-date-cards-bounds', metrics });
+      assert.deepEqual(await snapshot(f.asset_id), before);
+      assert.equal(mutations.length, 0);
+    });
+  } else {
   await check('fixture-preflight', async () => {
     for (const f of fixtures) {
       const asset = await api(`/api/assets/${f.asset_id}`);
@@ -440,8 +465,8 @@ try {
     const matching = before.trades.filter((trade) =>
       (trade.asset_id === f.asset_id || trade.asset_ids?.includes(f.asset_id)) && norm(trade.instrument || '') === norm('삼성전자'));
     assert.equal(matching.length, 0, '이 칩 검사는 해당 종목 거래가 없는 합성 fixture를 요구합니다.');
-    await press(await find(['button', 'link'], /^삼성전자(?:$|[ ·])/));
-    const dialog = await until(() => find(['dialog'], /거래/, null, false), 'F10: 인식 종목 칩이 거래 입력으로 연결되지 않습니다.');
+    await press(await find(['button', 'link'], /^삼성전자(?:$|\s*·\s*거래)/));
+    const dialog = await until(() => find(['dialog'], /^거래 입력$/, null, false), 'F10: 인식 종목 칩이 거래 입력으로 연결되지 않습니다.');
     assert(!await instrumentDialog(false), '인식 종목 칩이 사진 종목 수정으로 연결됐습니다.');
     const instrument = await find(['textbox', 'combobox'], /^종목(?:$|[ (])/, dialog);
     assert.equal(await cdp.call(instrument, 'function(){return this.value;}'), '삼성전자', '선택 종목이 거래 초안에 없습니다.');
@@ -537,6 +562,7 @@ try {
         writeFileSync(join(output, `${name}.png`), Buffer.from(png.data, 'base64'));
       },
     });
+  }
   }
 
   report.manual.push('기존 메타폼의 태그 초안 및 다른 폼에서 편집 중인 종목 초안의 보존/공유');
