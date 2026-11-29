@@ -10,6 +10,14 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 
 class ForegroundPhotoTest : RoboTestBase() {
+    @Test fun pairingChecksPhotoAccessBeforeAnyConnectionExists() {
+        deny(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        val pair = Robolectric.buildActivity(PairActivity::class.java).setup().get()
+        assertTrue(pair.visible(R.id.photo_action))
+        assertEquals(MediaScanner.imagePermissions().toList(), shadowOf(pair).lastRequestedPermission.requestedPermissions.toList())
+        assertEquals(null, ConnectionStore(app).load())
+    }
+
     @Test fun missingAccessIsRequestedOnEntryAndRefusalDoesNotLoop() {
         connect(server().origin)
         deny(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)

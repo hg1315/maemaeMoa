@@ -94,6 +94,7 @@ object MediaScanner {
             }
         } catch (_: SecurityException) {
             // 권한이 없거나 거두어졌다. 빈 목록으로 다룬다.
+            result.clear()
         }
         return result
     }

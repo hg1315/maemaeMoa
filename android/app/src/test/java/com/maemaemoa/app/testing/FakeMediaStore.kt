@@ -15,6 +15,7 @@ import java.io.FileNotFoundException
  * 실제 SQL로 돌린다. 파일 내용은 임시 파일로 열어 준다.
  */
 class FakeMediaStore : ContentProvider() {
+    @Volatile var denyQueries = false
     private lateinit var db: SQLiteDatabase
     private val files = HashMap<Long, File>()
     private val types = HashMap<Long, String>()
@@ -51,8 +52,10 @@ class FakeMediaStore : ContentProvider() {
         files.remove(id)?.delete()
     }
 
-    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
-        db.query("images", projection, selection, selectionArgs, null, null, sortOrder)
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
+        if (denyQueries) throw SecurityException("시험용 사진 접근 거절")
+        return db.query("images", projection, selection, selectionArgs, null, null, sortOrder)
+    }
 
     override fun getType(uri: Uri): String? = types[ContentUris.parseId(uri)]
 

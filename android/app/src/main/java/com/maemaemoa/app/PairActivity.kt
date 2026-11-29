@@ -18,6 +18,7 @@ import com.maemaemoa.app.core.MoaApi
 import com.maemaemoa.app.core.PairErrors
 import com.maemaemoa.app.core.PairResult
 import com.maemaemoa.app.core.PairDefaults
+import com.maemaemoa.app.core.PhotoAccess
 import com.maemaemoa.app.core.ServerAddress
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -36,6 +37,7 @@ class PairActivity : ComponentActivity() {
     private lateinit var error: TextView
     private lateinit var connect: Button
     private lateinit var progress: ProgressBar
+    private val photos = PhotoPermissionController(this) { refreshPhotoAccess() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,6 +51,7 @@ class PairActivity : ComponentActivity() {
         error = findViewById(R.id.error)
         connect = findViewById(R.id.connect)
         progress = findViewById(R.id.progress)
+        findViewById<Button>(R.id.photo_action).setOnClickListener { photos.requestFromButton() }
 
         val previous = ConnectionStore(this).load()
         if (savedInstanceState == null) {
@@ -72,6 +75,19 @@ class PairActivity : ComponentActivity() {
             } else {
                 false
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::server.isInitialized) photos.onResume()
+    }
+
+    private fun refreshPhotoAccess() {
+        if (!::server.isInitialized) return
+        findViewById<Button>(R.id.photo_action).apply {
+            visibility = if (MediaScanner.access(this@PairActivity) == PhotoAccess.FULL) View.GONE else View.VISIBLE
+            setText(if (photos.requiresSettings()) R.string.photo_open_settings else R.string.photo_allow)
         }
     }
 

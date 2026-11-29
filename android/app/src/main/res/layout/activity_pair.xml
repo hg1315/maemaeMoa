@@ -38,6 +38,12 @@
             android:textColor="@color/moa_warn"
             android:visibility="gone" />
 
+        <Button
+            android:id="@+id/photo_action"
+            style="@style/Moa.TextButton"
+            android:text="@string/photo_allow"
+            android:visibility="gone" />
+
         <TextView
             style="@style/Moa.Label"
             android:text="@string/pair_server" />
