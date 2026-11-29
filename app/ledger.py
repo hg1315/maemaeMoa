@@ -1117,11 +1117,21 @@ async def _field_error(request: Request, exc: Exception) -> JSONResponse:
 
 
 def register(app: FastAPI, runtime: Runtime) -> None:
-    """거래·대시보드·통계·보유·CSV 경로를 붙인다. 인증·Origin·본문 크기는 GuardMiddleware가 이미 검사한다."""
-    from . import ledger_io, ledger_map, ledger_stats  # 이 모듈을 불러 쓰는 모듈들이라 여기서 불러온다.
+    """거래·대시보드·통계·보유·CSV·달력 경로. 인증·Origin·본문 크기는 GuardMiddleware가 검사한다."""
+    from . import ledger_calendar, ledger_io, ledger_map, ledger_stats  # 이 모듈을 불러 쓰는 모듈들이라 여기서 불러온다.
 
     # FieldError는 ApiError보다 구체적인 형이라 이 처리기가 먼저 잡는다. 다른 경로의 오류 형태는 그대로다.
     app.add_exception_handler(FieldError, _field_error)
+
+    @app.get("/api/calendar/months")
+    def calendar_months(request: Request) -> JSONResponse:
+        with runtime.database.read() as connection:
+            return JSONResponse(ledger_calendar.calendar_months(connection, request.query_params))
+
+    @app.get("/api/calendar/overview")
+    def calendar_overview(request: Request) -> JSONResponse:
+        with runtime.database.read() as connection:
+            return JSONResponse(ledger_calendar.calendar_overview(connection, request.query_params))
 
     @app.get("/api/trades")
     def list_trades(request: Request) -> JSONResponse:
