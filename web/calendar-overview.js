@@ -1,13 +1,13 @@
-// 달 선택과 월·년 종합 보기. 기록 수·금액은 API 응답이며 화면에서 기간 합계를 만들지 않는다.
+// 달 선택 시트와 선택한 기간 종합의 항목. 기록 수·금액은 API 응답이며 화면에서 기간 합계를 만들지 않는다.
+// 월·년 격자판은 calendar-zoom.js(F12)에 있다.
 import { h, uid } from './dom.js';
-import { getCalendarMonths, getCalendarOverview, onDataChange } from './state.js';
+import { getCalendarMonths, onDataChange } from './state.js';
 import { openModal, focusSheetStart, historySettled } from './components.js';
-import { formatMonth, parseMonth } from './dates.js';
+import { parseMonth } from './dates.js';
 import { formatWon, groupDigits } from './format.js';
 import { pnlNode } from './trades.js';
 
 const yearOk = (value) => /^[0-9]{4}$/.test(String(value)) && Number(value) >= 1900 && Number(value) <= 9999;
-const hasRecords = (row) => Boolean(row && (row.record_assets > 0 || row.uploaded_assets > 0 || row.trades > 0));
 
 function yearControl(year, change) {
   const inputId = uid('cal-year');
@@ -102,7 +102,8 @@ export function openMonthPicker({ month, basis = 'record', onSelect }) {
   focusSheetStart(title, null);
 }
 
-function metrics(row) {
+/** 선택한 기간 종합의 항목. 값은 /api/calendar/overview의 그 기간 행 그대로다. */
+export function overviewMetrics(row) {
   const line = (label, value) => h('div', { class: 'sum-row' }, h('dt', null, label), h('dd', { class: 'num' }, value));
   return h('dl', { class: 'sum-rows overview-metrics' },
     line('기록한 사진', `${groupDigits(row.record_assets)}장`),
@@ -114,60 +115,13 @@ function metrics(row) {
   );
 }
 
-function missingNote(row) {
+export function overviewMissing(row) {
   const notes = [];
   if (row.missing_amount > 0) notes.push(`금액 없는 거래 ${groupDigits(row.missing_amount)}건은 금액 합계에서 빠졌습니다.`);
   if (row.missing_pnl > 0) notes.push(`실현손익 없는 매도 ${groupDigits(row.missing_pnl)}건은 손익 합계에서 빠졌습니다.`);
   return notes.length ? h('p', { class: 'hint' }, notes.join(' ')) : null;
 }
 
-const emptyPeriod = (period) => ({ period, record_assets: 0, uploaded_assets: 0, trades: 0,
+/** 자료가 없는 기간: 건수 0, 통화 null(화면에는 '—'). */
+export const emptyPeriod = (period) => ({ period, record_assets: 0, uploaded_assets: 0, trades: 0,
   buy_amount: null, sell_amount: null, realized_pnl: null, missing_amount: 0, missing_pnl: 0 });
-
-export function renderCalendarOverview(container, { unit, year, selectedMonth, onMonth, onYear }) {
-  let token = 0;
-  let closed = false;
-  const body = h('div', { class: 'calendar-overview-body' });
-  const title = h('h2', { class: 'section-title' }, unit === 'year' ? '연도별 종합' : `${year}년 월별 종합`);
-  const root = h('div', { class: 'calendar-overview' }, title,
-    unit === 'month' ? yearControl(year, onYear) : null, body);
-  container.replaceChildren(root);
-  async function load() {
-    const mine = ++token;
-    body.replaceChildren(h('p', { class: 'list-status', role: 'status' }, '종합 기록을 불러오는 중…'));
-    try {
-      const data = await getCalendarOverview(unit, String(year));
-      if (closed || mine !== token || !root.isConnected) return;
-      if (!data.totals || !Array.isArray(data.items) || data.unit !== unit) throw new Error('종합 기록 응답을 읽지 못했습니다.');
-      const byPeriod = new Map(data.items.map((row) => [row.period, row]));
-      const periods = unit === 'month'
-        ? Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`)
-        : data.items.map((row) => row.period);
-      body.replaceChildren(...[
-        h('section', { class: 'card overview-total' },
-          h('h3', { class: 'section-title' }, unit === 'year' ? '전체 기간 합계' : `${year}년 합계`),
-          metrics(data.totals), missingNote(data.totals)),
-        !data.items.length ? h('p', { class: 'list-status', role: 'status' }, '아직 이 기간에 사진과 거래 기록이 없습니다.') : null,
-        h('div', { class: 'calendar-period-grid' }, periods.map((period) => {
-          const row = byPeriod.get(period) || emptyPeriod(period);
-          const recorded = hasRecords(row);
-          return h('article', { class: `card calendar-period${recorded ? ' has-records' : ''}${period === selectedMonth ? ' is-selected' : ''}` },
-            h('h3', null, h('button', { type: 'button', class: 'btn period-open',
-              onclick: () => unit === 'year' ? onYear(Number(period)) : onMonth(period),
-              'aria-label': `${unit === 'year' ? `${period}년` : formatMonth(period)}, ${recorded ? '기록 있음' : '기록 없음'}, ${unit === 'year' ? '월별' : '일별'} 보기`,
-            }, unit === 'year' ? `${period}년` : formatMonth(period), ' ›')),
-            h('p', { class: 'month-record-note' }, recorded ? '기록 있음' : '기록 없음'),
-            metrics(row), missingNote(row));
-        })),
-      ].filter((node) => node !== null));
-    } catch (err) {
-      if (closed || mine !== token || !root.isConnected) return;
-      body.replaceChildren(h('p', { class: 'list-status is-error', role: 'alert' }, `종합 기록을 불러오지 못했습니다. ${err.message}`),
-        h('button', { type: 'button', class: 'btn', onclick: load }, '다시 조회'));
-    }
-  }
-  const stop = onDataChange(() => { if (!root.isConnected) dispose(); else load(); });
-  function dispose() { closed = true; token += 1; stop(); }
-  load();
-  return dispose;
-}
