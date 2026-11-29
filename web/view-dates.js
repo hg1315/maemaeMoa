@@ -79,6 +79,8 @@ export async function renderDates(container, route, ctx) {
   let basis = params.get('basis') === 'upload' ? 'upload' : 'record';
   // 고른 날(일 보기의 선택)과 고른 달(월·년 보기의 선택). 해는 고른 달의 해다.
   let selected = inRangeDate(params.get('date')) ? params.get('date') : today;
+  // 날짜 링크 없이 처음 연 기본 '오늘'이면 참. 이 날은 그 달의 기억을 덮지도, 달에 들어갈 때 가리지도 않는다(계약 F12).
+  let selectedIsDefault = !inRangeDate(params.get('date'));
   let selMonth = inRangeMonth(params.get('sel')) ? params.get('sel') : monthOf(selected);
   // 표시 범위: 일 판의 달, 월 판의 해, 년 판의 10년. 화살표는 이것만 바꾼다.
   let month = inRangeMonth(params.get('month')) ? params.get('month') : selMonth;
@@ -129,7 +131,7 @@ export async function renderDates(container, route, ctx) {
       prevMonthBtn,
       monthTitle,
       nextMonthBtn,
-      h('button', { type: 'button', class: 'btn', onclick: () => goTo(today, { remember: true }) }, '오늘'),
+      h('button', { type: 'button', class: 'btn', onclick: () => goTo(today) }, '오늘'),
     ),
     h(
       'div',
@@ -321,15 +323,19 @@ export async function renderDates(container, route, ctx) {
 
   /**
    * 그 달의 일 판으로 간다(월 칸·'일' 단추·달 선택 시트).
-   * 고를 날: 지금 고른 날이 그 달이면 그대로, 아니면 그 달의 마지막 선택 → 최근 기록일 → 이번 달은 오늘·다른 달은 1일.
+   * 고를 날: 지금 고른 날이 그 달의 확정된 선택이면 그대로, 아니면 그 달에서 마지막으로 보던 날 → 최근 기록일
+   * → 이번 달은 오늘·다른 달은 1일. 처음 연 기본 '오늘'은 그 달의 기억을 가리지 않는다.
    */
   function enterMonth(value, { zoom = null, cell = null } = {}) {
     if (!inRangeMonth(value) || !root.isConnected) return;
     restoreToken += 1;
     selMonth = value;
     month = value;
-    const known = monthOf(selected) === value ? selected : rememberedDate(value);
-    if (known) selected = known;
+    const known = monthOf(selected) === value && !selectedIsDefault ? selected : rememberedDate(value);
+    if (known) {
+      selected = known;
+      selectedIsDefault = false; // 기억에서 되살린 날도 확정된 선택이다
+    }
     restoreState = known ? null : 'pending';
     unit = 'day';
     renderMode();
@@ -373,6 +379,8 @@ export async function renderDates(container, route, ctx) {
       restoreState = null;
       paintRestore();
       selected = latest || (value === monthOf(today) ? today : `${value}-01`);
+      // 자동으로 정한 최근 기록일·대체일도 확정된 선택이다. 아래 renderDay가 그 달의 보던 날로 남긴다.
+      selectedIsDefault = false;
       markSelected();
       syncRoute();
       renderDay();
@@ -710,7 +718,7 @@ export async function renderDates(container, route, ctx) {
         nodes.push(
           h(
             'button',
-            { type: 'button', class: 'btn btn-primary', onclick: () => goTo(last, { remember: true }) },
+            { type: 'button', class: 'btn btn-primary', onclick: () => goTo(last) },
             `최근 거래가 있는 달로 · ${formatMonth(monthOf(last))}`,
           ),
         );
@@ -765,18 +773,18 @@ export async function renderDates(container, route, ctx) {
 
   // ----- 선택한 날 -----
   function select(date) {
-    goTo(date, { remember: true });
+    goTo(date);
   }
 
-  /** 날을 고른다. remember: 사용자가 직접 고른 날이면 그 달의 마지막 선택으로 남긴다. */
-  function goTo(date, { remember = false } = {}) {
+  /** 날을 고른다(칸·이전/다음 날·오늘·최근 날짜 단추). 보여 준 날은 renderDay가 그 달의 보던 날로 남긴다. */
+  function goTo(date) {
     if (!inRangeDate(date)) return;
     restoreToken += 1;
     restoreState = null;
     paintRestore();
     selected = date;
+    selectedIsDefault = false;
     selMonth = monthOf(date);
-    if (remember) rememberDate(date);
     if (month !== monthOf(date)) {
       month = monthOf(date);
       renderCalendar();
@@ -789,7 +797,7 @@ export async function renderDates(container, route, ctx) {
 
   function shiftDay(delta) {
     const next = addDays(selected, delta);
-    if (next !== selected) goTo(next, { remember: true });
+    if (next !== selected) goTo(next);
   }
 
   /** 거래가 바뀌면(추가·수정·삭제·확인) 달력 칸과 합계, 그날 요약을 다시 읽는다. */
@@ -892,7 +900,7 @@ export async function renderDates(container, route, ctx) {
       if (inRangeDate(latest) && latest !== selected) {
         const label = basis === 'record' ? '최근 기록 날짜로 이동' : '최근 업로드 날짜로 이동';
         box.append(
-          h('button', { type: 'button', class: 'btn btn-primary', onclick: () => goTo(latest, { remember: true }) }, `${label} · ${formatDateLong(latest)}`),
+          h('button', { type: 'button', class: 'btn btn-primary', onclick: () => goTo(latest) }, `${label} · ${formatDateLong(latest)}`),
         );
       } else if (!latest && stats.assets === 0) {
         box.append(h('p', null, '아직 올린 사진이 없습니다. ‘+ 기록’으로 캡처를 올려 보세요.'));
@@ -928,6 +936,9 @@ export async function renderDates(container, route, ctx) {
   async function renderDay() {
     dayToken += 1;
     dayShownFor = selected;
+    // 일 화면에 실제로 보여 준 확정된 날을 그 달에서 마지막으로 보던 날로 남긴다(직접 고른 날, 자동으로 정한
+    // 최근 기록일·대체일, 날짜 링크). 처음 연 기본 '오늘'과 조회 중·실패로 아직 정하지 못한 상태는 남기지 않는다.
+    if (unit === 'day' && !selectedIsDefault && !restoreState) rememberDate(selected);
     dayTitle.textContent = formatDateLong(selected);
     renderTrades();
     await renderPhotos();
@@ -965,8 +976,11 @@ export async function renderDates(container, route, ctx) {
   }
   if (selMonth !== monthOf(selected)) {
     // 달에 들어갔지만 날짜를 정하기 전에 다시 그려졌다: 그 달을 보이고 같은 규칙으로 다시 찾는다.
+    // 정하는 동안(조회 중)에는 아래 상세의 이전 날을 새 이력으로 남기지 않는다.
     month = selMonth;
+    restoreState = 'pending';
     renderCalendar();
+    paintRestore();
     stage.show(calendar);
     renderDay();
     resolveMonthDate(selMonth);
