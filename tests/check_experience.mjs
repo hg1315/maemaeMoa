@@ -15,6 +15,30 @@ export async function runF10Experience(ui) {
   const value = (node) => cdp.call(node, 'function(){return this.value;}');
   const text = () => cdp.eval('document.body.innerText');
   const tradeDialog = (required = true) => find(['dialog'], /거래/, null, required);
+  const searchInput = () => find(['searchbox', 'textbox', 'combobox'], /검색/);
+
+  async function reloadApp() {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('페이지 로드 시간 초과')), 10000);
+      cdp.on('Page.loadEventFired', () => { clearTimeout(timer); resolve(); });
+      cdp.send('Page.reload').catch((error) => { clearTimeout(timer); reject(error); });
+    });
+    await until(() => find(['link', 'button'], /^캡처$/, null, false), '새로 읽은 앱의 탐색 메뉴 없음');
+  }
+
+  async function submitSearch(query) {
+    const input = await searchInput();
+    await type(input, query); await key('Enter', 'Enter', 13);
+  }
+
+  const storageKeysContaining = (marker) => cdp.eval(`Object.keys(localStorage).filter(key=>
+    (localStorage.getItem(key)||'').includes(${JSON.stringify(marker)}))`);
+
+  async function clearRecent() {
+    await press(await find(['button'], /^전체 지우기$/));
+    const confirmation = await find(['dialog'], /.*/, null, false);
+    if (confirmation) await press(await find(['button'], /^(전체 지우기|지우기|확인)$/, confirmation));
+  }
 
   async function unchanged(name, run) {
     await check(name, async () => {
@@ -228,20 +252,74 @@ export async function runF10Experience(ui) {
     assert.equal(await value(search), words[2], '최근어 선택이 검색창을 채우지 않았습니다.');
   });
 
+  await unchanged('f10-recent-normalization-and-clear', async () => {
+    await navigate('/#/captures'); await clearRecent();
+    await submitSearch(`  F10 ${'삼성전자'.normalize('NFD')}   eTf   `);
+    await until(() => find(['button'], /^F10 삼성전자 eTf$/, null, false), 'NFC/공백 정리된 최근어 없음');
+    await submitSearch('f10 삼성전자 ETF');
+    await until(() => find(['button'], /^f10 삼성전자 ETF$/, null, false), '가장 최근 입력한 표기를 유지하지 않았습니다.');
+    const duplicates = await cdp.eval(`Array.from(document.querySelectorAll('button')).filter(e=>e.getBoundingClientRect().height>0)
+      .map(e=>(e.getAttribute('aria-label')||e.textContent).trim())
+      .filter(s=>s.normalize('NFC').trim().replace(/\\s+/gu,' ').toLowerCase()==='f10 삼성전자 etf')`);
+    assert.deepEqual(duplicates, ['f10 삼성전자 ETF'], 'NFC/대소문자/공백 중복이 합쳐지지 않았습니다.');
+    await submitSearch('   ');
+    await find(['button'], /^f10 삼성전자 ETF$/); // 빈 입력은 이전 최근어를 없애거나 새 항목을 만들지 않는다.
+    assert((await storageKeysContaining('f10 삼성전자 ETF')).length, '최근어가 로컬에 보관되지 않았습니다.');
+    await clearRecent();
+    await until(async () => !(await storageKeysContaining('f10 삼성전자 ETF')).length, '전체 지우기가 로컬 최근어를 지우지 않았습니다.');
+    assert(!await find(['button'], /^f10 삼성전자 ETF$/, null, false), '전체 지우기 뒤 최근어가 남았습니다.');
+  });
+
+  await unchanged('f10-recent-long-query-and-corrupt-storage', async () => {
+    await navigate('/#/captures');
+    const long = 'F10' + '긴'.repeat(198); // 201자: 검색 자체는 허용, 최근어 저장은 최대 200자.
+    await ui.withSearchReadProbe(long, () => submitSearch(long));
+    assert.equal(await value(await searchInput()), long, '긴 검색 자체가 잘렸습니다.');
+    assert(!await find(['button'], new RegExp(`^${escape(long)}$`), null, false), '201자 최근어를 그대로 보관했습니다.');
+    const marker = 'F10 저장소 손상 검증';
+    await submitSearch(marker);
+    await until(() => find(['button'], new RegExp(`^${escape(marker)}$`), null, false), '손상 시험용 최근어 없음');
+    const keys = await storageKeysContaining(marker);
+    assert(keys.length, '손상 시험 대상의 로컬 키를 찾을 수 없습니다.');
+    // 앱의 키/JSON 구조를 추측하지 않는다. 이 전용 프로필에서 합성 검색어가 든 키만 바꾼다.
+    await cdp.eval(`for (const key of ${JSON.stringify(keys)}) localStorage.setItem(key,'{"F10-corrupt":');`);
+    await reloadApp(); await navigate('/#/captures');
+    await submitSearch('F10 손상 후 새 검색');
+    await until(() => find(['button'], /^F10 손상 후 새 검색$/, null, false), '손상 저장소가 검색/새 최근어 저장을 막았습니다.');
+  });
+
   await unchanged('f10-date-range-mobile', async () => {
     for (const width of [360, 390]) for (const theme of ['light', 'dark']) {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
       await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
       await navigate('/#/trades');
-      for (const label of [/^시작일(?:$|[ (])/, /^종료일(?:$|[ (])/]) {
+      const fields = [[/^시작일(?:$|[ (])/, '2026-01-02'], [/^종료일(?:$|[ (])/, '2026-11-29']];
+      for (const [label, date] of fields) {
+        const input = await find(['Date', 'textbox', 'combobox'], label);
+        await cdp.call(input, `function(date){
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(this,date);
+          this.dispatchEvent(new Event('input',{bubbles:true}));
+          this.dispatchEvent(new Event('change',{bubbles:true}));
+        }`, [date]);
+      }
+      for (const [label, date] of fields) {
         const input = await find(['Date', 'textbox', 'combobox'], label);
         const metrics = await cdp.call(input, `function(){
           const r=this.getBoundingClientRect(),s=getComputedStyle(this);
-          return {width:r.width,font:parseFloat(s.fontSize),overflow:s.textOverflow,scroll:this.scrollWidth,client:this.clientWidth};
+          const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+          ctx.font=s.fontStyle+' '+s.fontWeight+' '+s.fontSize+' '+s.fontFamily;
+          const date=this.value.split('-').map(Number);
+          const displayed=new Intl.DateTimeFormat(navigator.language,{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(date[0],date[1]-1,date[2]));
+          return {value:this.value,width:r.width,font:parseFloat(s.fontSize),overflow:s.textOverflow,scroll:this.scrollWidth,client:this.clientWidth,
+            available:this.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight)-(this.type==='date'?24:0),
+            textWidth:Math.max(ctx.measureText(this.value).width,ctx.measureText(displayed).width)};
         }`);
+        assert.equal(metrics.value, date, '전체 날짜를 채운 뒤 너비를 검사하지 못했습니다.');
         assert(metrics.font >= 16, '날짜 입력 글자가 16px 미만입니다.');
         assert.notEqual(metrics.overflow, 'ellipsis', '날짜가 말줄임 처리됐습니다.');
         assert(metrics.scroll <= metrics.client + 1, '날짜 입력 내용이 잘립니다.');
+        assert(metrics.available >= metrics.textWidth, '전체 날짜 글자에 비해 입력 너비가 작습니다.');
+        report.checks.push({ name: `f10-range-${width}-${theme}-${date}`, metrics });
       }
       assert(await cdp.eval('document.documentElement.scrollWidth <= innerWidth + 1'), '날짜 범위 화면 가로 넘침');
       await ui.screenshot(`f10-range-${width}-${theme}`);
@@ -255,28 +333,38 @@ export async function runF10Experience(ui) {
       const words=e.textContent+' '+Array.from(e.querySelectorAll('img')).map(img=>img.alt).join(' ');
       return r.width>0&&r.height>0&&/매매모아/.test(words);
     }).length`);
-    async function reload() {
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('UA 변경 뒤 페이지 로드 시간 초과')), 10000);
-        cdp.on('Page.loadEventFired', () => { clearTimeout(timer); resolve(); });
-        cdp.send('Page.reload').catch((error) => { clearTimeout(timer); reject(error); });
-      });
-      await until(() => find(['link', 'button'], /^캡처$/, null, false), 'UA 변경 후 앱 탐색 메뉴 없음');
-    }
     try {
       await navigate('/#/home');
       await until(async () => await brands() > 0, '일반 브라우저 브랜드 제목줄 없음');
       await cdp.send('Emulation.setUserAgentOverride', { userAgent: `${originalUA} MaemaeMoaAndroid/1` });
-      await reload();
+      await reloadApp();
       assert.equal(await brands(), 0, 'Android UA에서도 중복 웹 브랜드 제목줄이 보입니다.');
     } finally {
       await cdp.send('Emulation.setUserAgentOverride', { userAgent: originalUA });
-      await reload();
+      await reloadApp();
     }
+  });
+
+  await unchanged('f10-explicit-logout-clears-recent', async () => {
+    await ui.withSessionActions(async () => {
+      try {
+        await navigate('/#/captures'); await submitSearch('F10 로그아웃 삭제 검증');
+        await until(() => find(['button'], /^F10 로그아웃 삭제 검증$/, null, false), '로그아웃 전 최근어 없음');
+        assert((await storageKeysContaining('F10 로그아웃 삭제 검증')).length);
+        await navigate('/#/settings');
+        await press(await find(['button'], /^로그아웃$/));
+        const confirmation = await find(['dialog'], /.*/, null, false);
+        if (confirmation) await press(await find(['button'], /^(로그아웃|확인)$/, confirmation));
+        await until(async () => !(await api('/api/auth/status')).authenticated, '명시적 로그아웃 실패');
+        assert.deepEqual(await storageKeysContaining('F10 로그아웃 삭제 검증'), [], '로그아웃이 로컬 최근어를 지우지 않았습니다.');
+      } finally { await ui.loginTestAccount(); await reloadApp(); }
+    });
+    await navigate('/#/captures');
+    assert(!await find(['button'], /^F10 로그아웃 삭제 검증$/, null, false), '다시 로그인한 뒤 이전 최근어가 돌아왔습니다.');
   });
 
   report.manual.push('F10: 빈 기존 종목/후보 조회 실패는 합성 응답으로 별도 검사 필요');
   report.manual.push('F10: 날짜 카드 외곽/간격/로딩·오류 형식과 날짜 전체 표시 PNG 육안 확인');
-  report.manual.push('F10: 최근 검색어 NFC·표기 중복/200자/삭제/로그아웃·저장소 손상은 후속 시나리오 준비 필요');
+  report.manual.push('F10: 최근 검색어 200자 정확한 경계와 저장소 API 자체 거절은 추가 확인 필요');
   report.manual.push('F10: Native 제목줄/메뉴·권한·앱 선택은 Backend 및 실제 기기 검증');
 }

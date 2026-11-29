@@ -110,6 +110,8 @@ class CDP {
 let edge, cdp, exited = false, nativeAccept = false, mutationMode = 'normal';
 let permittedAsset = null;
 let tradeReadFault = null;
+let searchReadProbe = null, sessionActionsAllowed = false;
+const sessionRequests = [];
 const mutations = [], held = [], violations = [];
 const label = (node) => node.name?.value || '';
 const norm = (name) => name.normalize('NFC').toLowerCase().replace(/\s/gu, '');
@@ -348,6 +350,13 @@ try {
         body: Buffer.from(JSON.stringify({ detail: 'F10 합성 거래 조회 실패입니다. 다시 시도해 주세요.' })).toString('base64') });
       return;
     }
+    if (searchReadProbe && request.method === 'GET' && url.pathname === '/api/assets' &&
+        url.searchParams.get('q') === searchReadProbe.query) searchReadProbe.hits += 1;
+    if (sessionActionsAllowed && request.method === 'POST' &&
+        ['/api/auth/logout', '/api/auth/login'].includes(url.pathname)) {
+      sessionRequests.push({ method: request.method, path: url.pathname }); // 가짜 비밀번호/쿠키를 기록하지 않는다.
+      await cdp.send('Fetch.continueRequest', { requestId }); return;
+    }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
       let body;
       try { body = JSON.parse(request.postData || 'null'); } catch { /* 아래에서 거절한다. */ }
@@ -508,6 +517,21 @@ try {
           assert(tradeReadFault.hits > 0, '준비 부족: 지정 사진의 거래 조회 요청을 합성 실패로 재현하지 못했습니다.');
         } finally { tradeReadFault = null; }
       },
+      withSearchReadProbe: async (query, action) => {
+        searchReadProbe = { query, hits: 0 };
+        try {
+          await action();
+          await until(() => searchReadProbe.hits > 0, '긴 검색어 전체로 검색 요청이 나가지 않았습니다.');
+        } finally { searchReadProbe = null; }
+      },
+      withSessionActions: async (action) => {
+        sessionActionsAllowed = true;
+        try { await action(); } finally { sessionActionsAllowed = false; }
+      },
+      loginTestAccount: async () => {
+        const status = await cdp.eval(`fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'f9-test',password:'f9-test-password-2026'})}).then(r=>r.status)`);
+        assert.equal(status, 200, '가짜 시험 계정 세션 복구 실패');
+      },
       screenshot: async (name) => {
         const png = await cdp.send('Page.captureScreenshot', { format: 'png' });
         writeFileSync(join(output, `${name}.png`), Buffer.from(png.data, 'base64'));
@@ -539,6 +563,7 @@ finally {
     catch { report.errors.push(`임시 Edge 프로필 정리 필요: ${profile}`); }
   } else report.errors.push(`시작한 Edge 종료 미확인: PID ${edge.pid}, 프로필 ${profile}`);
   report.requests = mutations;
+  report.session_requests = sessionRequests;
   report.violations = violations;
   writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ output, checks: report.checks, errors: report.errors, manual: report.manual }, null, 2));
