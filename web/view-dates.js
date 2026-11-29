@@ -248,6 +248,20 @@ export async function renderDates(container, route, ctx) {
     if (index >= 0 && index < LEVELS.length) setUnit(LEVELS[index]);
   });
   stage.el.addEventListener('pointercancel', () => { swipe = null; });
+  // 가로로 판정된 밀기는 브라우저의 스크롤·관성 동작이 시작되지 않게 막는다.
+  // 그대로 두면 빠른 밀기 뒤 다음 탭이 관성을 멈추는 데 쓰여 click이 생기지 않는다.
+  stage.el.addEventListener('touchmove', (event) => {
+    const s = swipe;
+    if (!s || s.dead || event.touches.length !== 1 || !event.cancelable) return;
+    if (!s.horizontal) {
+      const t = event.touches[0];
+      const dx = Math.abs(t.clientX - s.x);
+      const dy = Math.abs(t.clientY - s.y);
+      if (dx < 10 || dx < dy * SWIPE_RATIO) return;
+      s.horizontal = true;
+    }
+    event.preventDefault();
+  }, { passive: false });
   stage.el.addEventListener('click', (event) => {
     if (!swipedAt || Date.now() - swipedAt > 600) return;
     swipedAt = 0;
