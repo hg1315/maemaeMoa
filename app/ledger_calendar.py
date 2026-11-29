@@ -7,7 +7,7 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
-from .metadata import invalid, parse_basis
+from .metadata import invalid
 
 
 def _parse_year(year: str | None) -> str:
@@ -18,7 +18,10 @@ def _parse_year(year: str | None) -> str:
 
 def calendar_months(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict[str, Any]:
     year = _parse_year(params.get("year"))
-    basis = parse_basis(params)
+    # 생략만 record로 기본 처리하며, 명시적인 빈 문자열은 잘못된 값이다.
+    basis = params.get("date_basis", "record")
+    if basis not in ("record", "upload"):
+        raise invalid("날짜 기준 값이 올바르지 않습니다.")
     # 다음 해를 만들지 않으므로 9999년도 같은 범위 조건으로 처리한다.
     first, last = f"{year}-01-01", f"{year}-12-31"
 
