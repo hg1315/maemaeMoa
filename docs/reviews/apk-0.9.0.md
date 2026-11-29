@@ -28,6 +28,36 @@ backend의 첫 Gradle 단위 시험 결과(`work/claude-apk-090`의 `android/app
 - APK 안 사설 주소 표시는 그대로 두되 값은 출력하지 않고, 기본 서버 주소를 주입한 빌드면 예상된 것이라는 설명을 붙였다(승인 설정과의 일치는 따로 참/거짓으로 본다).
 - `py_compile` 통과. 실행은 APK 점검 슬롯에서.
 
-## 3. APK 독립 점검 (준비됨, 실행 대기)
+## 3. APK 독립 점검 (총괄 배정 슬롯, 2026-11-30)
 
-완료물이 오면 독립 슬롯에서: aapt2(패키지 `com.maemaemoa.app`, versionName 0.9.0, versionCode 3, SDK 26/35, 권한이 0.8.0과 같은지), apksigner(검증, 서명 인증서 SHA-256이 dist 0.8.0과 같은지), 기본 서버 주소가 승인 설정(`main\android\local.properties`)·빌드 입력(server worktree)·APK에서 같은지 참/거짓만, APK에 시험 fixture·계정·사진·DB가 없는지, `check_android.py --src <android> --apk <APK>`. 주소·계정 값은 출력하지 않는다. 실제 폰 설치는 하지 않으며 미확인으로 남긴다.
+**결과: 통과, 차단 없음.** Gradle·전체 테스트·브라우저는 돌리지 않았고 dist 복사·업로드도 하지 않았다. 주소·계정 값은 출력하지 않았다.
+
+### 대상
+
+- 경로: `D:\project\maemae-moa-claude-worktrees\server\android\app\build\outputs\apk\debug\app-debug.apk`(3,123,139바이트, 파일 시각 11-30 00:32)
+- 직접 계산한 SHA-256: `F710E52381145AA5E6A068E4B9F1B879F3A28FD6E6BB8FA9FD0C4223045336FF`. backend 보고값과 같다.
+- 크기가 dist 0.8.0과 우연히 같아 그 파일도 계산했다: `FFC7639E…34965E4`로 다른 파일이다.
+- 빌드 원본: `work/claude-apk-090` HEAD `730d998`. APK는 `730d998`(시험만 고친 커밋)보다 앞서 만들어졌지만, `064afd5`(버전 올림)부터 `730d998`까지 `android/app/src/main`·`build.gradle.kts`·`settings.gradle.kts` 차이가 0줄이라 앱 내용은 HEAD와 같다.
+
+### 결과
+
+| 점검 | 결과 |
+|---|---|
+| 패키지·버전(aapt2) | `com.maemaemoa.app`, versionName `0.9.0`, versionCode `3`, targetSdk 35(minSdk 26), debuggable(디버그 빌드) |
+| 권한 | dist 0.8.0과 같음(차이 0). 계약 권한 + WorkManager·AndroidX가 병합한 것. READ_EXTERNAL_STORAGE maxSdkVersion 32 |
+| 내보낸 구성 요소 | 시작 화면 `MainActivity`와 `SystemJobService`(BIND_JOB_SERVICE), `DiagnosticsReceiver`·`ProfileInstallReceiver`(DUMP)뿐. 새 `AppSelectionActivity`는 내보내지 않음 |
+| 백업 | allowBackup false, fullBackupContent false, dataExtractionRules 있음 |
+| 서명(apksigner) | 검증 통과(v2 서명). dist 0.8.0도 검증 통과. **서명 인증서 SHA-256이 0.8.0과 같음**(DN: Android Debug) |
+| 업데이트 호환성 | 같은 패키지·같은 서명 인증서이고 versionCode 3 > 0.8.0의 2 → 기존 0.8.0 위에 덮어 설치할 조건을 충족(실기기 미확인) |
+| 기본 서버 주소(참/거짓만) | 승인 설정(`main\android\local.properties`)에 값 있음, 빌드 입력(server worktree `local.properties`)에 값 있음, **둘이 같음**, **APK 안에 그 주소가 있음**(두 파일 기준 모두), APK에 `DEFAULT_SERVER_URL` 상수 이름 있음 |
+| 시험 자료·계정·사진·DB | APK 항목 107개, `res/` 밖의 DB·사진·압축·CSV 0, `assets/` 0. 표지 12개(`SQLite format 3`, `f12-test`, `moa-owner`, 시험 비밀번호 2종, `flowtest`, `MOA_TEST_SERVER`, `F12 합성`, `.demo`, `C:\Users`, `D:\project`, `Screenshot_2026`)가 든 항목 모두 0 |
+| `tests/check_android.py --apk <위 APK>` | 결함 후보 0. 소스(`730d998`, 이 브랜치의 `android/`와 server worktree가 같은 커밋) 점검은 이전과 같은 "확인 필요"(눈으로 볼 곳)뿐이고, APK 안 사설 주소는 주입한 기본 주소라 예상된 것. Git: 커밋되면 안 되는 파일 없음 |
+
+증거 로그(임시 폴더, 주소·계정 값 없음): `%TEMP%\claude\…\scratchpad\apk090\verify-out.txt`, `check-android-out.txt`. 점검 스크립트 `verify-apk.ps1`도 같은 폴더(저장소 밖).
+
+### 확인하지 못한 것
+
+- 실제 폰 설치·0.8.0 위 덮어 설치·실행(하지 않았다).
+- 2회차 Gradle 171개 통과·lint 오류 0은 backend 보고값이다. 직접 돌리지 않았다.
+- `dist/` 복사, SHA-256 게시, GitHub Release 업로드·내려받기 확인(총괄 단계).
+- 기본 주소가 실제 서버에 닿는지(주소 값을 보지 않았다).
