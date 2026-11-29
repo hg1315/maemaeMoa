@@ -59,6 +59,7 @@ class ScreensTest : RoboTestBase() {
 
     @Test
     fun publicHttpIsRefusedBeforeAnyRequest() {
+        grant(Manifest.permission.READ_MEDIA_IMAGES)
         val pair = Robolectric.buildActivity(PairActivity::class.java).setup().get()
         pair.findViewById<EditText>(R.id.server).setText("http://8.8.8.8:8765")
         assertTrue("입력하는 동안 경고가 보인다", pair.visible(R.id.server_hint))
@@ -235,6 +236,8 @@ class ScreensTest : RoboTestBase() {
     @Test
     fun stalledPhotosAreShownWithAWayToRetryNow() {
         connect(FakeMoaServer.closedOrigin())
+        grant(Manifest.permission.READ_MEDIA_IMAGES)
+        pick("M-STOCK")
         val queue = com.maemaemoa.app.core.UploadQueue().apply {
             add(com.maemaemoa.app.core.ScreenshotCandidate(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", PAIRED_AT + 60_000))
             repeat(12) { record(1, com.maemaemoa.app.core.Outcome.RETRY, nowMillis = System.currentTimeMillis()) }
@@ -245,6 +248,20 @@ class ScreensTest : RoboTestBase() {
         settings.findViewById<Button>(R.id.upload_now).performClick()
         assertTrue("기다리던 사진도 바로 올리라는 요청", AppSettings(app).takeRetryNowRequest())
         assertEquals(1, activeWorks("moa-now").size)
+    }
+
+    @Test fun stalledQueueWithoutPhotoAccessExplainsPermissionPause() {
+        connect(FakeMoaServer.closedOrigin())
+        deny(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        val queue = com.maemaemoa.app.core.UploadQueue().apply {
+            add(com.maemaemoa.app.core.ScreenshotCandidate(1, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", PAIRED_AT + 60_000))
+            repeat(12) { record(1, com.maemaemoa.app.core.Outcome.RETRY, nowMillis = System.currentTimeMillis()) }
+        }
+        AppSettings(app).saveQueue(queue)
+        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        assertTrue(settings.text(R.id.queue_status).contains(app.getString(R.string.last_result_paused_photos)))
+        assertFalse(settings.text(R.id.queue_status).contains("서버가 켜져 있는지"))
+        assertEquals(12, AppSettings(app).loadQueue().all().single().attempts)
     }
 
     @Test

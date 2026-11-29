@@ -23,13 +23,13 @@ class DiagnosticsScreenTest : RoboTestBase() {
 
     @Test
     fun freshConnectionShowsWhatIsMissing() {
-        connect("http://192.168.50.248:8780")
+        connect("http://192.168.0.10:8780")
         deny(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.POST_NOTIFICATIONS)
         val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
         idleUntil("진단 글") { diagnostics(settings).isNotEmpty() }
         val lines = diagnostics(settings).lines()
         for (expected in listOf(
-            "서버: http://192.168.50.248:8780 · 기기 이름: 시험 폰",
+            "서버: http://192.168.0.10:8780 · 기기 이름: 시험 폰",
             "연결: 아직 확인한 적 없음",
             "사진 권한: 없음",
             "알림 권한: 꺼짐",
@@ -44,7 +44,7 @@ class DiagnosticsScreenTest : RoboTestBase() {
         )) {
             assertTrue("없음: $expected\n---\n${lines.joinToString("\n")}", lines.contains(expected))
         }
-        assertTrue(lines.any { it.startsWith("앱 0.7.0 · Android ") })
+        assertTrue(lines.any { it.startsWith("앱 0.8.0 · Android ") })
     }
 
     @Test
