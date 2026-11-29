@@ -27,7 +27,7 @@ assert(edgePath && typeof WebSocket === 'function', 'Edge와 Node 내장 WebSock
 const dataDir = mkdtempSync(join(tmpdir(), 'moa-f15-data-'));
 const profile = mkdtempSync(join(tmpdir(), 'moa-f15-edge-'));
 const output = mkdtempSync(join(tmpdir(), 'moa-f15-results-'));
-const report = { spec: 'docs/tasks/F15-calendar-swipe.md 1~7', base: BASE, width: WIDTH, checks: [], console: [], notes: [], output };
+const report = { spec: 'docs/tasks/F15-calendar-swipe.md 1~7', base: BASE, width: WIDTH, checks: [], console: [], foreign_console: [], notes: [], output };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(action, message, timeout = 9000) {
   const end = performance.now() + timeout;
@@ -192,14 +192,28 @@ try {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((ok, fail) => { ws.addEventListener('open', ok, { once: true }); ws.addEventListener('error', fail, { once: true }); });
   cdp = new CDP(ws);
-  for (const d of ['Page', 'Runtime', 'Network', 'Log']) await cdp.send(`${d}.enable`);
+  for (const d of ['Page', 'Runtime', 'Network', 'Log', 'Debugger']) await cdp.send(`${d}.enable`);
   await cdp.send('Network.setBypassServiceWorker', { bypass: true });
   await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Seoul' });
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 2, mobile: true });
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   cdp.on('Runtime.exceptionThrown', (p) => collectConsole && report.console.push(`예외: ${p.exceptionDetails?.exception?.description?.slice(0, 160) || p.exceptionDetails?.text}`));
   cdp.on('Runtime.consoleAPICalled', (p) => collectConsole && ['error', 'assert'].includes(p.type) && report.console.push(`console.${p.type}: ${String(p.args?.[0]?.value ?? p.args?.[0]?.description ?? '').slice(0, 160)}`));
-  cdp.on('Log.entryAdded', ({ entry }) => collectConsole && entry.level === 'error' && report.console.push(`로그(${entry.source}): ${entry.text.slice(0, 120)} @${entry.url || ''} ${JSON.stringify(entry.stackTrace?.callFrames?.[0] || null)}`));
+  cdp.on('Log.entryAdded', async ({ entry }) => {
+    if (!collectConsole || entry.level !== 'error') return;
+    const frame = entry.stackTrace?.callFrames?.[0];
+    const url = entry.url || frame?.url || '';
+    // 앱 출처의 파일이 아닌 스크립트(URL 없음 등)는 원문 앞부분을 남겨 출처를 가린다. 앱 오류로 세지 않는다.
+    if (!url.startsWith(BASE)) {
+      let head = '';
+      if (frame?.scriptId) head = await cdp.send('Debugger.getScriptSource', { scriptId: frame.scriptId }).then((s) => s.scriptSource.split('\n').slice(Math.max(0, frame.lineNumber - 1), frame.lineNumber + 1).join(' ').slice(0, 200)).catch(() => '');
+      const key = `${entry.source}|${frame?.scriptId}|${frame?.lineNumber}`;
+      const seen = report.foreign_console.find((x) => x.key === key);
+      if (seen) seen.count++; else report.foreign_console.push({ key, text: entry.text.slice(0, 100), url, line: frame?.lineNumber, source_head: head, count: 1 });
+      return;
+    }
+    report.console.push(`로그(${entry.source}): ${entry.text.slice(0, 120)} @${url}`);
+  });
   // 포인터 종류 기록(시험 장치가 실제로 touch 포인터를 만드는지 확인용)
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__f15=[];for(const t of ['pointerdown','pointerup','pointercancel','click'])
     window.addEventListener(t,e=>{window.__f15&&window.__f15.push({t:e.type,pt:e.pointerType||'',trusted:e.isTrusted,inert:document.querySelectorAll('[inert]').length,
@@ -411,6 +425,60 @@ try {
     const r = await rowEnds('day'); await swipe(r.left.x, r.y, r.right.x, r.y); await settle();
     const sw = await state(); assert.deepEqual(sw, btn, '사진/업로드일에서 밀기와 단추 결과가 다름');
     report.notes.push(`사진·업로드일 월 보기 주소: ${sw.hash}`);
+  });
+  await check('가로로 밀다 세로로 꺾어도 화면이 깨지지 않음(그 뒤 단추·밀기·탭 정상)', async () => {
+    await reset(); const r = await rowEnds('day'); const rest = await cdp.eval(`document.querySelectorAll('[inert]').length`);
+    const before = await state();
+    const tf0 = await cdp.eval(`(()=>{const out=[];const c=[...document.querySelectorAll('button,[role=gridcell]')].find(e=>/일/.test(e.getAttribute('aria-label')||''));let e=c;while(e&&e!==document.body){out.push(getComputedStyle(e).transform+'|'+getComputedStyle(e).opacity);e=e.parentElement;}return out;})()`);
+    // 가로 80px 뒤 세로 160px로 꺾기(최종 비율은 세로 위주) → 단계는 그대로여야 한다.
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 120, y: r.y, id: 1 }] });
+    for (let i = 1; i <= 4; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 120 + 20 * i, y: r.y, id: 1 }] });
+    for (let i = 1; i <= 8; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 200, y: r.y - 20 * i, id: 1 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await settle(); await cdp.eval('window.scrollTo(0,0)'); await settle();
+    const after = await state();
+    assert.equal(unitOf(after), unitOf(before), '꺾인 밀기로 단계가 바뀜');
+    assert.equal(after.hash, before.hash, '꺾인 밀기로 주소가 바뀜');
+    assert.equal(await selectedDay(), `${ym[0]}-${ym[1]}-10`, '꺾인 밀기로 고른 날이 바뀜');
+    assert.equal(await cdp.eval(`document.querySelectorAll('[inert]').length`), rest, 'inert가 남음(판 조작 불가 상태)');
+    assert(after.overflow <= 0, `가로 넘침 ${after.overflow}px`);
+    const tfJS = `(()=>{const out=[];const c=[...document.querySelectorAll('button,[role=gridcell]')].find(e=>/일/.test(e.getAttribute('aria-label')||''));let e=c;while(e&&e!==document.body){out.push(getComputedStyle(e).transform+'|'+getComputedStyle(e).opacity);e=e.parentElement;}return out;})()`;
+    assert.deepEqual(await cdp.eval(tfJS), tf0, '조작 뒤 판의 변형·투명도가 조작 전과 다름(전환 잔상)');
+    // 가로 150px 뒤 살짝(30px) 세로로 꺾기 → 가로 위주라 밀기로 인정되어도 화면은 정상이어야 한다.
+    await swipe(120, r.y, 270, r.y - 30); await settle(); await cdp.eval('window.scrollTo(0,0)'); await settle();
+    const bent = unitOf(await state()); report.notes.push(`가로150·세로30 꺾기 뒤 단계: ${bent}`);
+    assert(['일', '월'].includes(bent));
+    if (bent === '월') await pressUnit('일');
+    const r2 = await rowEnds('day'); await swipe(r2.left.x, r2.y, r2.right.x, r2.y); await settle();
+    assert.equal(unitOf(await state()), '월', '꺾인 밀기 뒤 정상 밀기가 동작하지 않음');
+    await pause(400); const m = (await cells('month')).find((c) => !c.sel); await tap(m); await settle();
+    assert.equal(unitOf(await state()), '일', '꺾인 밀기 뒤 탭이 동작하지 않음');
+  });
+  await check('판 위에서 시작한 세로 밀기로 페이지가 세로 스크롤됨(단계 그대로)', async () => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 560, deviceScaleFactor: 2, mobile: true });
+    try {
+      await reset(); const before = await state();
+      const can = await cdp.eval('document.scrollingElement.scrollHeight - window.innerHeight');
+      assert(can > 150, `시험 준비: 스크롤할 길이 부족(${can}px)`);
+      const r = await rowEnds('day');
+      const y0 = await cdp.eval('window.scrollY');
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: WIDTH / 2, y: r.y, id: 1 }] });
+      for (let i = 1; i <= 10; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: WIDTH / 2 + (i % 2), y: r.y - 15 * i, id: 1 }] });
+      await pause(200);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await settle();
+      const y1 = await cdp.eval('window.scrollY');
+      report.notes.push(`판 위 세로 밀기 스크롤: ${y0} → ${y1}px (손가락 150px 이동)`);
+      assert(y1 - y0 >= 100, `판 위 세로 밀기로 스크롤되지 않음(${y0}→${y1})`);
+      const after = await state(); assert.equal(unitOf(after), unitOf(before), '세로 밀기로 단계가 바뀜'); assert.equal(after.hash, before.hash);
+      // 대조: 판 밖(단추 줄)에서 시작한 같은 세로 밀기도 스크롤됨
+      await cdp.eval('window.scrollTo(0,0)'); await settle();
+      const btn = await controlCenter('일');
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: btn.x, y: btn.y + 200 > 540 ? btn.y : btn.y, id: 1 }] });
+      for (let i = 1; i <= 10; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: btn.x, y: btn.y - 15 * i, id: 1 }] });
+      await pause(200); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await settle();
+      report.notes.push(`대조(단추 줄 세로 밀기) 스크롤: 0 → ${await cdp.eval('window.scrollY')}px`);
+    } finally { await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 2, mobile: true }); }
   });
   await check('390px 폭 가로 넘침 없음(일·월·년)', async () => {
     await reset();
