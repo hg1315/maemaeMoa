@@ -1,6 +1,6 @@
 // F9 독립 UI 회귀 검사 + F10 인식 칩의 거래 입력 계약(101acac).
 // 2D9yeT는 이전 F9 버전의 실행 결과다. F10으로 바꾼 칩 검사는 아직 실행하지 않았다.
-// 실행(별도 승인 후): node tests/check_instrument_entry.mjs <seeded-assets.json>
+// 실행(별도 승인 후): node tests/check_instrument_entry.mjs <seeded-assets.json> [--f10|--f10-only]
 // backend가 계정/합성 fixture/8774 서버를 준비한다. 이 파일은 setup·seed를 하지 않는다.
 // fixture-preflight는 초기값을 엄격히 검사한다. 재실행 전에는 새 fixture 또는 승인된 합성
 // user-metadata의 instruments 초기 복원이 필요하다. 이전 실행의 저장을 무변경으로 오인하지 않는다.
@@ -12,9 +12,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve, relative, isAbsolute } from 'node:path';
 
 const BASE = 'http://127.0.0.1:8774';
+const f10Only = process.argv.slice(3).includes('--f10-only');
 const fixturePath = process.argv[2];
 if (!fixturePath || fixturePath.startsWith('--')) {
-  console.error('사용법: node tests/check_instrument_entry.mjs <seeded-assets.json>');
+  console.error('사용법: node tests/check_instrument_entry.mjs <seeded-assets.json> [--f10|--f10-only]');
   process.exit(2);
 }
 const fixtures = JSON.parse(readFileSync(resolve(fixturePath), 'utf8'));
@@ -29,6 +30,9 @@ const fixture = (name) => {
   return item;
 };
 for (const name of ['ocr-two', 'ocr-none', 'ocr-failed', 'user-metadata']) fixture(name);
+if (f10Only || process.argv.slice(3).includes('--f10')) {
+  for (const name of ['trade-one', 'trade-many']) fixture(name);
+}
 const edgePath = [
   process.env.MOA_TEST_EDGE,
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
@@ -105,6 +109,7 @@ class CDP {
 
 let edge, cdp, exited = false, nativeAccept = false, mutationMode = 'normal';
 let permittedAsset = null;
+let tradeReadFault = null;
 const mutations = [], held = [], violations = [];
 const label = (node) => node.name?.value || '';
 const norm = (name) => name.normalize('NFC').toLowerCase().replace(/\s/gu, '');
@@ -335,6 +340,14 @@ try {
     if (url.origin !== BASE) {
       violations.push('시험 출처 밖 요청'); await cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }); return;
     }
+    if (tradeReadFault && request.method === 'GET' && url.pathname === '/api/trades' &&
+        url.searchParams.get('asset_id') === tradeReadFault.assetId) {
+      tradeReadFault.hits += 1;
+      await cdp.send('Fetch.fulfillRequest', { requestId, responseCode: 500,
+        responseHeaders: [{ name: 'Content-Type', value: 'application/json; charset=utf-8' }],
+        body: Buffer.from(JSON.stringify({ detail: 'F10 합성 거래 조회 실패입니다. 다시 시도해 주세요.' })).toString('base64') });
+      return;
+    }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
       let body;
       try { body = JSON.parse(request.postData || 'null'); } catch { /* 아래에서 거절한다. */ }
@@ -359,11 +372,13 @@ try {
       const asset = await api(`/api/assets/${f.asset_id}`);
       assert.equal(asset.analysis.state, f.expected.state);
       sameNames(asset.instruments, f.expected.instruments);
+      if (f.expected.dates) assert.deepEqual(asset.dates, f.expected.dates);
       if (f.expected.note !== undefined) assert.equal(asset.note, f.expected.note);
       if (f.expected.tags) assert.deepEqual(asset.tags, f.expected.tags);
     }
   });
 
+  if (!f10Only) {
   for (const kind of ['detail', 'expanded', 'review']) await check(`core-${kind}`, async () => {
     const f = fixture('user-metadata'); permittedAsset = f.asset_id;
     const before = await snapshot(f.asset_id);
@@ -480,6 +495,25 @@ try {
     await context(f, 'detail'); await openEditor(); await addName('F9인식실패직접입력'); await closeEditor();
     assert.deepEqual(await snapshot(f.asset_id), before); assert.equal(mutations.length, count);
   });
+  }
+
+  if (f10Only || process.argv.slice(3).includes('--f10')) {
+    const { runF10Experience } = await import('./check_experience.mjs');
+    await runF10Experience({ cdp, find, press, type, key, api, navigate, until, fixture, fixtures,
+      editor, openEditor, closeEditor, snapshot, mutations, report, check,
+      withTradeReadFailure: async (assetId, action) => {
+        tradeReadFault = { assetId, hits: 0 };
+        try {
+          await action();
+          assert(tradeReadFault.hits > 0, '준비 부족: 지정 사진의 거래 조회 요청을 합성 실패로 재현하지 못했습니다.');
+        } finally { tradeReadFault = null; }
+      },
+      screenshot: async (name) => {
+        const png = await cdp.send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(output, `${name}.png`), Buffer.from(png.data, 'base64'));
+      },
+    });
+  }
 
   report.manual.push('기존 메타폼의 태그 초안 및 다른 폼에서 편집 중인 종목 초안의 보존/공유');
   report.manual.push('항목 제거, OCR 미완료 상태에서 진입·결과 갱신과 미저장 편집 경합');
