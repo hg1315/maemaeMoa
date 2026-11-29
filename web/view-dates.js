@@ -223,9 +223,12 @@ export async function renderDates(container, route, ctx) {
   let swipe = null;
   let swipedAt = 0;
   stage.el.addEventListener('pointerdown', (event) => {
+    swipedAt = 0; // 새 누름이 시작되면 이전 밀기의 칸 누름 막기를 푼다
     if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
-    if (swipe) {
-      swipe.dead = true;
+    // 첫 손가락(isPrimary)이 아니면 두 손가락 이상이다. 그 동작은 버린다.
+    // 첫 손가락이면 이전 동작의 손 뗌을 놓쳤어도 새로 시작한다.
+    if (!event.isPrimary) {
+      if (swipe) swipe.dead = true;
       return;
     }
     const nearEdge = event.clientX < EDGE || event.clientX > window.innerWidth - EDGE;
@@ -246,7 +249,8 @@ export async function renderDates(container, route, ctx) {
   });
   stage.el.addEventListener('pointercancel', () => { swipe = null; });
   stage.el.addEventListener('click', (event) => {
-    if (Date.now() - swipedAt > 400) return;
+    if (!swipedAt || Date.now() - swipedAt > 600) return;
+    swipedAt = 0;
     event.preventDefault();
     event.stopPropagation();
   }, true);
