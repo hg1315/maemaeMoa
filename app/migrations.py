@@ -9,17 +9,74 @@ from .metadata import name_key
 
 
 def upgrade(connection: sqlite3.Connection, version: int) -> None:
-    if version >= 1:
-        # 1판은 대소문자만 무시했다. 이제 공백도 무시하므로 키를 다시 만들고 겹치는 이름을 합친다.
-        changed = _rekey(connection, "instruments", "asset_instruments", "instrument_id")
-        changed |= _rekey(connection, "tags", "asset_tags", "tag_id")
-        for seq in sorted(changed):
-            library.refresh_search(connection, seq)
-    # 1판에서 올라온 사진은 아직 인식하지 않았다. 대기열에 넣는다(인식을 쓸 수 없으면 시작할 때 skipped로 바뀐다).
-    connection.execute(
-        "INSERT INTO asset_analysis (asset_seq, state, queued_seq) "
-        "SELECT seq, 'pending', seq FROM assets WHERE seq NOT IN (SELECT asset_seq FROM asset_analysis)"
-    )
+    """version판을 지금 판으로 올린다. 판마다 한 번만 돈다(이미 지난 단계는 다시 하지 않는다).
+    database.prepare가 외래키를 끈 쓰기 트랜잭션 안에서 부르고, 끝나면 외래키 무결성을 검사한다."""
+    if version < 2:
+        if version >= 1:
+            # 1판은 대소문자만 무시했다. 이제 공백도 무시하므로 키를 다시 만들고 겹치는 이름을 합친다.
+            changed = _rekey(connection, "instruments", "asset_instruments", "instrument_id")
+            changed |= _rekey(connection, "tags", "asset_tags", "tag_id")
+            for seq in sorted(changed):
+                library.refresh_search(connection, seq)
+        # 1판에서 올라온 사진은 아직 인식하지 않았다. 대기열에 넣는다(인식을 쓸 수 없으면 시작할 때 skipped로 바뀐다).
+        connection.execute(
+            "INSERT INTO asset_analysis (asset_seq, state, queued_seq) "
+            "SELECT seq, 'pending', seq FROM assets WHERE seq NOT IN (SELECT asset_seq FROM asset_analysis)"
+        )
+    if version < 3:
+        _multi_admin(connection)
+
+
+def _multi_admin(connection: sqlite3.Connection) -> None:
+    """3판(계약 F13): 관리자 여럿.
+
+    - users: 'id = 1' 제약을 없애고 사용자명이 겹치지 않게 한다. 기존 행의 id·표기·비밀번호 해시·만든 시각은 그대로 옮긴다.
+    - devices: 연결한 관리자(user_id)를 붙인다. 2판의 기기는 모두 그때의 유일한 계정(소유자)의 것이다.
+    SQLite는 제약을 바꾸는 ALTER가 없어 새 표를 만들어 옮긴 뒤 이름을 바꾼다(SQLite 문서의 순서: 새 표 → 복사 →
+    옛 표 지우기 → 새 표 이름 바꾸기). 외래키가 꺼져 있어 옛 표를 지울 때 세션·올린 곳 기록이 지워지지 않고,
+    이름을 바꾼 뒤 그 행들이 새 표를 가리킨다. 이미 3판 모양인 표(새 DB)는 건드리지 않는다."""
+    users_sql = _table_sql(connection, "users")
+    if "CHECK" in users_sql.upper() or "UNIQUE" not in users_sql.upper():
+        connection.execute(
+            "CREATE TABLE users_v3 (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, "
+            "password_hash TEXT NOT NULL, created_at TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO users_v3 (id, username, password_hash, created_at) "
+            "SELECT id, username, password_hash, created_at FROM users ORDER BY id"
+        )
+        connection.execute("DROP TABLE users")
+        connection.execute("ALTER TABLE users_v3 RENAME TO users")
+
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(devices)")}
+    if "user_id" not in columns:
+        owner = connection.execute("SELECT id FROM users ORDER BY id LIMIT 1").fetchone()
+        has_devices = connection.execute("SELECT 1 FROM devices LIMIT 1").fetchone() is not None
+        if has_devices and owner is None:
+            # 계정 없이 기기만 있는 DB는 정상적으로 생길 수 없다. 기기를 지우지 않고 판 올리기를 멈춘다.
+            raise MigrationError("연결된 기기가 있는데 계정이 없어 기기의 주인을 정할 수 없습니다.")
+        connection.execute(
+            "CREATE TABLE devices_v3 (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
+            "name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, last_used_at TEXT)"
+        )
+        if has_devices:
+            connection.execute(
+                "INSERT INTO devices_v3 (id, user_id, name, token_hash, created_at, last_used_at) "
+                "SELECT id, ?, name, token_hash, created_at, last_used_at FROM devices ORDER BY rowid",
+                (owner[0],),
+            )
+        connection.execute("DROP TABLE devices")
+        connection.execute("ALTER TABLE devices_v3 RENAME TO devices")
+    connection.execute("CREATE INDEX IF NOT EXISTS devices_by_user ON devices (user_id)")
+
+
+def _table_sql(connection: sqlite3.Connection, name: str) -> str:
+    row = connection.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()
+    return row[0] if row and row[0] else ""
+
+
+class MigrationError(Exception):
+    """판을 올릴 수 없는 DB. 트랜잭션을 되돌려 원래 DB를 그대로 둔다."""
 
 
 def _rekey(connection: sqlite3.Connection, table: str, link: str, column: str) -> set[int]:

@@ -10,9 +10,11 @@ from pathlib import Path
 from . import migrations
 
 SCHEMA = """
+-- 3판: 관리자 여럿(계약 F13). 모두 같은 자료 공간을 같은 권한으로 관리한다. 첫 계정은 id 1(처음 설정),
+-- 추가 관리자는 로컬 도구(tools/admin_user.py)로만 만든다. 2판까지는 id = 1 한 명이었다(migrations.py가 옮긴다).
 CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    username TEXT NOT NULL,
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
@@ -138,9 +140,11 @@ CREATE TABLE IF NOT EXISTS issue_attachments (
 );
 CREATE INDEX IF NOT EXISTS issue_attachments_by_issue ON issue_attachments (issue_id, created_at);
 
--- 기기 연결(안드로이드 앱). 토큰은 해시만 저장한다. 비밀번호를 바꾸면 행을 모두 지운다.
+-- 기기 연결(안드로이드 앱). 토큰은 해시만 저장한다. 기기는 연결한 관리자의 것이고(user_id),
+-- 그 관리자가 비밀번호를 바꾸면 그 관리자의 기기만 지운다. user_id 색인은 migrations.py가 만든다(2판 표에는 열이 없다).
 CREATE TABLE IF NOT EXISTS devices (
     id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     token_hash TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL,
@@ -158,7 +162,48 @@ CREATE TABLE IF NOT EXISTS asset_origins (
 CREATE INDEX IF NOT EXISTS asset_origins_by_device ON asset_origins (device_id);
 """
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+DATABASE_NAME = "moa.sqlite3"
+
+
+MigrationError = migrations.MigrationError
+
+
+def _statements(script: str) -> list[str]:
+    """스키마를 문장으로 나눈다. executescript는 열린 트랜잭션을 먼저 커밋하므로 쓰지 않는다."""
+    statements, buffer = [], ""
+    for line in script.splitlines(keepends=True):
+        buffer += line
+        if sqlite3.complete_statement(buffer):
+            statements.append(buffer.strip())
+            buffer = ""
+    leftover = [part for part in buffer.splitlines() if part.strip() and not part.strip().startswith("--")]
+    if leftover:
+        raise ValueError("스키마 끝에 끝나지 않은 문장이 있습니다.")
+    return statements
+
+
+_SCHEMA_STATEMENTS = _statements(SCHEMA)
+
+
+def prepare(connection: sqlite3.Connection) -> bool:
+    """열려 있는 쓰기 트랜잭션 안에서 스키마를 만들고 판을 올린다. 판을 올렸으면 True.
+
+    호출하는 쪽이 외래키를 끄고(PRAGMA foreign_keys = OFF, 트랜잭션 밖에서) BEGIN IMMEDIATE를 연 뒤 부르고,
+    성공하면 COMMIT, 실패하면 ROLLBACK한다. 표를 다시 만드는 판 올리기(3판의 users·devices)가 연결된 세션·기기
+    행을 지우지 않게 외래키를 끄고, 끝에 외래키 무결성을 검사해 어긋나면 MigrationError로 되돌리게 한다.
+    서버 시작(Database.initialize)과 로컬 관리자 도구(tools/admin_user.py)가 같은 함수를 쓴다."""
+    for statement in _SCHEMA_STATEMENTS:
+        connection.execute(statement)
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if version >= SCHEMA_VERSION:
+        return False
+    migrations.upgrade(connection, version)
+    problems = connection.execute("PRAGMA foreign_key_check").fetchall()
+    if problems:
+        raise MigrationError(f"판 올리기 뒤 맞지 않는 외래키가 {len(problems)}개 있습니다.")
+    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    return True
 
 
 class Database:
@@ -173,18 +218,14 @@ class Database:
         return connection
 
     def initialize(self) -> None:
+        """스키마를 만들고 판을 올린다. 한 트랜잭션이라 중간에 실패하면 원래 DB 그대로다.
+        같은 폴더를 다른 앱이 먼저 올렸을 수 있으므로 판은 쓰기 잠금 안에서 확인한다(prepare)."""
         with closing(self._open()) as connection:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            connection.executescript(SCHEMA)
-            if version >= SCHEMA_VERSION:
-                return
+            # 외래키 설정은 트랜잭션 밖에서만 바뀐다. 이 연결은 초기화에만 쓰고 닫는다.
+            connection.execute("PRAGMA foreign_keys = OFF")
             connection.execute("BEGIN IMMEDIATE")
             try:
-                # 같은 폴더를 다른 앱이 먼저 올렸을 수 있으므로 잠금 안에서 다시 확인한다.
-                version = connection.execute("PRAGMA user_version").fetchone()[0]
-                if version < SCHEMA_VERSION:
-                    migrations.upgrade(connection, version)
-                    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                prepare(connection)
                 connection.execute("COMMIT")
             except BaseException:
                 if connection.in_transaction:
