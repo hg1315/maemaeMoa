@@ -23,13 +23,13 @@ class FakeMediaStore : ContentProvider() {
     override fun onCreate(): Boolean {
         db = SQLiteDatabase.create(null)
         db.execSQL(
-            "CREATE TABLE images (_id INTEGER PRIMARY KEY, _display_name TEXT, date_added INTEGER, relative_path TEXT, _data TEXT, mime_type TEXT)",
+            "CREATE TABLE images (_id INTEGER PRIMARY KEY, _display_name TEXT, date_added INTEGER, datetaken INTEGER, relative_path TEXT, _data TEXT, mime_type TEXT)",
         )
         return true
     }
 
     /** 사진 한 장을 넣는다. addedSeconds는 MediaStore처럼 초 단위. */
-    fun add(id: Long, name: String, relativePath: String, addedSeconds: Long, bytes: ByteArray, folder: File) {
+    fun add(id: Long, name: String, relativePath: String, addedSeconds: Long, bytes: ByteArray, folder: File, takenMillis: Long? = null) {
         val file = File(folder, "media-$id-${name.hashCode()}").apply { writeBytes(bytes) }
         files[id] = file
         val mime = if (name.lowercase().endsWith(".png")) "image/png" else "image/jpeg"
@@ -40,6 +40,7 @@ class FakeMediaStore : ContentProvider() {
                 put("_id", id)
                 put("_display_name", name)
                 put("date_added", addedSeconds)
+                if (takenMillis != null) put("datetaken", takenMillis) else putNull("datetaken")
                 put("relative_path", relativePath)
                 put("_data", "/storage/emulated/0/$relativePath$name")
                 put("mime_type", mime)

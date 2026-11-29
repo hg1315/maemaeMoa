@@ -74,7 +74,8 @@ object MediaScanner {
     private fun query(context: Context, selection: String, args: Array<String>, order: String, limit: Int): List<ScreenshotCandidate> {
         val scoped = Build.VERSION.SDK_INT >= 29
         val pathColumn = pathColumn()
-        val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_ADDED, pathColumn)
+        val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.DATE_ADDED, MediaStore.Images.ImageColumns.DATE_TAKEN, pathColumn)
         val root = if (scoped) "" else legacyRoot()
         val result = ArrayList<ScreenshotCandidate>()
         try {
@@ -82,6 +83,7 @@ object MediaScanner {
                 val id = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                 val name = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                 val added = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+                val taken = cursor.getColumnIndex(MediaStore.Images.ImageColumns.DATE_TAKEN)
                 val path = cursor.getColumnIndexOrThrow(pathColumn)
                 // 한 쪽을 다 채울 때까지 읽는다. 이름·경로가 빈 행도 자리는 넘겨야 하므로 건너뛰되 센다.
                 var read = 0
@@ -89,7 +91,9 @@ object MediaScanner {
                     read++
                     val rawPath = cursor.getString(path) ?: ""
                     val relative = if (scoped) rawPath else MediaPaths.relativeFromAbsolute(rawPath, root)
-                    result.add(ScreenshotCandidate(cursor.getLong(id), cursor.getString(name) ?: "", relative, cursor.getLong(added) * 1000))
+                    val dateTaken = if (taken >= 0 && !cursor.isNull(taken)) cursor.getLong(taken) else null
+                    result.add(ScreenshotCandidate(cursor.getLong(id), cursor.getString(name) ?: "", relative,
+                        cursor.getLong(added) * 1000, dateTaken))
                 }
             }
         } catch (_: SecurityException) {

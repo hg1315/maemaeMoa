@@ -109,10 +109,28 @@ class UploadPolicyTest {
     }
 
     @Test
-    fun originCarriesAppTimeAndFolder() {
+    fun originUsesDateTakenInsteadOfTheDifferentFilenameDate() {
         val seoul = ZoneId.of("Asia/Seoul")
-        val origin = UploadPolicy.origin(shot("Screenshot_20261128_021500_M-STOCK.jpg"), seoul)
-        assertEquals(mapOf("app" to "M-STOCK", "captured_at" to "2026-11-28T02:15:00+09:00", "path" to "DCIM/Screenshots"), origin)
+        val taken = LocalDateTime.of(2026, 11, 27, 9, 30, 5).atZone(seoul).toInstant().toEpochMilli()
+        val candidate = shot("Screenshot_20261128_021500_M-STOCK.jpg").copy(dateTakenMillis = taken)
+        val origin = UploadPolicy.origin(candidate, seoul)
+        assertEquals(mapOf("app" to "M-STOCK", "captured_at" to "2026-11-27T09:30:05+09:00", "path" to "DCIM/Screenshots"), origin)
+        assertEquals(origin["captured_at"], UploadPolicy.origin(candidate.copy(displayName = "Screenshot_20200101_000000_M-STOCK.jpg"), seoul)["captured_at"])
+    }
+
+    @Test fun missingOrInvalidDateTakenFallsBackToDateAddedDespiteFilenameDate() {
+        val zone = ZoneId.of("Asia/Seoul")
+        val added = LocalDateTime.of(2026, 11, 27, 9, 30, 5).atZone(zone).toInstant().toEpochMilli()
+        for (taken in listOf(null, 0L, -1L, Long.MAX_VALUE)) {
+            val candidate = shot("Screenshot_20261128_021500_M-STOCK.jpg", added = added).copy(dateTakenMillis = taken)
+            assertEquals("2026-11-27T09:30:05+09:00", UploadPolicy.origin(candidate, zone)["captured_at"])
+        }
+    }
+
+    @Test fun unknownMetadataDoesNotInventDateFromFilenameOrCurrentTime() {
+        val candidate = shot("Screenshot_20261128_021500_M-STOCK.jpg", added = 0)
+        assertFalse(UploadPolicy.origin(candidate, ZoneId.of("Asia/Seoul")).containsKey("captured_at"))
+        assertTrue(UploadPolicy.shouldUpload(candidate.copy(dateAddedMillis = paired + 1000), settings))
     }
 
     @Test

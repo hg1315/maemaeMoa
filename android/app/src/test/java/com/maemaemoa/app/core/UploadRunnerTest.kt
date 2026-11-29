@@ -126,7 +126,8 @@ class UploadRunnerTest {
     fun uploadSendsOriginAndWaitsForRecognition() {
         val server = FakeServer()
         val events = Events()
-        val queue = UploadQueue().apply { add(shot(7)) }
+        val taken = java.time.Instant.parse("2026-11-27T17:15:07Z").toEpochMilli()
+        val queue = UploadQueue().apply { add(shot(7).copy(dateTakenMillis = taken)) }
         var saves = 0
         val report = runner(server, FakeGallery(), events).uploadDue(queue, { false }) { saves++ }
         assertEquals(UploadReport(uploaded = 1), report)

@@ -17,6 +17,7 @@ data class QueueItem(
     val warned: Boolean = false,
     /** 사용자가 "지난 스샷도 올리기"로 시각 제한만 명시적으로 해제했다. */
     val includeOlder: Boolean = false,
+    val dateTakenMillis: Long? = null,
 ) {
     enum class State {
         /** 아직 올리지 않았다(실패했으면 nextAttemptAt 뒤에 다시). 네트워크·서버 문제로는 버리지 않는다. */
@@ -43,7 +44,8 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
     /** 새로 넣었으면 true. 이미 대기 중이거나 예전에 처리한 사진이면 false. */
     fun add(candidate: ScreenshotCandidate, includeOlder: Boolean = false): Boolean {
         if (hasSeen(candidate.mediaId)) return false
-        items[candidate.mediaId] = QueueItem(candidate.mediaId, candidate.displayName, candidate.relativePath, candidate.dateAddedMillis, includeOlder = includeOlder)
+        items[candidate.mediaId] = QueueItem(candidate.mediaId, candidate.displayName, candidate.relativePath,
+            candidate.dateAddedMillis, includeOlder = includeOlder, dateTakenMillis = candidate.dateTakenMillis)
         return true
     }
 
@@ -125,6 +127,7 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
                     "state" to it.state.name, "attempts" to it.attempts, "next" to it.nextAttemptAtMillis,
                     "asset_id" to it.assetId, "uploaded" to it.uploadedAtMillis, "warned" to it.warned,
                     "include_older" to it.includeOlder,
+                    "taken" to it.dateTakenMillis,
                 )
             },
             "seen" to seen.toList(),
@@ -153,6 +156,7 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
                         uploadedAtMillis = item.long("uploaded") ?: 0,
                         warned = item["warned"] == true,
                         includeOlder = item["include_older"] == true,
+                        dateTakenMillis = item.long("taken"),
                     )
                 }
                 val seen = root.list("seen").mapNotNull { (it as? Number)?.toLong() }.toSet()
