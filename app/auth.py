@@ -1,4 +1,8 @@
-"""단일 소유자 계정과 세션."""
+"""관리자 계정과 세션.
+
+관리자는 여럿일 수 있고(계약 F13) 모두 같은 자료 공간을 같은 권한으로 관리한다. 첫 계정은 처음 설정(`setup`)으로,
+추가 관리자는 로컬 도구 `tools/admin_user.py`로만 만든다(공개 가입·계정 추가 API는 없다). 세션과 기기는 그것을 연
+관리자의 것이라, 비밀번호를 바꾸면 그 관리자의 다른 세션·기기만 끊는다."""
 
 from __future__ import annotations
 
@@ -24,6 +28,8 @@ from .security import (
 
 USERNAME_MIN, USERNAME_MAX = 2, 40
 PASSWORD_MIN, PASSWORD_MAX = 10, 200
+# 신뢰하는 로컬 운영자가 tools/admin_user.py --allow-short-password로 명시할 때만. 처음 설정·비밀번호 변경은 그대로 10자부터.
+SHORT_PASSWORD_MIN = 6
 _MAX_TOKEN_LENGTH = 256
 
 LOGIN_FAILED = "사용자명 또는 비밀번호가 올바르지 않습니다."
@@ -35,6 +41,35 @@ TOO_MANY_ATTEMPTS = "로그인 시도가 너무 많습니다. 잠시 후 다시 
 class Session:
     username: str
     token_hash: str
+    user_id: int
+
+
+def normalize_username(value: str) -> str:
+    """저장·로그인에 쓰는 사용자명 표기(NFC, 앞뒤 공백 제거). 로그인은 이 표기가 정확히 같아야 한다."""
+    return unicodedata.normalize("NFC", value).strip()
+
+
+def username_key(value: str) -> str:
+    """관리자를 추가할 때 같은 사용자명인지 보는 키. 대소문자·전각 차이만 다른 이름은 같은 이름으로 보고 거절한다
+    (로그인 화면에서 헷갈리는 두 계정을 만들지 않는다). 로그인 자체는 normalize_username이 정확히 같아야 한다."""
+    return unicodedata.normalize("NFKC", normalize_username(value)).casefold()
+
+
+def check_username(username: str) -> None:
+    """처음 설정과 관리자 추가에 같은 규칙(정규화한 뒤 길이)."""
+    if not is_storable(username):
+        raise invalid("사용자명에 쓸 수 없는 문자가 들어 있습니다.")
+    if not USERNAME_MIN <= len(username) <= USERNAME_MAX:
+        raise invalid(f"사용자명은 {USERNAME_MIN}~{USERNAME_MAX}자로 입력해 주세요.")
+
+
+def check_admin_password(password: str, allow_short: bool = False) -> None:
+    """관리자 추가의 비밀번호 규칙. 기본은 처음 설정과 같은 10~200자, allow_short일 때만 6~200자."""
+    if not is_storable(password):
+        raise invalid("비밀번호에 쓸 수 없는 문자가 들어 있습니다.")
+    low = SHORT_PASSWORD_MIN if allow_short else PASSWORD_MIN
+    if not low <= len(password) <= PASSWORD_MAX:
+        raise invalid(f"비밀번호는 {low}~{PASSWORD_MAX}자로 입력해 주세요.")
 
 
 def _credentials(payload: Any) -> tuple[str, str]:
@@ -45,11 +80,11 @@ def _credentials(payload: Any) -> tuple[str, str]:
         raise invalid("사용자명과 비밀번호를 모두 입력해 주세요.")
     if not is_storable(username) or not is_storable(password):
         raise invalid("사용자명이나 비밀번호에 쓸 수 없는 문자가 들어 있습니다.")
-    return unicodedata.normalize("NFC", username).strip(), password
+    return normalize_username(username), password
 
 
 def _check_new_password(password: str) -> None:
-    """가입과 비밀번호 변경에 같은 규칙을 쓴다."""
+    """처음 설정과 비밀번호 변경에 같은 규칙을 쓴다(짧은 비밀번호 예외는 여기에 없다)."""
     if not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
         raise invalid(f"비밀번호는 {PASSWORD_MIN}~{PASSWORD_MAX}자로 입력해 주세요.")
 
@@ -74,11 +109,11 @@ class AuthService:
         token_hash = hash_token(token)
         with self._database.read() as connection:
             row = connection.execute(
-                "SELECT u.username FROM sessions s JOIN users u ON u.id = s.user_id "
+                "SELECT s.user_id, u.username FROM sessions s JOIN users u ON u.id = s.user_id "
                 "WHERE s.token_hash = ? AND s.expires_at > ?",
                 (token_hash, int(time.time())),
             ).fetchone()
-        return Session(row["username"], token_hash) if row else None
+        return Session(row["username"], token_hash, row["user_id"]) if row else None
 
     def status(self, token: str | None, same_machine: bool = True) -> dict[str, Any]:
         has_owner = self.has_owner()
@@ -104,8 +139,7 @@ class AuthService:
     def setup(self, payload: Any, same_machine: bool = True) -> tuple[str, str]:
         """첫 계정. same_machine이 아니면(다른 기기) 서버 로그에 찍힌 설정 코드가 맞아야 한다(app/setup_code.py)."""
         username, password = _credentials(payload)
-        if not USERNAME_MIN <= len(username) <= USERNAME_MAX:
-            raise invalid(f"사용자명은 {USERNAME_MIN}~{USERNAME_MAX}자로 입력해 주세요.")
+        check_username(username)
         _check_new_password(password)
         code = payload.get("setup_code")
         if code is not None and not isinstance(code, str):
@@ -124,7 +158,8 @@ class AuthService:
         password_hash = hash_password(password)
         created_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         with self._database.write() as connection:
-            # 동시에 온 요청은 쓰기 잠금 안에서 다시 확인한다. id = 1 제약이 마지막 방어선이다.
+            # 동시에 온 요청은 쓰기 잠금 안에서 다시 확인한다. 첫 계정의 id를 1로 고정해 두 번째 삽입은 기본 키에서
+            # 막힌다(마지막 방어선). 추가 관리자는 이 API로 만들 수 없다(tools/admin_user.py만).
             if connection.execute("SELECT 1 FROM users").fetchone():
                 raise already
             connection.execute(
@@ -146,9 +181,12 @@ class AuthService:
         outcome: bool | None = None
         try:
             with self._database.read() as connection:
-                owner = connection.execute("SELECT id, username, password_hash FROM users").fetchone()
-            if owner is not None and owner["username"] == username and len(password) <= PASSWORD_MAX:
-                outcome = verify_password(password, owner["password_hash"])
+                # 입력한 사용자명의 관리자만 본다. 없는 사용자명도 같은 시간이 걸리게 해시 한 번을 태운다.
+                user = connection.execute(
+                    "SELECT id, username, password_hash FROM users WHERE username = ?", (username,)
+                ).fetchone()
+            if user is not None and len(password) <= PASSWORD_MAX:
+                outcome = verify_password(password, user["password_hash"])
             else:
                 burn_password_check(password[:PASSWORD_MAX])
                 outcome = False
@@ -156,7 +194,7 @@ class AuthService:
             self._limiter.finish(ip, outcome)
         if not outcome:
             raise ApiError(401, LOGIN_FAILED)
-        return owner["id"], owner["username"]
+        return user["id"], user["username"]
 
     def login(self, payload: Any, ip: str) -> tuple[str, str]:
         user_id, username = self.check_credentials(payload, ip)
@@ -164,17 +202,19 @@ class AuthService:
             token = self._open_session(connection, user_id)
         return username, token
 
-    def open_owner_session(self) -> tuple[str, str]:
-        """기기 토큰으로 받은 요청이 웹 화면용 세션을 얻는다(세션 규칙은 로그인과 같다)."""
+    def open_session_for(self, user_id: int) -> tuple[str, str]:
+        """기기 토큰으로 받은 요청이 웹 화면용 세션을 얻는다. 세션은 그 기기를 연결한 관리자의 것이다
+        (세션 규칙은 로그인과 같다)."""
         with self._database.write() as connection:
-            owner = connection.execute("SELECT id, username FROM users").fetchone()
-            if owner is None:
+            user = connection.execute("SELECT id, username FROM users WHERE id = ?", (user_id,)).fetchone()
+            if user is None:
                 raise ApiError(401, "로그인이 필요합니다.")
-            token = self._open_session(connection, owner["id"])
-        return owner["username"], token
+            token = self._open_session(connection, user["id"])
+        return user["username"], token
 
     def change_password(self, session: Session, payload: Any, ip: str) -> None:
-        """현재 비밀번호를 확인하고 바꾼다. 성공하면 이 세션만 남기고 다른 세션은 모두 끊는다.
+        """이 세션의 관리자 비밀번호를 확인하고 바꾼다. 성공하면 그 관리자의 다른 세션과 기기 토큰을 끊고
+        이 세션만 남긴다. 다른 관리자의 계정·세션·기기는 그대로 둔다(계약 F13).
 
         현재 비밀번호 확인은 로그인과 같은 시도 제한(IP별, 같은 기록)을 쓴다. 비밀번호를 맞히려는
         시도라는 점에서 로그인과 같기 때문이다.
@@ -195,9 +235,9 @@ class AuthService:
         outcome: bool | None = None
         try:
             with self._database.read() as connection:
-                owner = connection.execute("SELECT id, password_hash FROM users").fetchone()
-            if owner is not None and len(current) <= PASSWORD_MAX:
-                outcome = verify_password(current, owner["password_hash"])
+                user = connection.execute("SELECT id, password_hash FROM users WHERE id = ?", (session.user_id,)).fetchone()
+            if user is not None and len(current) <= PASSWORD_MAX:
+                outcome = verify_password(current, user["password_hash"])
             else:
                 burn_password_check(current[:PASSWORD_MAX])
                 outcome = False
@@ -210,15 +250,16 @@ class AuthService:
         with self._database.write() as connection:
             # 확인하는 사이 다른 곳에서 비밀번호가 바뀌어 이 세션이 끊겼으면 바꾸지 않는다.
             alive = connection.execute(
-                "SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?",
-                (session.token_hash, int(time.time())),
+                "SELECT 1 FROM sessions WHERE token_hash = ? AND user_id = ? AND expires_at > ?",
+                (session.token_hash, user["id"], int(time.time())),
             ).fetchone()
             if alive is None:
                 raise ApiError(401, "로그인이 필요합니다.")
-            connection.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, owner["id"]))
-            connection.execute("DELETE FROM sessions WHERE token_hash <> ?", (session.token_hash,))
-            # 비밀번호를 바꾸면 기기 토큰도 모두 폐기한다(앱은 다시 연결해야 한다).
-            connection.execute("DELETE FROM devices")
+            connection.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, user["id"]))
+            # 이 관리자의 다른 세션만 끊는다. 다른 관리자의 세션은 그대로다.
+            connection.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", (user["id"], session.token_hash))
+            # 이 관리자가 연결한 기기 토큰만 폐기한다(그 앱은 다시 연결해야 한다). 다른 관리자의 기기는 그대로다.
+            connection.execute("DELETE FROM devices WHERE user_id = ?", (user["id"],))
 
     def logout(self, session: Session) -> None:
         with self._database.write() as connection:
