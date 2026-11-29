@@ -36,6 +36,7 @@ import { renderTrades } from './view-trades.js';
 import { renderDates } from './view-dates.js';
 import { renderInstruments } from './view-instruments.js';
 import { renderCaptures, collectionHash, clearRecentCaptureSearches } from './view-captures.js';
+import { clearCalendarMemory } from './calendar-zoom.js';
 import { renderAsset } from './view-asset.js';
 import { icon } from './icons.js';
 import { openIssueSheet, renderIssues } from './issues.js';
@@ -782,6 +783,7 @@ async function logout() {
     }
   }
   clearRecentCaptureSearches();
+  clearCalendarMemory(); // 달력에서 달마다 고른 날짜(이 기기)도 명시적 로그아웃 때 지운다
   leaveApp();
   showAuth('login');
 }

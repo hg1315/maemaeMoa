@@ -5,7 +5,7 @@
 import { h } from './dom.js';
 import { svg } from './charts.js';
 import { getInstrumentMap } from './state.js';
-import { PERIODS, formatDateWeekday, periodRange, todayYmd } from './dates.js';
+import { formatDateWeekday, periodRange, todayYmd } from './dates.js';
 import { NONE, formatCompact, formatCount, formatPercent, formatPnl, formatShares, formatWon, groupDigits, isNum } from './format.js';
 import { dataTable } from './table.js';
 import { inflateSmall, squarify } from './treemap.js';
@@ -23,7 +23,15 @@ const COLORS = [
   ['rate', '실현 수익률'],
   ['pnl', '실현손익'],
 ];
-const PERIOD_KEYS = PERIODS.map(([key]) => key);
+// 종목 화면만의 기간(계약 F14). 공용 PERIODS(홈·거래 내역)는 그대로 둔다. 누적('all')은 예전 전체와 같고 기본값이다.
+// 최근 3개월은 없다: 예전 period=3m 주소는 모르는 값으로 보고 누적으로 연다.
+const MAP_PERIODS = [
+  ['today', '오늘'],
+  ['month', '이번 달'],
+  ['year', '올해'],
+  ['all', '누적'],
+];
+const PERIOD_KEYS = MAP_PERIODS.map(([key]) => key);
 const MIN_SIDE = 24; // 작은 칸의 짧은 변(px). 이보다 작아지면 값을 키워 그린다(그렇게 했다고 밝힌다).
 const GROUP_LABEL_H = 18;
 const GAP = 1;
@@ -35,6 +43,12 @@ const DETAIL_HINT = '칸을 누르면 그 종목 화면으로 갑니다. 길게 
 const LONG_PRESS_MS = 450;
 
 const label = (pairs, key) => (pairs.find(([k]) => k === key) || [key, key])[1];
+
+/** 종목 기간 → {from, to}. 오늘은 서울 날짜 하루(from = to), 이번 달·올해는 공용 범위, 누적은 빈 값(날짜 조건 없음). */
+function mapPeriodRange(period, today) {
+  if (period === 'today') return { from: today, to: today };
+  return periodRange(period, today);
+}
 
 /** 종목 탭 주소. view=map일 때만 기간·기준을 싣는다. */
 export function instrumentsHash({ view = 'map', period = 'all', size = 'cost', color = 'rate', scope = 'all' } = {}) {
@@ -212,7 +226,7 @@ export async function renderMap(container, route) {
   const color = COLORS.some(([k]) => k === params.get('color')) ? params.get('color') : 'rate';
   const scope = params.get('scope') === 'confirmed' ? 'confirmed' : 'all';
   const state = { view: 'map', period, size, color, scope };
-  const range = periodRange(period, todayYmd());
+  const range = mapPeriodRange(period, todayYmd());
   const link = (over) => instrumentsHash({ ...state, ...over });
 
   // 지도가 주인공이다: `지도 / 목록` 바로 아래, 한 줄의 칩(기간·크기·색) 다음에 지도를 둔다.
@@ -241,7 +255,7 @@ export async function renderMap(container, route) {
   const chipRow = h(
     'div',
     { class: 'map-chips' },
-    chip('기간', PERIODS, 'period', period),
+    chip('기간', MAP_PERIODS, 'period', period),
     chip('크기 기준', SIZES, 'size', size),
     chip('색 기준', COLORS, 'color', color),
   );
