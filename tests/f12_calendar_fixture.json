@@ -1,0 +1,63 @@
+{
+  "fixture_id": "f12-calendar-v1",
+  "contract_commit": "9082614",
+  "synthetic": true,
+  "instructions": [
+    "별도 슬롯에서 backend가 새 임시 MOA_DATA_DIR와 합성 계정에만 준비한다. 운영·데모 자료에 넣지 않는다.",
+    "이미지는 Pillow 등으로 각기 다른 단색/문자를 그린다. OCR은 끄며 원본 캡처를 사용하지 않는다.",
+    "uploaded_at/upload_date는 명시한 날짜로 준비한다. HTTP 업로드만으로 과거 업로드 날짜를 가정하지 않는다.",
+    "서버 시작·seed는 이 명세와 UI 드라이버가 수행하지 않는다. 계정·실제 ID는 Git 밖 manifest로 전달한다.",
+    "manifest: {fixture_id, synthetic:true, base:http://127.0.0.1:8774, account:{username,password}, assets:[{case,id}], trades:[{case,id}]}",
+    "이 데이터 외 사진·거래가 없어야 한다. 드라이버는 전체 건수와 날짜·금액·종목을 선검사하며 서버 쓰기를 막는다."
+  ],
+  "assets": [
+    {"case":"multi-period", "dates":["2025-12-31","2026-01-03","2026-05-02","2026-05-20"], "upload_date":"2026-06-01", "instruments":["F12 합성 사진종목"], "tags":[], "note":"F12 합성 메모"},
+    {"case":"may-photo", "dates":["2026-05-04"], "upload_date":"2026-05-07", "instruments":[], "tags":[], "note":""},
+    {"case":"upload-only", "dates":[], "upload_date":"2027-01-01", "instruments":[], "tags":[], "note":""},
+    {"case":"next-decade", "dates":["2030-01-02"], "upload_date":"2031-02-01", "instruments":[], "tags":[], "note":""},
+    {"case":"lower-bound", "dates":["1900-01-01"], "upload_date":"1900-01-02", "instruments":[], "tags":[], "note":""},
+    {"case":"upper-bound", "dates":["9999-12-31"], "upload_date":"9999-12-31", "instruments":[], "tags":[], "note":""}
+  ],
+  "trades": [
+    {"case":"may-sell", "date":"2026-05-29", "side":"sell", "instrument":"F12 합성 거래종목", "quantity":1, "price":120, "amount":120, "realized_pnl":20, "asset_id":null},
+    {"case":"june-buy", "date":"2026-06-15", "side":"buy", "instrument":"F12 합성 거래종목", "quantity":1, "price":100, "amount":100, "realized_pnl":null, "asset_id":null},
+    {"case":"trade-only-missing", "date":"2026-07-19", "side":"buy", "instrument":"F12 합성 거래종목", "quantity":null, "price":null, "amount":null, "realized_pnl":null, "asset_id":null},
+    {"case":"leap-sell-missing", "date":"2028-02-29", "side":"sell", "instrument":"F12 합성 거래종목", "quantity":1, "price":200, "amount":200, "realized_pnl":null, "asset_id":null}
+  ],
+  "overview_fields": ["record_assets","uploaded_assets","trades","buy_amount","sell_amount","realized_pnl","missing_amount","missing_pnl"],
+  "month_2026": {
+    "totals":[2,2,3,100,120,20,1,0],
+    "items": {
+      "2026-01":[1,0,0,null,null,null,0,0],
+      "2026-05":[2,1,1,null,120,20,0,0],
+      "2026-06":[0,1,1,100,null,null,0,0],
+      "2026-07":[0,0,1,null,null,null,1,0]
+    }
+  },
+  "years": {
+    "totals":[6,6,4,100,320,20,1,1],
+    "items": {
+      "9999":[1,1,0,null,null,null,0,0],
+      "2031":[0,1,0,null,null,null,0,0],
+      "2030":[1,0,0,null,null,null,0,0],
+      "2028":[0,0,1,null,200,null,0,1],
+      "2027":[0,1,0,null,null,null,0,0],
+      "2026":[2,2,3,100,120,20,1,0],
+      "2025":[1,0,0,null,null,null,0,0],
+      "1900":[1,1,0,null,null,null,0,0]
+    }
+  },
+  "months_2026": {
+    "record":[{"month":"2026-01","assets":1,"trades":0},{"month":"2026-05","assets":2,"trades":1},{"month":"2026-06","assets":0,"trades":1},{"month":"2026-07","assets":0,"trades":1}],
+    "upload":[{"month":"2026-05","assets":1,"trades":1},{"month":"2026-06","assets":1,"trades":1},{"month":"2026-07","assets":0,"trades":1}]
+  },
+  "latest": {"2026-01":{"record":"2026-01-03","upload":"2026-01-01"},"2026-05":{"record":"2026-05-29","upload":"2026-05-29"},"2026-06":{"record":"2026-06-15","upload":"2026-06-15"},"2026-07":{"record":"2026-07-19","upload":"2026-07-19"},"2026-08":{"record":"2026-08-01","upload":"2026-08-01"},"2028-02":{"record":"2028-02-29","upload":"2028-02-29"}},
+  "manual_cases": [
+    "합성 fixture만 저장·수정·삭제하여 캐시가 일·월·년에 모두 갱신되는지 확인(쓰기 슬롯 별도)",
+    "사진 보기의 기록일/업로드일 선택을 월·년까지 유지하고 거래 보기에서는 record로 계산",
+    "1900/9999 경계에서 이동 차단; 9990~9999와 윤년·존재하지 않는 이력 날짜",
+    "이력 저장소에는 날짜만 보관; 명시적 로그아웃 삭제; 손상/거절 시 사용 가능",
+    "이동한 표시 연도/10년과 선택 기간 요약이 독립; 화면 이탈·크기 변경·연속 전환 후 잔상 없음",
+    "키보드 전체 순환·초점 복귀·44px·16px 입력·거래 입력·사진 편집·기존 종목 드롭다운 보존"
+  ]
+}
