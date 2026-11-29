@@ -99,6 +99,34 @@ class UploadWorkerTest : RoboTestBase() {
         assertTrue(server.requests.isEmpty())
     }
 
+    @Test fun queuedPhotosRemainUnsentWhenDisabledDeselectedOrPermissionIsPartial() {
+        val server = server()
+        connect(server.origin)
+        pick("M-STOCK")
+        val settings = AppSettings(app)
+        val queue = UploadQueue().apply {
+            add(ScreenshotCandidate(99, "Screenshot_20261128_091500_M-STOCK.jpg", "DCIM/Screenshots/", PAIRED_AT + 60_000))
+        }
+        settings.saveQueue(queue)
+        val original = queue.serialize()
+        settings.autoUpload = false
+        run()
+        assertTrue(server.requests.isEmpty())
+        assertEquals(original, settings.loadQueue().serialize())
+        settings.autoUpload = true
+        settings.replaceSelectedApps(emptySet(), System.currentTimeMillis())
+        run()
+        assertTrue(server.requests.isEmpty())
+        assertEquals(original, settings.loadQueue().serialize())
+        pick("M-STOCK")
+        deny(Manifest.permission.READ_MEDIA_IMAGES)
+        grant(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        run()
+        assertTrue(server.requests.isEmpty())
+        assertEquals(original, settings.loadQueue().serialize())
+        assertEquals(app.getString(R.string.last_result_paused_photos), settings.lastResult)
+    }
+
     @Test
     fun withoutPhotoPermissionNothingIsReadAndNothingIsSkipped() {
         connect(FakeMoaServer.closedOrigin())

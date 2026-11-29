@@ -15,6 +15,8 @@ data class QueueItem(
     val uploadedAtMillis: Long = 0,
     /** 오래 올리지 못했다고 이미 알렸다(같은 사진으로 다시 알리지 않는다). */
     val warned: Boolean = false,
+    /** 사용자가 "지난 스샷도 올리기"로 시각 제한만 명시적으로 해제했다. */
+    val includeOlder: Boolean = false,
 ) {
     enum class State {
         /** 아직 올리지 않았다(실패했으면 nextAttemptAt 뒤에 다시). 네트워크·서버 문제로는 버리지 않는다. */
@@ -39,9 +41,16 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
     fun hasSeen(mediaId: Long): Boolean = mediaId in seen || mediaId in items
 
     /** 새로 넣었으면 true. 이미 대기 중이거나 예전에 처리한 사진이면 false. */
-    fun add(candidate: ScreenshotCandidate): Boolean {
+    fun add(candidate: ScreenshotCandidate, includeOlder: Boolean = false): Boolean {
         if (hasSeen(candidate.mediaId)) return false
-        items[candidate.mediaId] = QueueItem(candidate.mediaId, candidate.displayName, candidate.relativePath, candidate.dateAddedMillis)
+        items[candidate.mediaId] = QueueItem(candidate.mediaId, candidate.displayName, candidate.relativePath, candidate.dateAddedMillis, includeOlder = includeOlder)
+        return true
+    }
+
+    fun approveOlder(mediaId: Long): Boolean {
+        val item = items[mediaId] ?: return false
+        if (item.state != QueueItem.State.WAITING || item.includeOlder) return false
+        items[mediaId] = item.copy(includeOlder = true)
         return true
     }
 
@@ -51,7 +60,8 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
     fun awaitingAnalysis(): List<QueueItem> = items.values.filter { it.state == QueueItem.State.UPLOADED }
 
     /** 다음에 깨어나야 할 시각(대기 중인 것이 없으면 null). */
-    fun nextWakeMillis(): Long? = items.values.filter { it.state == QueueItem.State.WAITING }.minOfOrNull { it.nextAttemptAtMillis }
+    fun nextWakeMillis(eligible: (QueueItem) -> Boolean = { true }): Long? =
+        items.values.filter { it.state == QueueItem.State.WAITING && eligible(it) }.minOfOrNull { it.nextAttemptAtMillis }
 
     /** 올리기 결과를 반영한다. assetId는 새로 만든 사진의 id(중복이면 null이라 인식 결과를 기다리지 않는다). */
     fun record(mediaId: Long, outcome: Outcome, nowMillis: Long, assetId: String? = null) {
@@ -114,6 +124,7 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
                     "media_id" to it.mediaId, "name" to it.displayName, "path" to it.relativePath, "added" to it.dateAddedMillis,
                     "state" to it.state.name, "attempts" to it.attempts, "next" to it.nextAttemptAtMillis,
                     "asset_id" to it.assetId, "uploaded" to it.uploadedAtMillis, "warned" to it.warned,
+                    "include_older" to it.includeOlder,
                 )
             },
             "seen" to seen.toList(),
@@ -141,6 +152,7 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
                         assetId = item.string("asset_id"),
                         uploadedAtMillis = item.long("uploaded") ?: 0,
                         warned = item["warned"] == true,
+                        includeOlder = item["include_older"] == true,
                     )
                 }
                 val seen = root.list("seen").mapNotNull { (it as? Number)?.toLong() }.toSet()
