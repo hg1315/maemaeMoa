@@ -216,7 +216,7 @@ export async function renderDates(container, route, ctx) {
   );
   container.replaceChildren(root);
 
-  // ----- 좌우 밀기: 오른쪽으로 일→월→년, 왼쪽으로 년→월→일 -----
+  // ----- 좌우 밀기: 왼쪽으로 일→월→년, 오른쪽으로 년→월→일 -----
   const SWIPE_MIN = 50;
   const SWIPE_RATIO = 1.5;
   const EDGE = 24;
@@ -244,7 +244,7 @@ export async function renderDates(container, route, ctx) {
     if (Math.abs(dx) < SWIPE_MIN || Math.abs(dx) < Math.abs(dy) * SWIPE_RATIO) return;
     swipedAt = Date.now();
     if (stage.el.querySelector(':scope > [inert]')) return;
-    const index = LEVELS.indexOf(unit) + (dx > 0 ? 1 : -1);
+    const index = LEVELS.indexOf(unit) + (dx < 0 ? 1 : -1);
     if (index >= 0 && index < LEVELS.length) setUnit(LEVELS[index]);
   });
   stage.el.addEventListener('pointercancel', () => { swipe = null; });
