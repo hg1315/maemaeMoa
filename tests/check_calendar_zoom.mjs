@@ -119,6 +119,18 @@ async function settle() {
   await cdp.eval('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   await until(() => cdp.eval('document.getAnimations().every(a=>a.playState!=="running"||a.effect?.getTiming().iterations===Infinity)'), '전환 애니메이션 미종료');
 }
+// 바인딩 정정(Claude 검증 2026-11-29): Page.reload는 기다리지 않고 돌아오므로, 바로 뒤의 hash만 다른 Page.navigate가
+// 예전(로그인 전) 문서에서 같은 문서 이동으로 처리돼 로그인 화면이 남았다. 새 문서가 다 읽힐 때까지 기다린다.
+async function reload() {
+  const origin = async () => { try { return await cdp.eval('performance.timeOrigin'); } catch { return null; } };
+  const before = await origin();
+  await cdp.send('Page.reload', { ignoreCache: true });
+  await until(async () => {
+    const now = await origin();
+    if (now === null || now === before) return false;
+    try { return await cdp.eval('document.readyState==="complete"'); } catch { return false; }
+  }, '다시 읽기 미완료', 15000);
+}
 async function navigate(path = '/#/calendar') {
   await cdp.send('Page.navigate', { url: new URL(path, BASE).href });
   await until(() => cdp.eval('document.readyState==="complete"'), '페이지 로드 실패');
@@ -173,18 +185,25 @@ async function preflight() {
   return state;
 }
 async function unit(value) { await press(await find(controlRoles, new RegExp(`^${value}$`))); await settle(); }
-const monthPattern = (year, month) => new RegExp(`^(?:${year}년\\s*)?${month}월(?:$|[\\s,·:(])`);
-const yearPattern = (year) => new RegExp(`^${year}년(?:$|[\\s,·:(])`);
+// 바인딩 정정(Claude 검증 2026-11-29): 기간 칸의 공개 이름은 "2026년, 기록 있음"·"2026년 5월, 기록 있음"처럼 명칭 뒤에 쉼표다.
+// 예전 패턴은 공백도 받아 "2026년 월별 보기"·"2026년 11월 · 연도와 달 선택" 같은 다른 버튼까지 잡았다(모호).
+const monthPattern = (year, month) => new RegExp(`^(?:${year}년\\s*)?${month}월(?:$|,)`);
+const yearPattern = (year) => new RegExp(`^${year}년(?:$|,)`);
 async function period(value, month = null) {
   return until(() => find(['button', 'link', 'gridcell'], month === null ? yearPattern(value) : monthPattern(value, month), false), '기간 칸 없음');
 }
 async function showYear(year) {
   await navigate(); await unit('년');
   for (let attempt = 0; attempt < 1100; attempt++) {
-    const item = await find(['button', 'link', 'gridcell'], yearPattern(year), false);
+    // 바인딩 정정(Claude 검증 2026-11-29): 화면 크기·테마를 바꾼 직후에는 년 격자가 다시 그려지는 중이라 한 번만 보면
+    // 칸이 10개 미만으로 보였다(PNG에는 10칸이 정상). 10칸이 다 보일 때까지 기다린 뒤 판단한다.
+    const nodes = await until(async () => {
+      const found = await matches(['button', 'link', 'gridcell'], /^[0-9]{4}년(?:$|,)/);
+      return found.length === 10 && found;
+    }, '10년 범위 식별 실패');
+    const item = nodes.find((node) => yearPattern(year).test(name(node)));
     if (item) { await press(item); await settle(); return; }
-    const nodes = await matches(['button', 'link', 'gridcell'], /^[0-9]{4}년(?:$|[\s,·:(])/);
-    const years = nodes.map((n) => Number(name(n).match(/[0-9]{4}/)[0])); assert(years.length === 10, '10년 범위 식별 실패');
+    const years = nodes.map((n) => Number(name(n).match(/[0-9]{4}/)[0]));
     await press(await find(['button'], year < Math.min(...years) ? /이전/ : /다음/)); await settle();
   }
   throw new Error('연도 탐색 한도 초과');
@@ -195,14 +214,21 @@ async function openMonth(year, month) {
 async function selectedDate(expected) {
   const [year, month, day] = expected.split('-').map(Number);
   const full = new RegExp(`${year}년\\s*${month}월\\s*${day}일|${escape(expected)}`);
-  const nodes = await matches(['button', 'gridcell'], full);
-  const selected = [];
-  for (const node of nodes) {
-    const active = node.properties?.some((p) => ['selected', 'pressed', 'current'].includes(p.name) && p.value?.value === true) ||
-      /선택됨|선택 중|현재 선택/.test(name(node)) || await cdp.call(node, 'function(){return this.matches("[aria-selected=true],[aria-pressed=true],[aria-current=date]");}');
-    if (active) selected.push(node);
-  }
-  assert.equal(selected.length, 1, `선택 날짜 불일치: ${expected}`);
+  // 바인딩 정정(Claude 검증 2026-11-29): 빠른 연속 전환 뒤에는 일 보기가 다시 그려지는 중이라 한 번만 보면 선택이 0개로 보였다
+  // (실패 PNG에는 기대한 날이 선택돼 있음). 기대한 날 하나만 선택될 때까지 기다리고, 끝내 아니면 같은 판정으로 실패한다.
+  const count = async () => {
+    const nodes = await matches(['button', 'gridcell'], full);
+    const selected = [];
+    for (const node of nodes) {
+      const active = node.properties?.some((p) => ['selected', 'pressed', 'current'].includes(p.name) && p.value?.value === true) ||
+        /선택됨|선택 중|현재 선택/.test(name(node)) || await cdp.call(node, 'function(){return this.matches("[aria-selected=true],[aria-pressed=true],[aria-current=date]");}');
+      if (active) selected.push(node);
+    }
+    return selected.length;
+  };
+  let last = 0;
+  try { await until(async () => (last = await count()) === 1, 'wait'); } catch { /* 아래에서 같은 판정으로 실패 */ }
+  assert.equal(last, 1, `선택 날짜 불일치: ${expected}`);
 }
 async function summary(year, month = null) {
   const title = month === null ? `${year}년\\s*종합` : `${year}년\\s*${month}월\\s*종합`;
@@ -241,7 +267,7 @@ async function grid(year, isYear = false, basis = 'record') {
   assert.equal(new Set(cells.map((c) => c.y)).size, 4, '기간 격자 4행 아님');
   for (let i = 1; i < cells.length; i++) assert(i % 3 ? cells[i].y === cells[i - 1].y && cells[i].x > cells[i - 1].x : cells[i].y > cells[i - 1].y, '기간 격자 읽기 순서 불일치');
   if (isYear) {
-    const extra = await matches(['button', 'link', 'gridcell'], /^(?:[0-9]{4}년|다음 연도|이전 연도)(?:$|[\s,·:(])/);
+    const extra = await matches(['button', 'link', 'gridcell'], /^(?:[0-9]{4}년|다음 연도|이전 연도)(?:$|,)/);
     assert.equal(extra.length, 10, '년 격자의 빈 칸이 조작/초점 대상일 가능성');
   }
   return cells;
@@ -251,9 +277,12 @@ async function selection(year, month = null) {
   const accessible = /선택됨|선택 중|현재 선택/.test(name(node)) || node.properties?.some((p) =>
     ['selected', 'pressed', 'current'].includes(p.name) && p.value?.value === true);
   assert(accessible, '선택 기간의 접근성 선택 상태 없음');
+  // 바인딩 정정(Claude 검증 2026-11-29): 테두리를 box-shadow 고리(어긋남·번짐 0, 퍼짐 > 0)로 그리는 것도 별도 테두리다.
+  // 실제 화면은 선택 칸에만 "0px 0px 0px 2px inset" 고리가 있고, 범례가 "테두리는 고른 달입니다"라고 쓴다(PNG로 확인).
   const decoration = await cdp.call(node, `function(){return [this,...this.querySelectorAll('*')].some(e=>{
     const s=getComputedStyle(e);return (s.borderStyle!=='none'&&parseFloat(s.borderWidth)>0)||
-      (s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>0);});}`);
+      (s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>0)||
+      /(^|\\s)0px 0px 0px (?:[1-9][0-9]*(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)px/.test(s.boxShadow);});}`);
   assert(decoration, '선택 기간의 별도 테두리 없음(구분 가능성은 PNG에서도 확인)');
 }
 async function screenLayout() {
@@ -331,7 +360,7 @@ try {
     const status = await cdp.eval(`fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(${JSON.stringify(manifest.account)})}).then(r=>r.status)`);
     assert.equal(status, 200, '새 합성 시험 계정 로그인 실패');
   } finally { loginAllowed = false; }
-  await cdp.send('Page.reload'); await navigate();
+  await reload(); await navigate();
   let baseline;
   await check('fixture/API 독립 기대값 선검사', async () => { baseline = await preflight(); });
   await check('일 보기 사진/거래 초록·빈 날짜 구분', async () => {
@@ -372,7 +401,7 @@ try {
     await openMonth(2026, 5);
     await press(await periodDay('2026-05-04')); await selectedDate('2026-05-04');
     await openMonth(2026, 6); await openMonth(2026, 5); await selectedDate('2026-05-04');
-    await cdp.send('Page.reload'); await navigate(); await openMonth(2026, 5); await selectedDate('2026-05-04');
+    await reload(); await navigate(); await openMonth(2026, 5); await selectedDate('2026-05-04');
   });
   await check('조회 중/실패 구분·재시도', async () => {
     await openMonth(2026, 5); await unit('월');
@@ -384,10 +413,16 @@ try {
       fault.mode = 'fail';
       for (const requestId of held) await cdp.send('Fetch.failRequest', { requestId, errorReason: 'Failed' });
       held.clear();
-      await until(() => find(['button'], /다시 시도|재시도/, false), '오류 후 재시도 없음');
+      // 바인딩 정정(Claude 검증 2026-11-29): 달력 표시와 그 달 기록 확인이 따로 실패를 알리고 각자 "다시 시도"를 둔다(PNG 확인).
+      // 재시도 버튼은 하나 이상이면 되고, 모두 눌러 오류가 모두 사라지는지 본다.
+      await until(async () => (await matches(['button'], /다시 시도|재시도/)).length > 0, '오류 후 재시도 없음');
     } finally { fault = null; }
-    await press(await find(['button'], /다시 시도|재시도/)); await settle();
-    await until(async () => !await find(['button'], /다시 시도|재시도/, false), '재시도 후 오류 미복구');
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const retries = await matches(['button'], /다시 시도|재시도/);
+      if (!retries.length) break;
+      await press(retries[0]); await settle();
+    }
+    await until(async () => !(await matches(['button'], /다시 시도|재시도/)).length, '재시도 후 오류 미복구');
     await selectedDate('2026-10-01');
   });
   await check('실제 확대/축소·모션 줄이기', async () => {
