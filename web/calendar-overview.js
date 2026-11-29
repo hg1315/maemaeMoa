@@ -143,7 +143,7 @@ export function renderCalendarOverview(container, { unit, year, selectedMonth, o
       const periods = unit === 'month'
         ? Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`)
         : data.items.map((row) => row.period);
-      body.replaceChildren(
+      body.replaceChildren(...[
         h('section', { class: 'card overview-total' },
           h('h3', { class: 'section-title' }, unit === 'year' ? '전체 기간 합계' : `${year}년 합계`),
           metrics(data.totals), missingNote(data.totals)),
@@ -159,7 +159,7 @@ export function renderCalendarOverview(container, { unit, year, selectedMonth, o
             h('p', { class: 'month-record-note' }, recorded ? '기록 있음' : '기록 없음'),
             metrics(row), missingNote(row));
         })),
-      );
+      ].filter((node) => node !== null));
     } catch (err) {
       if (closed || mine !== token || !root.isConnected) return;
       body.replaceChildren(h('p', { class: 'list-status is-error', role: 'alert' }, `종합 기록을 불러오지 못했습니다. ${err.message}`),
