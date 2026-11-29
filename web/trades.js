@@ -5,7 +5,7 @@
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData, getHoldings } from './state.js';
-import { confirmDialog, focusSheetStart, listEditor, navigate, openModal, toast, vibrate } from './components.js';
+import { confirmDialog, focusSheetStart, instrumentPickerButton, listEditor, navigate, openModal, toast, vibrate } from './components.js';
 import {
   NONE,
   TRADE_SIDE_LABEL,
@@ -567,7 +567,7 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
       fieldBox('side', '매수/매도', sideGroup, { labelEl: h('p', { class: 'field-label', id: sideLabelId }, '매수/매도') }),
     ),
     photoDateChoices,
-    fieldBox('instrument', '종목', instIn),
+    fieldBox('instrument', '종목', instIn, { extra: instrumentPickerButton({ input: instIn }) }),
     h('div', { class: 'field-pair' }, fieldBox('quantity', '수량(주)', qtyIn), fieldBox('price', '단가(원)', priceIn)),
     fieldBox('amount', '금액(원)', amountIn, {
       extra: fillBtn,

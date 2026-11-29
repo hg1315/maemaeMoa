@@ -1486,6 +1486,25 @@ textarea.input {
   color: var(--accent);
 }
 
+.instrument-picker-button {
+  justify-self: start;
+}
+
+.instrument-picker-list {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+  margin-block: var(--s3);
+}
+
+.instrument-picker-option {
+  justify-content: flex-start;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
 .viewer-stage {
   flex: 1 1 auto;
   min-height: 0;
