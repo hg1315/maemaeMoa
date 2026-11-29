@@ -1,6 +1,7 @@
 package com.maemaemoa.app.core
 
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -54,6 +55,7 @@ data class UploadSettings(
  *    "지난 스샷도 올리기"를 누른 경우([includeOlder])만 시각을 보지 않는다. 시각은 초 단위로 비교한다(DATE_ADDED가 초 단위).
  */
 object UploadPolicy {
+    private val SEOUL = ZoneId.of("Asia/Seoul")
     fun canUpload(item: QueueItem, settings: UploadSettings): Boolean = shouldUpload(
         ScreenshotCandidate(item.mediaId, item.displayName, item.relativePath, item.dateAddedMillis, item.dateTakenMillis), settings, item.includeOlder,
     )
@@ -88,9 +90,10 @@ object UploadPolicy {
         maxOf(settings.pairedAtMillis, settings.enabledSinceMillis, selectedAtMillis)
 
     /** origin 시각은 DATE_TAKEN → DATE_ADDED 메타데이터만 사용한다. 파일명은 앱 구분에만 쓴다. */
-    fun origin(candidate: ScreenshotCandidate, zone: ZoneId): Map<String, String> {
+    fun origin(candidate: ScreenshotCandidate, zone: ZoneId, uploadedOn: LocalDate = LocalDate.now(SEOUL)): Map<String, String> {
         val info = ScreenshotName.parse(candidate.displayName)
-        val captured = metadataTime(candidate.dateTakenMillis, zone) ?: metadataTime(candidate.dateAddedMillis, zone)
+        val captured = metadataTime(candidate.dateTakenMillis, zone, uploadedOn)
+            ?: metadataTime(candidate.dateAddedMillis, zone, uploadedOn)
         val result = LinkedHashMap<String, String>()
         info.app?.let { result["app"] = it.take(200) }
         captured?.let { result["captured_at"] = it.withNano(0).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME) }
@@ -98,10 +101,13 @@ object UploadPolicy {
         return result
     }
 
-    private fun metadataTime(millis: Long?, zone: ZoneId): ZonedDateTime? {
+    private fun metadataTime(millis: Long?, zone: ZoneId, uploadedOn: LocalDate): ZonedDateTime? {
         if (millis == null || millis <= 0) return null
         return try {
-            Instant.ofEpochMilli(millis).atZone(zone).takeIf { it.year in 1900..9999 }
+            val instant = Instant.ofEpochMilli(millis)
+            val day = instant.atZone(SEOUL).toLocalDate()
+            // 출력 시간대와 무관하게 서버와 같은 한국 달력 날짜로 판정한다. 당일 시각 오차는 허용한다.
+            instant.atZone(zone).takeIf { day.year in 1900..9999 && !day.isAfter(uploadedOn) }
         } catch (_: java.time.DateTimeException) {
             null
         }

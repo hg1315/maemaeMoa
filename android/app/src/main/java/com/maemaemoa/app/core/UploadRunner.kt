@@ -107,7 +107,8 @@ class UploadRunner(
                     if (isStopped() || !eligible(item)) return report.copy(paused = true)
                     val candidate = ScreenshotCandidate(item.mediaId, item.displayName, item.relativePath,
                         item.dateAddedMillis, item.dateTakenMillis)
-                    server.upload(item.displayName, gallery.mimeType(item), input, UploadPolicy.origin(candidate, zone))
+                    val uploadedOn = java.time.Instant.ofEpochMilli(clock()).atZone(ZoneId.of("Asia/Seoul")).toLocalDate()
+                    server.upload(item.displayName, gallery.mimeType(item), input, UploadPolicy.origin(candidate, zone, uploadedOn))
                 }
                 outcome = Outcome.DONE
                 assetId = result.assetId
