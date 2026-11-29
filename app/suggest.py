@@ -209,17 +209,50 @@ def _starts_word(text: str, first: int) -> bool:
     return not script or _script(text[first - 1]) != script
 
 
+_ETF_PREFIX = "TIGER 미국S&P500"
+_ETF_OCR_PREFIX = "TIGER O|2S&P500"
+
+
+def _fixed_ocr_aliases(dictionary: NameDictionary, names: dict[str, str]) -> set[str]:
+    """사전에 실재하는 ETF 계열에만 확인된 오독을 추가한다. TSV의 | 구분자는 그대로 둔다."""
+    aliases: set[str] = set()
+    for display in dictionary.names.values():
+        if not display.startswith(_ETF_PREFIX):
+            continue
+        key = name_key(_ETF_OCR_PREFIX + display[len(_ETF_PREFIX):])
+        aliases.add(key)
+        if key not in names:
+            names[key] = names.get(name_key(display), display)
+    return aliases
+
+
+def _alias_ends_here(text: str, last: int) -> bool:
+    """고정 오독 뒤의 미등록 상품명·괄호·잘린 말줄임을 기본 상품으로 읽지 않는다."""
+    tail = text[last + 1:]
+    if not tail or tail[0].isspace():
+        return True
+    if tail.startswith(("..", "…", "⋯")):
+        return False
+    # 문장 구분 기호만 허용한다. 붙어 있는 글자·숫자·괄호 등은 상품명의 연장으로 본다.
+    remainder = tail.lstrip(",;:，；：.!?\"'”’")
+    return not remainder or remainder[0].isspace()
+
+
 def find_instruments(text: str, dictionary: NameDictionary, db_names: Iterable[str] = ()) -> list[str]:
     names = dict(dictionary.names)
+    db_display: dict[str, str] = {}
     # DB에 이미 있는 이름이 같은 키의 사전 표기보다 앞선다(먼저 저장된 표기 유지).
     for name in db_names:
         key = name_key(name)
         if key:
             names[key] = name
+            db_display[key] = name
+    fixed_aliases = _fixed_ocr_aliases(dictionary, names)
     text = unicodedata.normalize("NFC", text)
     compact, origin = _compact(text)
     claimed = [False] * len(compact)
     first_seen: dict[str, int] = {}
+    displays: dict[str, str] = {}
     # 긴 이름부터 자리를 차지한다("삼성전자우" 안의 "삼성전자"는 따로 잡지 않는다).
     for key in sorted(names, key=lambda k: (-len(k), k)):
         start = compact.find(key)
@@ -229,13 +262,15 @@ def find_instruments(text: str, dictionary: NameDictionary, db_names: Iterable[s
                 _starts_word(text, origin[start])
                 if len(key) > 2
                 else _stands_alone(text, origin[start], origin[end - 1])
-            ):
+            ) and (key not in fixed_aliases or _alias_ends_here(text, origin[end - 1])):
                 for index in range(start, end):
                     claimed[index] = True
-                first_seen.setdefault(key, start)
+                display_key = name_key(names[key])
+                displays[display_key] = db_display.get(display_key, names[key])
+                first_seen[display_key] = min(first_seen.get(display_key, start), start)
             start = compact.find(key, start + 1)
     ordered = sorted(first_seen, key=first_seen.__getitem__)
-    return [names[key] for key in ordered][:MAX_NAMES]
+    return [displays[key] for key in ordered][:MAX_NAMES]
 
 
 # ── 자료 유형과 매수·매도 ─────────────────────────────────────────────
