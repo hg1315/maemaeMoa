@@ -10,6 +10,20 @@ import org.junit.Test
 import org.robolectric.Robolectric
 
 class AppSelectionTest : RoboTestBase() {
+    @Test fun revokedGalleryQueryKeepsStoredChoicesAndDoesNotCrashThePage() {
+        connect(server().origin)
+        grant(Manifest.permission.READ_MEDIA_IMAGES)
+        val store = mediaStore()
+        store.denyQueries = true
+        pick("M-STOCK", atMillis = 1234)
+        val page = Robolectric.buildActivity(AppSelectionActivity::class.java).setup().get()
+        val list = page.findViewById<LinearLayout>(R.id.app_list)
+        idleUntil("조회 거절 뒤 기존 선택 유지") { list.childCount == 1 }
+        assertTrue((list.getChildAt(0) as CheckBox).isChecked)
+        page.findViewById<Button>(R.id.app_cancel).performClick()
+        assertEquals(mapOf("M-STOCK" to 1234L), AppSettings(app).selection())
+    }
+
     @Test fun cancelAndSearchDoNotChangeStoredSelectionOrItsTime() {
         connect(server().origin)
         grant(Manifest.permission.READ_MEDIA_IMAGES)

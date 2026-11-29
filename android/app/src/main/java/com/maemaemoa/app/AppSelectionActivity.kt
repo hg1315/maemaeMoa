@@ -64,7 +64,9 @@ class AppSelectionActivity : ComponentActivity() {
             val result = AppChoices.from(recent, selected)
             runOnUiThread {
                 if (isFinishing || isDestroyed || request != generation) return@runOnUiThread
-                choices = result
+                // 조회 중 권한을 거두었으면 새로 발견한 목록은 적용하지 않고 기존 선택·초안만 남긴다.
+                choices = if (MediaScanner.access(this) == PhotoAccess.FULL) result
+                    else AppChoices.from(emptyList(), settings.selectedApps + draft)
                 renderChoices()
             }
         }
