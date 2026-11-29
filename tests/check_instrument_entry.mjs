@@ -1,4 +1,5 @@
-// F9 독립 UI 회귀 검사. 기준: docs/api-contract.md "사진을 보며 종목 간편 입력".
+// F9 독립 UI 회귀 검사 + F10 인식 칩의 거래 입력 계약(101acac).
+// 2D9yeT는 이전 F9 버전의 실행 결과다. F10으로 바꾼 칩 검사는 아직 실행하지 않았다.
 // 실행(별도 승인 후): node tests/check_instrument_entry.mjs <seeded-assets.json>
 // backend가 계정/합성 fixture/8774 서버를 준비한다. 이 파일은 setup·seed를 하지 않는다.
 // fixture-preflight는 초기값을 엄격히 검사한다. 재실행 전에는 새 fixture 또는 승인된 합성
@@ -412,14 +413,27 @@ try {
     const f = fixture('ocr-two'); permittedAsset = f.asset_id;
     const before = await snapshot(f.asset_id), count = mutations.length;
     const url = await context(f, 'detail');
-    await press(await find(['button'], /^삼성전자.*종목 수정$/));
-    const { dialog } = await until(() => editor(false), '인식 종목 칩으로 시트가 열리지 않습니다.');
-    assert(await cdp.call(dialog, 'function(){return this.textContent.includes("삼성전자");}'), '누른 종목 이름이 시트에 없습니다.');
-    assert(await photoVisible(f.asset_id), '칩에서 열린 사진이 다릅니다.');
-    await closeEditor();
+    const matching = before.trades.filter((trade) =>
+      (trade.asset_id === f.asset_id || trade.asset_ids?.includes(f.asset_id)) && norm(trade.instrument || '') === norm('삼성전자'));
+    assert.equal(matching.length, 0, '이 칩 검사는 해당 종목 거래가 없는 합성 fixture를 요구합니다.');
+    await press(await find(['button', 'link'], /^삼성전자(?:$|[ ·])/));
+    const dialog = await until(() => find(['dialog'], /거래/, null, false), 'F10: 인식 종목 칩이 거래 입력으로 연결되지 않습니다.');
+    assert(!await instrumentDialog(false), '인식 종목 칩이 사진 종목 수정으로 연결됐습니다.');
+    const instrument = await find(['textbox', 'combobox'], /^종목(?:$|[ (])/, dialog);
+    assert.equal(await cdp.call(instrument, 'function(){return this.value;}'), '삼성전자', '선택 종목이 거래 초안에 없습니다.');
+    if (before.asset.dates.length === 1) {
+      const date = await find(['Date', 'textbox', 'combobox'], /^날짜(?:$|[ (])/, dialog);
+      assert.equal(await cdp.call(date, 'function(){return this.value;}'), before.asset.dates[0], '사진 기록 날짜가 거래 초안과 다릅니다.');
+    }
+    for (const name of ['수량', '단가', '금액', '실현손익']) {
+      const number = await find(['textbox', 'spinbutton'], new RegExp(`^${name}(?:$|[ (])`), dialog, name !== '실현손익');
+      if (number) assert.equal(await cdp.call(number, 'function(){return this.value;}'), '', `${name}을 추측해서 채웠습니다.`);
+    }
+    await press(await find(['button'], /^(취소|닫기)$/, dialog));
+    await until(async () => !await find(['dialog'], /거래/, null, false), '거래 입력 취소 후 닫히지 않습니다.');
     assert.deepEqual(await snapshot(f.asset_id), before); assert.equal(mutations.length, count);
     assert.equal(await cdp.eval('location.href'), url);
-    assert(await cdp.eval(`document.activeElement?.getAttribute('aria-label')?.includes('삼성전자')`), '닫은 후 누른 종목 칩으로 초점이 돌아오지 않습니다.');
+    assert(await cdp.eval(`(() => {const e=document.activeElement;return (e?.getAttribute('aria-label')||e?.textContent||'').includes('삼성전자');})()`), '닫은 후 누른 종목 칩으로 초점이 돌아오지 않습니다.');
   });
 
   await check('metadata-note-draft-kept', async () => {

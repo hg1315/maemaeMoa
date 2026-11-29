@@ -235,7 +235,7 @@ class UploadOriginTests(DeviceCase):
         asset = response.json()["items"][0]
         self.assert_asset_shape(asset)
         self.assertEqual(asset["origin"], {"device": "갤럭시 S24", **ORIGIN})
-        self.assertEqual(asset["dates"], [], "찍은 시각은 기록 날짜가 아니다")
+        self.assertEqual(asset["dates"], ["2026-11-28"], "F10: 기기 촬영 시각은 사진 기본 날짜 후보다")
         self.assertEqual(self.get_asset(asset["id"])["origin"], asset["origin"])
         self.assertEqual(self.get_json("/api/devices")["items"][0]["uploads"], 1)
 

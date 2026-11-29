@@ -343,6 +343,8 @@ def protected_requests(asset_id):
         ("종목", "GET", "/api/instruments", {}),
         ("태그", "GET", "/api/tags", {}),
         ("달력", "GET", "/api/calendar?month=2026-02", {}),
+        ("기록 있는 달", "GET", "/api/calendar/months?year=2026", {}),
+        ("월·년 종합", "GET", "/api/calendar/overview?unit=year", {}),
         ("통계", "GET", "/api/stats", {}),
         ("로그아웃", "POST", "/api/auth/logout", {}),
     ]

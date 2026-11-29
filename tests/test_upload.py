@@ -115,15 +115,16 @@ class UploadDefaultsTests(UploadCase):
         stats = self.get_json("/api/stats")
         self.assertEqual((stats["undated"], stats["latest_date"]), (len(names), None))
 
-    def test_record_date_is_not_guessed_from_exif(self):
-        """A19: 촬영 시각(EXIF)도 파일 수정일과 같은 추측이다."""
+    def test_record_date_defaults_to_valid_exif(self):
+        """F10은 이전 A19를 대체한다. 유효한 EXIF는 사진 기본 기록 날짜다."""
         exif = Image.Exif()
         exif[0x0132] = "2024:02:02 10:10:10"
         exif.get_ifd(0x8769)[0x9003] = "2024:02:02 10:10:10"
         exif.get_ifd(0x8769)[0x9004] = "2024:02:02 10:10:10"
         asset = self.upload_one(jpeg_bytes((320, 200), exif=exif), "IMG_20240202_101010.jpg")
-        self.assertEqual(asset["dates"], [])
-        self.assertEqual(self.get_json("/api/calendar", month="2024-02"), {"days": []})
+        self.assertEqual(asset["dates"], ["2024-02-02"])
+        self.assertEqual(self.get_json("/api/calendar", month="2024-02"),
+                         {"days": [{"date": "2024-02-02", "count": 1}]})
 
 
 class MultiUploadTests(UploadCase):
