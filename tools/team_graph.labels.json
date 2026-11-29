@@ -67,6 +67,7 @@
   "mismatch": "배정 브랜치",
   "noBranch": "브랜치 분리됨",
   "persistenceError": "기존 상태 읽기 실패 · 원본 보존·저장 보류",
+  "saveError": "상태 저장 실패 · 다시 시도 중 ({0})",
   "signalTime": "누적 신호",
   "phases": {
     "waiting": "대기",

@@ -26,6 +26,7 @@ $StaleSeconds = [Math]::Max(1, $StaleSeconds)
 $AgentSeconds = [Math]::Max(1, $AgentSeconds)
 $GitSeconds = [Math]::Max(1, $GitSeconds)
 $FrameMs = [Math]::Max(50, $FrameMs)
+$HistoryMinutes = [Math]::Max(1, $HistoryMinutes)
 $repoDir = Split-Path -Parent $PSScriptRoot
 if ($RepoPath) { $repoDir = [IO.Path]::GetFullPath($RepoPath) }
 else {
@@ -95,6 +96,12 @@ foreach ($teamName in @('Claude', 'Codex')) {
         $roles += $role
     }
 }
+# The eight per-team activity keys this graph owns, whatever -Team shows. Only these are trimmed to the last
+# HistoryMinutes minutes; legacy shared role keys, unknown keys and unknown entries are saved back as read.
+$teamHistoryKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+foreach ($teamName in @('Claude', 'Codex')) {
+    foreach ($template in $roleTemplates) { [void]$teamHistoryKeys.Add('team/' + $teamName + '/' + $teamName.ToLowerInvariant() + '-' + $template.Suffix) }
+}
 
 # ---------- labels ----------
 
@@ -116,6 +123,7 @@ $L = @{
     flow = 'IMPLEMENT -> CROSS REVIEW -> LEAD INTEGRATION'; legacy = 'Legacy shared roles: {0}; new team logs separate'
     observationNote = 'obs = observed agent signal, not task progress'; mismatch = 'expected'; noBranch = 'detached'
     persistenceError = 'State unreadable: preserving file; saving suspended'
+    saveError = 'State save failed ({0}): retrying'
     signalTime = 'SIGNAL TIME'
     phases = @{ waiting = 'waiting'; implementing = 'implementing'; reviewing = 'reviewing'; integrating = 'integrating'; managing = 'managing'; done = 'done'; blocked = 'blocked'; working = 'working' }
 }
@@ -154,6 +162,7 @@ $script:WorkWritable = $true
 $script:HistoryWritable = $true
 $script:WorkDirty = $false
 $script:PersistenceWarning = ''
+$script:SaveFailed = @{}
 $script:Worktrees = @()
 $script:LeadName = 'codex-lead'
 $script:LeadTask = $L.leadTask
@@ -399,23 +408,38 @@ function Write-GraphState([string]$path, [string]$json) {
     $tempPath = $path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
     try {
         [IO.File]::WriteAllText($tempPath, $json, (New-Object System.Text.UTF8Encoding $false))
-        if ([IO.File]::Exists($path)) { [IO.File]::Replace($tempPath, $path, $null) }
+        # No backup file. Windows PowerShell 5.1 turns $null into "" for a string argument, and File.Replace then
+        # throws on the empty backup path, so the real null must be passed as [NullString]::Value.
+        if ([IO.File]::Exists($path)) { [IO.File]::Replace($tempPath, $path, [NullString]::Value) }
         else { [IO.File]::Move($tempPath, $path) }
     } finally { if ([IO.File]::Exists($tempPath)) { [IO.File]::Delete($tempPath) } }
 }
 
+# A failed save is shown in the footer (and on exit) until the same file saves again; it is never swallowed.
+function Set-SaveResult([string]$path, [bool]$ok) {
+    $name = Split-Path -Leaf $path
+    if ($ok) { [void]$script:SaveFailed.Remove($name) } else { $script:SaveFailed[$name] = $true }
+}
+
+function Get-SaveWarning {
+    if ($script:SaveFailed.Count -eq 0) { return '' }
+    return ($L.saveError -f ((@($script:SaveFailed.Keys) | Sort-Object) -join ', '))
+}
+
 function Save-WorkTime {
     if (-not $script:CanWriteState -or -not $script:WorkWritable -or -not $script:WorkDirty) { return }
+    # Stamp the attempt, not only success: a failing save is retried on the next 20-second turn, not every poll.
+    $script:WorkSaved = Get-Date
     try {
         if ($null -eq $script:WorkDocument) { $script:WorkDocument = [pscustomobject]@{} }
         $script:WorkDocument | Add-Member -NotePropertyName seconds -NotePropertyValue ([long][Math]::Floor($script:WorkSeconds)) -Force
         $script:WorkDocument | Add-Member -NotePropertyName saved -NotePropertyValue (Get-Date).ToString('s') -Force
         $json = $script:WorkDocument | ConvertTo-Json -Depth 100 -Compress
         Write-GraphState $worktimeFile $json
-        $script:WorkSaved = Get-Date
         $script:WorkDirty = $false
+        Set-SaveResult $worktimeFile $true
     }
-    catch { }
+    catch { Set-SaveResult $worktimeFile $false }
 }
 
 function Update-WorkTime {
@@ -529,8 +553,9 @@ function Save-ActivityLog {
             $out[[string]$k] = $row
         }
         Write-GraphState $historyFile ($out | ConvertTo-Json -Depth 100 -Compress)
+        Set-SaveResult $historyFile $true
     }
-    catch { }
+    catch { Set-SaveResult $historyFile $false }
 }
 
 function Read-ActivityLog {
@@ -562,6 +587,17 @@ function Update-History {
         $st = Get-StatusOf $role.Name
         $minuteKey = [string]$minute
         if (-not $log.ContainsKey($minuteKey) -or (Get-StatusRank $st) -gt (Get-StatusRank ([string]$log[$minuteKey]))) { $log[$minuteKey] = $st }
+    }
+    # Trim only the eight new team keys to the last HistoryMinutes minutes. An entry is dropped only when its key is
+    # a plain minute number at or before the cutoff; legacy/unknown keys and non-minute entries stay untouched.
+    $cutoff = $minute - $HistoryMinutes
+    foreach ($k in @($script:History.Keys)) {
+        if (-not $teamHistoryKeys.Contains([string]$k)) { continue }
+        $log = $script:History[$k]
+        foreach ($entry in @($log.Keys)) {
+            [long]$m = 0
+            if ([long]::TryParse([string]$entry, [Globalization.NumberStyles]::None, [Globalization.CultureInfo]::InvariantCulture, [ref]$m) -and $m -le $cutoff) { $log.Remove($entry) }
+        }
     }
     if ($live -and $minute -ne $script:HistorySaved) { Save-ActivityLog; $script:HistorySaved = $minute }
 }
@@ -730,7 +766,10 @@ function Draw-Scene {
     $w = $script:W; $h = $script:H
     $teams = @($roles | ForEach-Object { $_.Team } | Select-Object -Unique)
     $teamTitle = $L.bothTeam
-    if ($teams.Count -eq 1) { $teamTitle = $teams[0] + ' TEAM' }
+    if ($teams.Count -eq 1) {
+        $teamTitle = $L.team
+        if ($teams[0] -eq 'Codex') { $teamTitle = $L.codexTeam }
+    }
     $clock = Format-Clock $script:WorkSeconds
     if (-not $script:WorkWritable) { $clock = '--:--:--' }
     $clock = $L.signalTime + ' ' + $clock
@@ -751,11 +790,16 @@ function Draw-Scene {
     $maxFlows = 3
     if ($h -lt 34) { $maxFlows = 1 }
     if ($flows.Count -gt 0) {
-        foreach ($flow in @($flows | Select-Object -First $maxFlows)) {
+        $shownFlows = @($flows | Select-Object -First $maxFlows)
+        # Flows that do not fit are counted on the last shown line (+N), like the pipeline steps.
+        $hiddenFlows = $flows.Count - $shownFlows.Count
+        for ($flowIndex = 0; $flowIndex -lt $shownFlows.Count; $flowIndex++) {
+            $flow = $shownFlows[$flowIndex]
             $state = [string]$flow.stage
             if ($L.phases.ContainsKey($state)) { $state = $L.phases[$state] }
             $text = [string]$flow.id + ': ' + (Get-AgentCaption ([string]$flow.implementer)) + ' > ' + (Get-AgentCaption ([string]$flow.reviewer)) + ' > ' + $L.lead
             $right = '[' + $state + ']'
+            if ($hiddenFlows -gt 0 -and $flowIndex -eq ($shownFlows.Count - 1)) { $right += ' +' + $hiddenFlows }
             Put $y 0 (Get-ShortText $text ($w - (Get-TextWidth $right) - 1)) $col.Gray
             PutRight $y ($w - 1) $right $col.Text
             $y++
@@ -850,8 +894,10 @@ function Draw-Scene {
     $footer = $L.observationNote
     if (-not $script:HerdrOk) { $footer = $L.herdrDown }
     elseif ($script:ConfigWarning -and $flows.Count -gt 0) { $footer = $script:ConfigWarning }
-    if ($script:PersistenceWarning) { $footer = $script:PersistenceWarning }
-    Put ($h - 1) 0 (Fit $footer $w) $col.Dim
+    $footerColor = $col.Dim
+    $warnings = @(@((Get-SaveWarning), $script:PersistenceWarning) | Where-Object { $_ })
+    if ($warnings.Count -gt 0) { $footer = $warnings -join ' | '; $footerColor = $col.Block }
+    Put ($h - 1) 0 (Fit $footer $w) $footerColor
 }
 
 # ---------- main ----------
@@ -904,5 +950,11 @@ try {
     }
 }
 finally {
-    if ($live) { Save-WorkTime; Save-ActivityLog; [Console]::Write("${E}[0m${E}[?25h${E}[?1049l") }
+    if ($live) {
+        Save-WorkTime; Save-ActivityLog
+        [Console]::Write("${E}[0m${E}[?25h${E}[?1049l")
+        # The alternate screen is gone after exit, so a save that is still failing is repeated on stderr.
+        $saveWarning = Get-SaveWarning
+        if ($saveWarning) { [Console]::Error.WriteLine($saveWarning) }
+    }
 }
