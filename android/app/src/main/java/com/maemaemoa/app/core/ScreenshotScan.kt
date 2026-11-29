@@ -95,8 +95,12 @@ class ScreenshotScan(
     /** "지난 스샷도 올리기"로 넣을 사진: 고른 앱의 스크린샷 가운데 아직 대기열에 없고 처리하지 않은 것 전부. */
     fun olderScreenshots(queue: UploadQueue, settings: UploadSettings): List<ScreenshotCandidate> {
         val found = ArrayList<ScreenshotCandidate>()
+        val paused = queue.all().filter {
+            it.state == QueueItem.State.WAITING && !it.includeOlder && !UploadPolicy.canUpload(it, settings)
+        }.mapTo(HashSet()) { it.mediaId }
         forEach(0) { candidate ->
-            if (UploadPolicy.shouldUpload(candidate, settings, includeOlder = true) && !queue.hasSeen(candidate.mediaId)) found += candidate
+            if (UploadPolicy.shouldUpload(candidate, settings, includeOlder = true) &&
+                (!queue.hasSeen(candidate.mediaId) || candidate.mediaId in paused)) found += candidate
         }
         return found
     }

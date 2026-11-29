@@ -281,7 +281,8 @@ class UploadFailureNoteTest {
         assertEquals("HTTP 503", lastFailure(ApiException(503, "x")).lastFailure)
         assertEquals("HTTP 401", lastFailure(ApiException(401, "x")).lastFailure)
         assertEquals("사진 파일 없음(지워짐)", lastFailure(null, missing = true).lastFailure)
-        assertEquals("사진 권한 없음", lastFailure(SecurityException()).lastFailure)
+        assertTrue(lastFailure(SecurityException()).paused)
+        assertEquals(null, lastFailure(SecurityException()).lastFailure)
     }
 
     @Test

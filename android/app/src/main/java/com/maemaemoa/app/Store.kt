@@ -119,10 +119,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("auto_upload", true)
         set(value) = setAutoUpload(value, System.currentTimeMillis())
 
-    fun setAutoUpload(enabled: Boolean, nowMillis: Long) {
+    fun setAutoUpload(enabled: Boolean, nowMillis: Long) = synchronized(POLICY_LOCK) {
         val editor = prefs.edit().putBoolean("auto_upload", enabled)
         if (enabled && !autoUpload) editor.putLong("auto_upload_since", nowMillis)
         editor.commit()
+        Unit
     }
 
     /** 자동 올리기를 마지막으로 켠 시각(처음부터 켜져 있었으면 0). */
@@ -145,17 +146,18 @@ class AppSettings(context: Context) {
         else -> emptyMap()
     }
 
-    fun setAppSelected(app: String, selected: Boolean, nowMillis: Long) {
+    fun setAppSelected(app: String, selected: Boolean, nowMillis: Long) = synchronized(POLICY_LOCK) {
         val current = selection().toMutableMap()
         if (selected) current.putIfAbsent(app, nowMillis) else current.remove(app)
         prefs.edit().putString("selected_apps", MiniJson.write(current.toSortedMap())).commit()
+        Unit
     }
 
     /** 초안 전체를 한 번에 적용한다. 남아 있는 앱은 선택 시각을 그대로 보존한다. */
-    fun replaceSelectedApps(selected: Set<String>, nowMillis: Long): Boolean {
+    fun replaceSelectedApps(selected: Set<String>, nowMillis: Long): Boolean = synchronized(POLICY_LOCK) {
         val current = selection()
         val replacement = selected.sorted().associateWith { current[it] ?: nowMillis }
-        return prefs.edit().putString("selected_apps", MiniJson.write(replacement)).commit()
+        prefs.edit().putString("selected_apps", MiniJson.write(replacement)).commit()
     }
 
     /** 401을 받아 멈춘 상태. 다시 연결하면 풀린다. */
@@ -230,12 +232,12 @@ class AppSettings(context: Context) {
         prefs.edit().putString("queue", queue.serialize()).commit()
     }
 
-    fun uploadSettings(connection: Connection): UploadSettings = UploadSettings(
+    fun uploadSettings(connection: Connection): UploadSettings = synchronized(POLICY_LOCK) { UploadSettings(
         enabled = autoUpload,
         selectedApps = selection(),
         pairedAtMillis = connection.pairedAtMillis,
         enabledSinceMillis = autoUploadSinceMillis,
-    )
+    ) }
 
     /** 새로 연결할 때: 대기열과 멈춤 상태를 지우고, 연결한 시각부터 살핀다. 고른 앱과 켜기·Wi-Fi 설정은 남긴다. */
     fun startFresh(pairedAtMillis: Long) {
@@ -253,5 +255,9 @@ class AppSettings(context: Context) {
 
     fun clearAll() {
         prefs.edit().clear().commit()
+    }
+
+    private companion object {
+        val POLICY_LOCK = Any()
     }
 }

@@ -52,6 +52,10 @@ data class UploadSettings(
  *    "지난 스샷도 올리기"를 누른 경우([includeOlder])만 시각을 보지 않는다. 시각은 초 단위로 비교한다(DATE_ADDED가 초 단위).
  */
 object UploadPolicy {
+    fun canUpload(item: QueueItem, settings: UploadSettings): Boolean = shouldUpload(
+        ScreenshotCandidate(item.mediaId, item.displayName, item.relativePath, item.dateAddedMillis), settings, item.includeOlder,
+    )
+
     /** 앱 이름을 읽지 못한 스크린샷을 고를 때의 키. 실제 앱 이름은 비어 있지 않으므로 겹치지 않는다. */
     const val NO_APP = ""
 

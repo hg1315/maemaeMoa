@@ -8,6 +8,7 @@ import com.maemaemoa.app.core.PhotoAccess
 import com.maemaemoa.app.core.RunEvents
 import com.maemaemoa.app.core.ScanStats
 import com.maemaemoa.app.core.UploadRunner
+import com.maemaemoa.app.core.UploadPolicy
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -61,13 +62,17 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
             save()
         }
 
-        val report = runner.uploadDue(queue, { isStopped }, save)
+        val report = runner.uploadDue(queue, { isStopped || settings.disconnected }, save = save,
+            currentSettings = { settings.uploadSettings(connection) }, photoAccess = { MediaScanner.access(context) })
+        if (report.paused) settings.lastResult = context.getString(
+            if (MediaScanner.access(context) == PhotoAccess.FULL) R.string.last_result_paused_policy else R.string.last_result_paused_photos)
+        if (report.paused) Notifier.stalled(context, 0)
         report.lastFailure?.let { settings.recordFailure(it, System.currentTimeMillis()) }
         if (report.stopped) {
             stop(context, settings)
             return
         }
-        if (report.uploaded + report.duplicates > 0) {
+        if (!report.paused && report.uploaded + report.duplicates > 0) {
             val at = LocalDateTime.now().format(DateTimeFormatter.ofPattern("M월 d일 HH:mm"))
             settings.lastResult = context.getString(R.string.last_result_uploaded, at, report.uploaded + report.duplicates)
         }
@@ -83,7 +88,9 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
             Thread.sleep(ANALYSIS_POLL_MILLIS)
         }
 
-        val retryAt = queue.nextWakeMillis()
+        val retryAt = queue.nextWakeMillis { item ->
+            MediaScanner.access(context) == PhotoAccess.FULL && UploadPolicy.canUpload(item, settings.uploadSettings(connection))
+        }
         val laterDelay = listOfNotNull(
             retryAt?.let { it - System.currentTimeMillis() },
             if (queue.awaitingAnalysis().isNotEmpty()) ANALYSIS_FOLLOW_UP_MILLIS else null,

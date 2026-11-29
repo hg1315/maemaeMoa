@@ -18,6 +18,8 @@ class UploadRunnerTest {
 
     private class FakeGallery(val shots: MutableList<ScreenshotCandidate> = mutableListOf()) : Gallery {
         val missing = mutableSetOf<Long>()
+        var onOpen: () -> Unit = {}
+        var denied = false
         var pages = 0
         override fun screenshotsAfter(after: ScanPosition, limit: Int): List<ScreenshotCandidate> {
             pages++
@@ -26,6 +28,8 @@ class UploadRunnerTest {
                 .take(limit)
         }
         override fun open(item: QueueItem): InputStream {
+            if (denied) throw SecurityException()
+            onOpen()
             if (item.mediaId in missing) throw FileNotFoundException()
             return ByteArrayInputStream(byteArrayOf(1, 2, 3))
         }
@@ -192,9 +196,91 @@ class UploadRunnerTest {
     fun stopsWhenTheSystemStopsTheWork() {
         val server = FakeServer()
         val queue = UploadQueue().apply { (1L..3L).forEach { add(shot(it)) } }
-        var calls = 0
-        runner(server, FakeGallery(), Events()).uploadDue(queue, { calls++ >= 1 }) {}
+        var stopped = false
+        server.replies += { stopped = true; UploadResult("asset-1", false) }
+        runner(server, FakeGallery(), Events()).uploadDue(queue, { stopped }) {}
         assertEquals(1, server.uploads.size)
+    }
+
+    @Test fun deselectionDuringSendingPausesTheNextFileWithoutDiscardingIt() {
+        val server = FakeServer()
+        val queue = UploadQueue().apply { add(shot(1)); add(shot(2)) }
+        var live = settings
+        server.replies += { live = live.copy(selectedApps = emptyMap()); UploadResult("asset-1", false) }
+        val report = runner(server, FakeGallery(), Events()).uploadDue(queue, { false }, currentSettings = { live }) {}
+        assertEquals(1, server.uploads.size)
+        assertTrue(report.paused)
+        assertEquals(0, queue.all().single { it.mediaId == 2L }.attempts)
+        assertEquals(QueueItem.State.WAITING, queue.all().single { it.mediaId == 2L }.state)
+    }
+
+    @Test fun automaticOffAndNewSelectionTimeKeepOldQueuePaused() {
+        val server = FakeServer()
+        val queue = UploadQueue().apply { add(shot(1)) }
+        var live = settings.copy(enabled = false)
+        val r = runner(server, FakeGallery(), Events())
+        assertTrue(r.uploadDue(queue, { false }, currentSettings = { live }) {}.paused)
+        live = settings.copy(enabledSinceMillis = now)
+        assertTrue(r.uploadDue(queue, { false }, currentSettings = { live }) {}.paused)
+        live = settings.copy(selectedApps = mapOf("M-STOCK" to now))
+        assertTrue(r.uploadDue(queue, { false }, currentSettings = { live }) {}.paused)
+        assertTrue(server.uploads.isEmpty())
+        assertEquals(0, queue.all().single().attempts)
+        assertEquals(null, queue.nextWakeMillis { UploadPolicy.canUpload(it, live) })
+    }
+
+    @Test fun permissionLossAndPartialAccessPauseWithoutFailuresAndRecoveryResumes() {
+        val server = FakeServer()
+        val events = Events()
+        val queue = UploadQueue().apply { add(shot(1)) }
+        var access = PhotoAccess.NONE
+        val r = runner(server, FakeGallery(), events)
+        for (state in listOf(PhotoAccess.NONE, PhotoAccess.PARTIAL)) {
+            access = state
+            val report = r.uploadDue(queue, { false }, currentSettings = { settings }, photoAccess = { access }) {}
+            assertTrue(report.paused)
+            assertEquals(0, report.retrying)
+            assertEquals(null, report.lastFailure)
+            assertEquals(0, queue.all().single().attempts)
+        }
+        assertTrue(server.uploads.isEmpty())
+        assertTrue(events.stalled.isEmpty())
+        access = PhotoAccess.FULL
+        assertEquals(1, r.uploadDue(queue, { false }, currentSettings = { settings }, photoAccess = { access }) {}.uploaded)
+    }
+
+    @Test fun settingsChangedWhileOpeningFileAreCheckedBeforeSending() {
+        val server = FakeServer()
+        val queue = UploadQueue().apply { add(shot(1)) }
+        var live = settings
+        val gallery = FakeGallery().apply { onOpen = { live = live.copy(enabled = false) } }
+        assertTrue(runner(server, gallery, Events()).uploadDue(queue, { false }, currentSettings = { live }) {}.paused)
+        assertTrue(server.uploads.isEmpty())
+        assertEquals(1, queue.size)
+    }
+
+    @Test fun securityExceptionDoesNotGrowRetryCount() {
+        val server = FakeServer()
+        val queue = UploadQueue().apply { add(shot(1)) }
+        val gallery = FakeGallery().apply { denied = true }
+        val report = runner(server, gallery, Events()).uploadDue(queue, { false }, currentSettings = { settings }) {}
+        assertTrue(report.paused)
+        assertEquals(0, queue.all().single().attempts)
+        assertTrue(server.uploads.isEmpty())
+    }
+
+    @Test fun manualBacklogApprovalSurvivesRestartButDoesNotBypassOffOrDeselection() {
+        val candidate = shot(1, added = paired - 10_000)
+        val gallery = FakeGallery(mutableListOf(candidate))
+        val server = FakeServer()
+        val r = runner(server, gallery, Events())
+        val queue = UploadQueue().apply { add(candidate) }
+        assertEquals(1, r.addOlder(queue, settings))
+        val restored = UploadQueue.deserialize(queue.serialize())
+        assertTrue(restored.all().single().includeOlder)
+        assertTrue(r.uploadDue(restored, { false }, currentSettings = { settings.copy(enabled = false) }) {}.paused)
+        assertTrue(r.uploadDue(restored, { false }, currentSettings = { settings.copy(selectedApps = emptyMap()) }) {}.paused)
+        assertEquals(1, r.uploadDue(restored, { false }, currentSettings = { settings }) {}.uploaded)
     }
 
     @Test

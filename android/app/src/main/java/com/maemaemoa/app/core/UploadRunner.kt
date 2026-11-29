@@ -40,6 +40,8 @@ data class UploadReport(
     val stopped: Boolean = false,
     /** 이번에 마지막으로 실패한 까닭 한 줄("HTTP 503", "연결 안 됨", "사진 파일 없음" 같은 분류만). */
     val lastFailure: String? = null,
+    /** 사용자 정책 또는 사진 권한 때문에 쉬는 중이다. 실패·재시도 횟수에 더하지 않는다. */
+    val paused: Boolean = false,
 )
 
 /**
@@ -67,25 +69,42 @@ class UploadRunner(
         scanner.scanNew(queue, settings, scannedUntilSeconds, clock())
 
     /** "지난 스샷도 올리기": 고른 앱의 스크린샷을 시각과 상관없이 넣는다. 넣은 장수를 돌려준다(확인 창이 센 수와 같다). */
-    fun addOlder(queue: UploadQueue, settings: UploadSettings): Int =
-        scanner.olderScreenshots(queue, settings).count { queue.add(it) }
+    fun addOlder(queue: UploadQueue, settings: UploadSettings): Int {
+        return scanner.olderScreenshots(queue, settings).count { candidate ->
+            queue.approveOlder(candidate.mediaId) || queue.add(candidate, includeOlder = true)
+        }
+    }
 
     /**
      * 때가 된 사진을 올린다. 401을 받으면 그 자리에서 멈추고 [RunEvents.disconnected]를 부른다.
      * 한 장이라도 올라가면 서버가 다시 응답하는 것이므로, 다시 시도를 기다리던 사진도 이번에 함께 올린다.
      * 끝나면 오래 올리지 못한 사진이 새로 생겼는지 보고 [RunEvents.stalled]로 알린다(포기하지 않는다).
      */
-    fun uploadDue(queue: UploadQueue, isStopped: () -> Boolean, save: () -> Unit): UploadReport {
+    fun uploadDue(
+        queue: UploadQueue, isStopped: () -> Boolean,
+        currentSettings: (() -> UploadSettings)? = null,
+        photoAccess: () -> PhotoAccess = { PhotoAccess.FULL },
+        save: () -> Unit,
+    ): UploadReport {
         var report = UploadReport()
         val hadStalled = queue.stalledCount() > 0
         val tried = HashSet<Long>()
+        fun eligible(item: QueueItem): Boolean = photoAccess() == PhotoAccess.FULL &&
+            (currentSettings?.let { UploadPolicy.canUpload(item, it()) } ?: true)
         while (!isStopped()) {
+            if (photoAccess() != PhotoAccess.FULL) return report.copy(paused = true)
             val item = queue.due(clock()).firstOrNull { it.mediaId !in tried } ?: break
             tried += item.mediaId
+            if (!eligible(item)) {
+                report = report.copy(paused = true)
+                continue
+            }
             val outcome: Outcome
             var assetId: String? = null
             try {
                 val result = gallery.open(item).use { input ->
+                    // 파일을 여는 사이 권한·설정이 바뀐 경우도 전송 전에 다시 확인한다.
+                    if (isStopped() || !eligible(item)) return report.copy(paused = true)
                     val candidate = ScreenshotCandidate(item.mediaId, item.displayName, item.relativePath, item.dateAddedMillis)
                     server.upload(item.displayName, gallery.mimeType(item), input, UploadPolicy.origin(candidate, zone))
                 }
@@ -121,20 +140,17 @@ class UploadRunner(
                 save()
                 continue
             } catch (_: SecurityException) {
-                // 사진 권한이 그사이 거두어졌다. 권한이 돌아오면 다시 시도한다.
-                queue.record(item.mediaId, Outcome.RETRY, clock())
-                report = report.copy(retrying = report.retrying + 1, lastFailure = "사진 권한 없음")
-                save()
-                continue
+                // 권한 거절은 서버 실패가 아니다. 대기열과 재시도 횟수를 그대로 보존한다.
+                return report.copy(paused = true)
             }
             queue.record(item.mediaId, outcome, clock(), assetId)
             queue.wake(clock(), except = tried)
             save()
         }
-        val newlyStalled = queue.needsWarning()
+        val newlyStalled = queue.needsWarning().filter(::eligible)
         if (newlyStalled.isNotEmpty()) {
             queue.markWarned(newlyStalled)
-            events.stalled(queue.stalledCount())
+            events.stalled(queue.all().count { it.state == QueueItem.State.WAITING && RetryPolicy.shouldWarn(it.attempts) && eligible(it) })
             save()
         } else if (hadStalled && queue.stalledCount() == 0) {
             events.stalled(0)

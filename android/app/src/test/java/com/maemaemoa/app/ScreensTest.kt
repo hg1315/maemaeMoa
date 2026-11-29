@@ -144,7 +144,8 @@ class ScreensTest : RoboTestBase() {
         assertEquals(app.getString(R.string.notify_off), settings.text(R.id.notify_status))
         assertTrue(settings.visible(R.id.notify_button))
         assertEquals(app.getString(R.string.battery_optimized), settings.text(R.id.battery_status))
-        assertEquals("올릴 사진 0장 · 인식 결과를 기다리는 사진 0장", settings.text(R.id.queue_status))
+        assertTrue(settings.text(R.id.queue_status).startsWith("올릴 사진 0장 · 인식 결과를 기다리는 사진 0장"))
+        assertTrue(settings.text(R.id.queue_status).contains(app.getString(R.string.last_result_paused_photos)))
         assertTrue(settings.text(R.id.connection_info).contains("시험 폰"))
     }
 

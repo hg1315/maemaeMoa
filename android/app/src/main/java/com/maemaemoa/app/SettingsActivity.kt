@@ -223,7 +223,13 @@ class SettingsActivity : ComponentActivity() {
             queue.all().count { it.state == QueueItem.State.WAITING },
             queue.all().count { it.state == QueueItem.State.UPLOADED },
         )
-        findViewById<TextView>(R.id.queue_status).text = if (stalled > 0) status + "\n" + getString(R.string.settings_queue_stalled, stalled) else status
+        val hint = when {
+            access != PhotoAccess.FULL -> getString(R.string.last_result_paused_photos)
+            !settings.autoUpload -> getString(R.string.last_result_paused_policy)
+            stalled > 0 -> getString(R.string.settings_queue_stalled, stalled)
+            else -> ""
+        }
+        findViewById<TextView>(R.id.queue_status).text = if (hint.isNotEmpty()) "$status\n$hint" else status
         val last = settings.lastResult
         findViewById<TextView>(R.id.last_result).apply {
             text = last

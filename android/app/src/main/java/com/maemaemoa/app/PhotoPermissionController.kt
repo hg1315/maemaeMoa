@@ -7,10 +7,13 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.maemaemoa.app.core.PhotoAccess
 
 /** 본 화면·설정·앱 선택이 같은 요청 상태와 영구 거절 이력을 사용한다. */
 class PhotoPermissionController(private val activity: ComponentActivity, private val changed: () -> Unit) {
+    private var explanation: AlertDialog? = null
     private val session get() = (activity.application as MoaApplication).photoPrompt
     private val prefs get() = activity.getSharedPreferences("moa_photo_permission", 0)
     private val launcher = activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -20,6 +23,16 @@ class PhotoPermissionController(private val activity: ComponentActivity, private
     private val settingsLauncher = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         session.finish()
         refresh()
+    }
+
+    init {
+        activity.lifecycle.addObserver(LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_DESTROY && explanation != null) {
+                explanation?.dismiss()
+                explanation = null
+                session.finish() // 설명 창 중 회전해도 해당 진입의 처리 이력은 남긴다.
+            }
+        })
     }
 
     fun requiresSettings(): Boolean =
@@ -45,11 +58,11 @@ class PhotoPermissionController(private val activity: ComponentActivity, private
             return // 상시 안내 버튼에서만 설정으로 이동한다. onResume에서는 자동 이동하지 않는다.
         }
         if (activity.shouldShowRequestPermissionRationale(MediaScanner.imagePermissions().first())) {
-            AlertDialog.Builder(activity)
+            explanation = AlertDialog.Builder(activity)
                 .setMessage(R.string.photo_request_reason)
-                .setPositiveButton(R.string.photo_allow) { _, _ -> launch() }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> session.finish() }
-                .setOnCancelListener { session.finish() }
+                .setPositiveButton(R.string.photo_allow) { _, _ -> explanation = null; launch() }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> explanation = null; session.finish() }
+                .setOnCancelListener { explanation = null; session.finish() }
                 .show()
         } else launch()
     }
