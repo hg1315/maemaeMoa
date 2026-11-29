@@ -9,6 +9,9 @@
   그 DB를 새 코드로 열어 마이그레이션을 본다. 스키마를 몰라도 되게 DB의 표·행은 실행할 때 읽어 비교한다.
 - 관리자 추가 도구는 하위 프로세스로 돌리고 비밀번호는 표준 입력으로만 넘긴다. 도구를 돌리는 동안 서버는 닫아 둔다(F13-A3).
 - 구현(tools/admin_user.py)이 이 브랜치에 없으면 모두 건너뛴다.
+
+보완(계약 2c5f490): 사용자명 규칙(NFC·앞뒤 공백 제거·대소문자 구별, NFKC·casefold로 합치지 않음), 기기 목록·연결 해제·
+10대 한도의 전체 공유, 비노출 입력(터미널 아님·echo 제어 실패는 거절, 표준 입력은 --password-stdin일 때만), 일반 완료 문구.
 """
 
 import hashlib
@@ -22,6 +25,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 import zipfile
 from collections import Counter
@@ -50,6 +54,9 @@ META_TABLE = re.compile(r"(version|meta|migration|schema)", re.IGNORECASE)
 ACCOUNT_ROUTE = re.compile(r"(user|admin|account|signup|sign-up|register|member|invite)", re.IGNORECASE)
 TRADE = {"date": "2026-01-29", "side": "buy", "instrument": "기아", "quantity": 3, "price": 100, "amount": 300}
 TOOL_TIMEOUT = 120
+# 비노출 입력을 거절해야 하는 경우. 거절하지 않고 입력을 기다리면 이 시간 뒤에 실패로 끝낸다.
+HIDDEN_INPUT_TIMEOUT = 30
+DEVICE_KEYS = {"id", "name", "created_at", "last_used_at", "uploads"}   # 계약 "기기 토큰"의 Device
 
 
 def new_secret(length=None):
@@ -295,21 +302,26 @@ class F13Case(MoaTestCase):
 
     # ---- 도구 ----
 
-    def run_tool(self, username, password, *extra, data_dir=None, stdin=None, use_stdin_flag=True):
+    def run_tool(self, username, password, *extra, data_dir=None, stdin=None, use_stdin_flag=True,
+                 timeout=TOOL_TIMEOUT, prefix=()):
         """tools/admin_user.py. 비밀번호는 표준 입력으로만 준다(끝 줄바꿈 없이, F13-A4).
 
         기본 데이터 위치(MOA_DATA_DIR)는 빈 미끼 폴더로 둔다. 도구가 --data를 무시하면 미끼에 무엇이 생긴다.
+        prefix가 있으면 도구 앞에 끼운다(비노출 입력 실패를 흉내 내는 감싸개, HiddenInputTests).
         """
         decoy = Path(tempfile.mkdtemp(prefix="decoy-", dir=SESSION_TMP))
         self.addCleanup(shutil.rmtree, decoy, True)
-        args = [sys.executable, str(TOOL), "--data", str(data_dir or self.data_dir), "--username", username]
+        args = [sys.executable, *prefix, str(TOOL), "--data", str(data_dir or self.data_dir), "--username", username]
         if use_stdin_flag:
             args.append("--password-stdin")
         args.extend(extra)
-        completed = subprocess.run(
-            args, input=password if stdin is None else stdin, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=TOOL_TIMEOUT, cwd=str(REPO_ROOT), env=child_env(decoy),
-        )
+        try:
+            completed = subprocess.run(
+                args, input=password if stdin is None else stdin, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=timeout, cwd=str(REPO_ROOT), env=child_env(decoy),
+            )
+        except subprocess.TimeoutExpired:
+            self.fail(f"도구가 {timeout}초 안에 끝나지 않았습니다(거절하지 않고 입력을 기다렸을 수 있습니다)")
         output = completed.stdout + completed.stderr
         if password:
             self.assertNotIn(password, output, "도구가 비밀번호를 출력했습니다")
@@ -813,6 +825,235 @@ class FailureAtomicityTests(TwoAdminCase):
         self.assertEqual(self.identity(self.client_with_session(admin_session)), self.ADMIN)
         self.assertEqual(self.bearer(admin_token, "GET", "/api/devices/me").status_code, OK)
         self.assertEqual(self.identity(self.client), self.USERNAME)
+
+
+# ---------------------------------------------------------------------------
+# 보완(계약 2c5f490): 사용자명 규칙
+# ---------------------------------------------------------------------------
+
+
+class UsernameRuleTests(F13Case):
+    """계약: NFC 정규화·앞뒤 공백 제거·대소문자 구별. NFKC나 casefold로 서로 다른 이름을 합치지 않는다.
+    같은 정규화 결과의 이름만 중복으로 거절한다."""
+
+    def test_case_and_compatibility_variants_are_separate_accounts(self):
+        self.stop_server()
+        names = [
+            "MOA-OWNER",          # 소유자 moa-owner와 대소문자만 다르다
+            "ｍｏａ-owner",        # 전각 글자: NFKC로는 moa-owner가 되지만 NFC로는 다르다
+            "moa-straße",         # casefold하면 moa-strasse와 같다
+            "moa-strasse",
+        ]
+        passwords = {}
+        for name in names:
+            with self.subTest(name):
+                password = new_secret()
+                completed, output = self.run_tool(name, password)
+                self.assertEqual(completed.returncode, 0,
+                                 f"{name!r}: 대소문자·NFKC·casefold로 다른 이름과 합치면 안 됩니다. 출력: {output[-300:]}")
+                passwords[name] = password
+        self.reopen()
+        self.assertEqual(self.identity(self.client), self.USERNAME)
+        # 로그인 실패는 같은 IP에서 10번이면 막히므로, 실패 사이에 성공 로그인을 끼워 기록을 지운다.
+        for name, password in passwords.items():
+            with self.subTest(name):
+                self.assertEqual(self.identity(self.logged_in(name, password)), name, "로그인한 표기 그대로")
+                self.assert_error(self.login(self.USERNAME, password, client=self.fresh_client()), 401,
+                                  f"{name}의 비밀번호로 소유자가 로그인됩니다")
+                self.assert_error(self.login(name, self.PASSWORD, client=self.fresh_client()), 401,
+                                  f"소유자 비밀번호로 {name}이 로그인됩니다")
+                self.logged_in(self.USERNAME, self.PASSWORD)
+        self.assert_error(self.login("moa-straße", passwords["moa-strasse"], client=self.fresh_client()), 401,
+                          "casefold로 같은 두 계정이 섞였습니다")
+        self.logged_in(self.USERNAME, self.PASSWORD)
+
+    def test_same_name_after_nfc_and_trim_is_a_duplicate(self):
+        self.stop_server()
+        db = find_db(self.data_dir)
+        nfc = unicodedata.normalize("NFC", "관리자셋")
+        nfd = unicodedata.normalize("NFD", nfc)
+        self.assertNotEqual(nfc, nfd, "시험 전제: NFC와 NFD가 다른 글자열")
+        password = new_secret()
+        completed, output = self.run_tool(nfd, password)       # NFD로 줘도 NFC로 정규화해 저장한다
+        self.assertEqual(completed.returncode, 0, output[-300:])
+        for label, name in (("NFC 표기", nfc), ("NFD 표기", nfd), ("앞뒤 공백 + NFC", f"  {nfc}  "),
+                            ("앞뒤 공백 + NFD", f" {nfd} ")):
+            with self.subTest(label):
+                before = dump_db(db)
+                completed, output = self.run_tool(name, new_secret())
+                self.assert_refused(completed, output, label)
+                self.assertEqual(dump_db(db), before, f"{label}: 거절했는데 DB가 바뀌었습니다")
+        self.reopen()
+        response = self.login(nfc, password, client=self.fresh_client())
+        self.assertEqual(response.status_code, OK, response.text[:200])
+        self.assertEqual(response.json(), {"username": nfc}, "저장된 표기는 NFC")
+
+    def test_login_follows_the_same_name_rule(self):
+        """F13-A11: 로그인도 같은 사용자명 규칙(NFC·앞뒤 공백 제거·대소문자 구별)으로 찾는다."""
+        nfc = unicodedata.normalize("NFC", "관리자넷")
+        password = new_secret()
+        self.add_admin(nfc, password)
+        for label, typed in (("NFD로 입력", unicodedata.normalize("NFD", nfc)), ("앞뒤 공백", f"  {nfc}  ")):
+            with self.subTest(label):
+                response = self.login(typed, password, client=self.fresh_client())
+                self.assertEqual(response.status_code, OK, f"{label}: {response.text[:200]}")
+                self.assertEqual(response.json(), {"username": nfc})
+        self.assert_error(self.login(self.USERNAME.upper(), self.PASSWORD, client=self.fresh_client()), 401,
+                          "대소문자는 구별한다")
+        self.logged_in(self.USERNAME, self.PASSWORD)
+
+
+# ---------------------------------------------------------------------------
+# 보완(계약 2c5f490): 기기 목록·연결 해제·한도는 전체 공유
+# ---------------------------------------------------------------------------
+
+
+class SharedDeviceTests(TwoAdminCase):
+    def devices(self, client):
+        response = client.get("/api/devices")
+        self.assertEqual(response.status_code, OK, response.text[:200])
+        items = response.json()["items"]
+        for item in items:
+            self.assertEqual(set(item), DEVICE_KEYS)
+        return items
+
+    def device_ids(self, client):
+        return sorted(item["id"] for item in self.devices(client))
+
+    def test_device_list_and_unpair_are_shared(self):
+        owner, admin = self.owner_client(), self.admin_client()
+        owner_device, owner_token = self.pair(self.USERNAME, self.PASSWORD, "소유자 폰")
+        admin_device, admin_token = self.pair(self.ADMIN, self.admin_password, "관리자 폰")
+        both = sorted([owner_device["id"], admin_device["id"]])
+        self.assertEqual(self.device_ids(owner), both, "소유자 목록에 다른 관리자의 기기가 없습니다")
+        self.assertEqual(self.device_ids(admin), both, "관리자 목록에 소유자의 기기가 없습니다")
+        self.assertEqual(self.devices(owner), self.devices(admin), "관리자마다 기기 목록이 다릅니다")
+        # 다른 관리자가 연결한 기기도 해제할 수 있고, 해제한 토큰은 바로 401.
+        response = admin.delete(f"/api/devices/{owner_device['id']}")
+        self.assertEqual((response.status_code, response.json()), (OK, {"ok": True}), response.text[:200])
+        self.assert_error(self.bearer(owner_token, "GET", "/api/devices/me"), 401)
+        self.assertEqual(self.device_ids(owner), [admin_device["id"]])
+        self.assertEqual(self.bearer(admin_token, "GET", "/api/devices/me").status_code, OK)
+        response = owner.delete(f"/api/devices/{admin_device['id']}")
+        self.assertEqual((response.status_code, response.json()), (OK, {"ok": True}), response.text[:200])
+        self.assert_error(self.bearer(admin_token, "GET", "/api/devices/me"), 401)
+        self.assertEqual((self.device_ids(owner), self.device_ids(admin)), ([], []))
+        self.assert_error(admin.delete(f"/api/devices/{admin_device['id']}"), 404)
+
+    def test_device_limit_counts_every_admin(self):
+        owner, admin = self.owner_client(), self.admin_client()
+        owner_devices = [self.pair(self.USERNAME, self.PASSWORD, f"소유자 폰 {index}")[0] for index in range(1, 7)]
+        for index in range(1, 5):
+            self.pair(self.ADMIN, self.admin_password, f"관리자 폰 {index}")
+        self.assertEqual(len(self.devices(owner)), 10, "시험 전제: 두 관리자 합쳐 10대")
+        for username, password in ((self.USERNAME, self.PASSWORD), (self.ADMIN, self.admin_password)):
+            with self.subTest(username):
+                response = self.fresh_client().post("/api/devices/pair",
+                                                    json={"username": username, "password": password, "name": "열한째 폰"})
+                self.assert_error(response, 409, "기기 한도는 전체 10대")
+        self.assertEqual(len(self.devices(admin)), 10)
+        self.assertEqual(admin.delete(f"/api/devices/{owner_devices[0]['id']}").status_code, OK)
+        self.pair(self.ADMIN, self.admin_password, "관리자 폰 5")
+        self.assert_error(self.fresh_client().post("/api/devices/pair", json={
+            "username": self.USERNAME, "password": self.PASSWORD, "name": "또 한 대"}), 409)
+        self.assertEqual(len(self.devices(owner)), 10)
+
+    def test_password_change_revokes_only_own_devices_in_the_shared_list(self):
+        owner, admin = self.owner_client(), self.admin_client()
+        owner_device, owner_token = self.pair(self.USERNAME, self.PASSWORD, "소유자 폰")
+        _, admin_token = self.pair(self.ADMIN, self.admin_password, "관리자 폰")
+        response = self.change_password(admin, self.admin_password, new_secret())
+        self.assertEqual(response.status_code, OK, response.text[:200])
+        self.assert_error(self.bearer(admin_token, "GET", "/api/devices/me"), 401, "바꾼 사람의 기기는 끊긴다")
+        self.assertEqual(self.bearer(owner_token, "GET", "/api/devices/me").status_code, OK, "다른 관리자의 기기는 남는다")
+        for client in (owner, admin):
+            self.assertIn(owner_device["id"], self.device_ids(client), "남은 기기가 공유 목록에서 사라졌습니다")
+        # 공유 목록에서 그 기기를 다른 관리자가 해제할 수 있다(비밀번호를 바꾼 관리자도).
+        self.assertEqual(admin.delete(f"/api/devices/{owner_device['id']}").status_code, OK)
+        self.assert_error(self.bearer(owner_token, "GET", "/api/devices/me"), 401)
+
+
+# ---------------------------------------------------------------------------
+# 보완(계약 2c5f490): 비노출 입력과 일반 완료 문구
+# ---------------------------------------------------------------------------
+
+# 터미널처럼 보이게 하고 getpass가 echo를 끄지 못한 것처럼 흉내 낸 뒤 도구를 그대로 돌린다(F13-A12).
+# getpass가 echo를 못 끄면 표준 라이브러리는 GetPassWarning을 내고 보이는 입력으로 읽는다. 도구는 그때 거절해야 한다.
+ECHO_FAILURE_WRAPPER = r'''
+import getpass, io, os, runpy, sys, warnings
+tool = sys.argv[1]
+secret = sys.stdin.read()
+
+
+class FakeTerminal(io.TextIOWrapper):
+    def isatty(self):
+        return True
+
+    def fileno(self):
+        return 0
+
+
+def echoing_getpass(prompt="Password: ", stream=None):
+    warnings.warn("Can not control echo on the terminal.", getpass.GetPassWarning, stacklevel=2)
+    (stream or sys.stderr).write(prompt)
+    return secret
+
+
+sys.stdin = FakeTerminal(io.BytesIO(b""), encoding="utf-8")
+os.isatty = lambda fd: True
+getpass.getpass = echoing_getpass
+sys.argv = [tool] + sys.argv[2:]
+runpy.run_path(tool, run_name="__main__")
+'''
+
+
+class HiddenInputTests(F13Case):
+    """계약: 비노출 터미널 입력은 비TTY·echo 제어 실패 때 일반 입력으로 대신하지 않고 한국어 오류·종료 코드 2.
+    표준 입력의 비밀번호는 --password-stdin일 때만. 성공 출력은 계정 정보 없는 일반 완료 문구."""
+
+    def assert_nothing_added(self, db, before, username, password, what):
+        self.assertEqual(dump_db(db), before, f"{what}: 거절했는데 DB가 바뀌었습니다")
+        self.reopen()
+        self.assert_error(self.login(username, password, client=self.fresh_client()), 401, f"{what}: 계정이 생겼습니다")
+        self.logged_in(self.USERNAME, self.PASSWORD)
+
+    def test_piped_password_without_the_flag_is_refused(self):
+        self.stop_server()
+        db = find_db(self.data_dir)
+        before = dump_db(db)
+        password = new_secret()
+        completed, output = self.run_tool("moa-파이프입력", password, stdin=password + "\n", use_stdin_flag=False,
+                                          timeout=HIDDEN_INPUT_TIMEOUT)
+        self.assert_refused(completed, output, "터미널이 아닌 곳의 비노출 입력")
+        self.assert_nothing_added(db, before, "moa-파이프입력", password, "터미널 아님")
+
+    def test_echo_control_failure_is_refused(self):
+        self.stop_server()
+        db = find_db(self.data_dir)
+        before = dump_db(db)
+        password = new_secret()
+        completed, output = self.run_tool("moa-보이는입력", password, use_stdin_flag=False,
+                                          timeout=HIDDEN_INPUT_TIMEOUT, prefix=("-c", ECHO_FAILURE_WRAPPER))
+        self.assert_refused(completed, output, "echo를 끄지 못한 입력(GetPassWarning)")
+        self.assert_nothing_added(db, before, "moa-보이는입력", password, "echo 제어 실패")
+
+    def test_success_output_is_a_generic_message(self):
+        """두 데이터 폴더에 서로 다른 이름을 더해도 출력이 같다(계정 정보가 들어 있지 않은 일반 문구)."""
+        self.stop_server()
+        other_dir = self.new_data_dir()
+        other = self.start_server(other_dir)
+        response = self.setup_owner(client=TestClient(other.address, raise_server_exceptions=False))
+        self.assertTrue(response.is_success, response.text[:200])
+        other.close()
+        outputs = []
+        for username, data_dir in (("moa-문구하나", self.data_dir), ("moa-문구둘", other_dir)):
+            password = new_secret()
+            completed, output = self.run_tool(username, password, data_dir=data_dir)
+            self.assertEqual(completed.returncode, 0, output[-300:])
+            self.assertNotIn(username, output, "성공 출력에 사용자명이 있습니다")
+            self.assertRegex(output, HANGUL, "성공 출력은 한국어 완료 문구")
+            outputs.append(output.strip())
+        self.assertEqual(outputs[0], outputs[1], "성공 출력이 계정·폴더마다 다릅니다(일반 완료 문구가 아님)")
 
 
 if __name__ == "__main__":

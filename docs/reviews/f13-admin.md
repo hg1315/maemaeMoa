@@ -87,6 +87,31 @@
 - 도구의 성공 출력에 사용자명·경로·비밀번호가 없다(일반 문구).
 - `--password-stdin` 없이 터미널이 아닌 곳에서 돌리면 입력을 받지 않고 종료 코드 2로 거절한다.
 
+## 5.2 보완 시험 (계약 `2c5f490`, 9개 더함, 아직 실행 안 함)
+
+main `2c5f490`(추가 관리자의 기존 이름·공유 기기·비노출 입력 규칙 명확화)을 받아 계약 글자로 썼다. 구현은 이번에도 읽지 않았다. 앞선 20개의 기대값은 그대로다. 바뀐 것은 도구 실행 도우미(`run_tool`)가 `timeout`·`prefix`를 더 받고, 시간 초과를 오류 대신 한국어 실패로 알리는 것뿐이다.
+
+| 계약 | 테스트 |
+|---|---|
+| NFC·앞뒤 공백 제거·대소문자 구별, NFKC·casefold로 합치지 않음 | `UsernameRuleTests.test_case_and_compatibility_variants_are_separate_accounts`: `MOA-OWNER`(대소문자만 다름), 전각 `ｍｏａ-owner`(NFKC로만 같음), `moa-straße`·`moa-strasse`(casefold로만 같음)가 모두 도구로 추가되고(0), 각자 자기 비밀번호로만 로그인되며 서로·소유자와 섞이지 않는다 |
+| 같은 정규화 결과만 중복 | `test_same_name_after_nfc_and_trim_is_a_duplicate`: NFD로 준 이름이 NFC로 저장되고(로그인 응답 표기 NFC), NFC·NFD·앞뒤 공백을 붙인 같은 이름은 2로 거절, DB 그대로 |
+| (가정 F13-A11) 로그인도 같은 규칙 | `test_login_follows_the_same_name_rule`: NFD로 입력·앞뒤 공백을 붙여 입력해도 로그인, 대소문자가 다르면 401 |
+| 기기 목록·명시적 해제는 전체 공유 | `SharedDeviceTests.test_device_list_and_unpair_are_shared`: 두 관리자의 목록이 같고(Device 모양 그대로), 서로 상대가 연결한 기기를 해제할 수 있으며 해제한 토큰은 401, 없는 기기 404 |
+| 기기 10대는 전체 기준 | `test_device_limit_counts_every_admin`: 소유자 6대 + 관리자 4대면 누가 연결해도 409, 한 대 해제하면 다시 한 대, 그 뒤 또 409 |
+| 비밀번호 변경은 본인 기기만 폐기 | `test_password_change_revokes_only_own_devices_in_the_shared_list`: 바꾼 사람의 토큰만 401, 다른 관리자의 기기는 공유 목록에 남고 토큰도 살아 있으며 누구나 해제할 수 있다(끊긴 기기가 목록에서 빠지는지는 보지 않는다) |
+| 표준 입력은 `--password-stdin`일 때만, 터미널 아니면 거절 | `HiddenInputTests.test_piped_password_without_the_flag_is_refused`: 표시 없이 파이프로 비밀번호를 주면 30초 안에 2·한국어, DB 그대로, 계정 없음, 출력에 비밀번호 없음 |
+| echo 제어 실패 거절 | `test_echo_control_failure_is_refused`: 감싸개(`ECHO_FAILURE_WRAPPER`)가 표준 입력을 터미널처럼 보이게 하고 `getpass.getpass`를 "echo를 끄지 못해 `GetPassWarning`을 내고 보이게 읽는" 동작으로 바꾼 뒤 도구를 `runpy`로 그대로 돌린다 → 2·한국어, DB 그대로, 계정 없음 |
+| 일반 완료 문구 | `test_success_output_is_a_generic_message`: 서로 다른 두 데이터 폴더에 서로 다른 이름을 더한 성공 출력이 글자 그대로 같고, 한국어이며, 사용자명·비밀번호가 없다 |
+
+정적 확인: `py_compile` 통과, AST 이름 점검(가져오는 이름 모두 있음, 정의되지 않은 이름 없음, 쓰지 않은 import 없음, 테스트 29개), 안에 넣은 두 스크립트(옛 릴리스·echo 감싸개)도 문법 통과. **실행은 하지 않았다**(새 구현 커밋 뒤 슬롯 배정).
+
+더 가정한 것:
+- F13-A11: 로그인도 도구와 같은 사용자명 규칙(NFC·앞뒤 공백 제거)으로 찾는다. 계약은 "기존 사용자명 규칙을 유지한다"고만 하므로, 이 시험이 실패하면 결함인지 계약 해석인지 총괄이 정한다.
+- F13-A12: 비노출 입력은 표준 `getpass`로 받는다(총괄 지시의 "getpass echo 제어 실패/GetPassWarning"). 도구가 `getpass`를 쓰지 않고 콘솔을 직접 읽으면 감싸개가 흉내를 낼 수 없고, 그때는 입력을 기다리다 30초 뒤 실패로 끝난다.
+- F13-A13: "일반 완료 문구"는 계정·폴더가 달라도 같은 글자다.
+
+실행 요청(총괄): Claude 백엔드의 새 커밋이 들어온 뒤 `tests`에서 `$env:MOA_OCR='off'; ..\.venv\Scripts\python.exe -u -m unittest test_f13_admin -v`(29개). 앞의 20개가 46초였고, 더한 9개에는 도구 실행 약 20번이 있어 1~2분 더 걸릴 것으로 본다. 비노출 입력 시험 둘은 구현이 거절하지 않으면 각 30초를 기다린 뒤 실패한다.
+
 ## 6. 확인하지 못한 것
 
 - 구현 코드 검토: 이번에도 구현은 읽지 않았다(독립 시험만). 시험이 보지 않는 부분(Q1~Q6, 도구를 켜진 서버와 함께 돌릴 때)은 확인하지 않았다.
