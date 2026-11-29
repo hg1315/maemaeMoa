@@ -44,7 +44,10 @@ class DiagnosticsScreenTest : RoboTestBase() {
         )) {
             assertTrue("없음: $expected\n---\n${lines.joinToString("\n")}", lines.contains(expected))
         }
-        assertTrue(lines.any { it.startsWith("앱 0.8.0 · Android ") })
+        // 진단은 설치된 앱의 버전을 보여 준다(android/README.md "진단"). 그 값은 빌드가 선언한 versionName이다.
+        // 배포 번호(0.9.0 등)를 여기 적으면 버전을 올릴 때마다 이 시험이 깨진다. 배포 값 자체는 APK 점검(aapt2)에서 따로 본다.
+        assertTrue("빌드 버전 꼴: ${BuildConfig.VERSION_NAME}", Regex("""\d+\.\d+\.\d+""").matches(BuildConfig.VERSION_NAME))
+        assertTrue(lines.joinToString("\n"), lines.any { it.startsWith("앱 ${BuildConfig.VERSION_NAME} · Android ") })
     }
 
     @Test

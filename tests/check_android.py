@@ -134,13 +134,16 @@ def check_apk(apk):
         blob = handle.read()
     for label, pattern in (("사설 주소 하드코딩", rb"192\.168\.\d+\.\d+"), ("토큰 같은 긴 문자열", rb"Bearer [A-Za-z0-9_-]{30,}")):
         if re.search(pattern, blob):
-            print(f"  확인 필요: APK 안에 {label}")
+            # 값은 출력하지 않는다. 사설 주소는 Git 밖 설정으로 주입한 기본 서버 주소(DEFAULT_SERVER_URL)일 수 있다.
+            note = "(기본 서버 주소를 주입한 빌드면 예상된 것, 승인 설정과의 일치는 따로 본다)" if "사설" in label else ""
+            print(f"  확인 필요: APK 안에 {label}{note}")
 
 
 def check_sources(src):
     print(f"\n## 소스: {src}")
+    # local.properties는 Git 밖 빌드 설정(SDK 경로·기본 서버 주소)이다. 소스가 아니고, 맞는 줄을 그대로 출력하면 주소가 새므로 읽지 않는다.
     files = [p for p in src.rglob("*") if p.suffix in (".kt", ".java", ".xml", ".kts", ".gradle", ".properties", ".pro")
-             and "build" not in p.relative_to(src).parts]
+             and "build" not in p.relative_to(src).parts and p.name != "local.properties"]
     print("파일", len(files))
     for group, pattern, label, should in SOURCE_CHECKS:
         hits = []
