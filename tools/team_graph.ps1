@@ -9,23 +9,43 @@ param(
     [int]$HistoryMinutes = 30,
     [int]$Width = 0,
     [int]$Height = 0,
-    [ValidateSet('Auto', 'Claude', 'Codex')]
+    [ValidateSet('Auto', 'Both', 'Claude', 'Codex')]
     [string]$Team = 'Auto',
+    [string]$RepoPath = '',
+    [string]$StateDirectory = '',
+    [string]$ConfigFile = '',
+    [string]$AgentsFile = '',
+    [int]$StaleSeconds = 300,
+    [switch]$Offline,
     [switch]$Once,
     [switch]$Plain
 )
 
 $ErrorActionPreference = 'Continue'
+$StaleSeconds = [Math]::Max(1, $StaleSeconds)
+$AgentSeconds = [Math]::Max(1, $AgentSeconds)
+$GitSeconds = [Math]::Max(1, $GitSeconds)
+$FrameMs = [Math]::Max(50, $FrameMs)
+$HistoryMinutes = [Math]::Max(1, $HistoryMinutes)
 $repoDir = Split-Path -Parent $PSScriptRoot
-$worktreeDir = Join-Path (Split-Path -Parent $repoDir) ((Split-Path -Leaf $repoDir) + '-worktrees')
-$claudeWorktreeDir = $worktreeDir
+if ($RepoPath) { $repoDir = [IO.Path]::GetFullPath($RepoPath) }
+else {
+    # A worktree uses the main checkout's operational state, never a new .team directory.
+    $common = & git -C $repoDir rev-parse --git-common-dir 2>$null | Select-Object -First 1
+    if ($LASTEXITCODE -eq 0 -and $common) {
+        if (-not [IO.Path]::IsPathRooted($common)) { $common = Join-Path $repoDir $common }
+        $repoDir = Split-Path -Parent ([IO.Path]::GetFullPath($common))
+    }
+}
+$claudeWorktreeDir = Join-Path (Split-Path -Parent $repoDir) ((Split-Path -Leaf $repoDir) + '-worktrees')
 $codexWorktreeDir = Join-Path (Split-Path -Parent $repoDir) (((Split-Path -Leaf $repoDir) -replace '-claude$', '') + '-codex-worktrees')
-$handoffFile = Join-Path $repoDir '.team\codex-graph-handoff.json'
-$script:ActiveTeam = 'Claude'
-$progressFile = Join-Path $repoDir '.team\progress.json'
+if (-not $StateDirectory) { $StateDirectory = Join-Path $repoDir '.team' }
+if (-not $ConfigFile) { $ConfigFile = Join-Path $StateDirectory 'team_graph.config.json' }
+$script:CanWriteState = (-not $Once -and -not $Plain)
+$progressFile = Join-Path $StateDirectory 'progress.json'
 $labelFile = Join-Path $PSScriptRoot 'team_graph.labels.json'
-$historyFile = Join-Path $repoDir '.team\graph_history.json'
-$worktimeFile = Join-Path $repoDir '.team\graph_worktime.json'
+$historyFile = Join-Path $StateDirectory 'graph_history.json'
+$worktimeFile = Join-Path $StateDirectory 'graph_worktime.json'
 
 $E = [string][char]27
 function Rgb([int]$r, [int]$g, [int]$b) { return "${E}[38;2;${r};${g};${b}m" }
@@ -58,16 +78,29 @@ $g = @{
 }
 $spinner = @(0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F | ForEach-Object { [string][char]$_ })
 
-$roles = @(
-    @{ Key = 'FRONT';  Name = 'claude-frontend'; Dir = 'mobile'; Branch = 'work/mobile'; Metric = 'web';   Color = $col.Front }
-    @{ Key = 'BACK';   Name = 'claude-backend';  Dir = 'server'; Branch = 'work/server'; Metric = 'app';   Color = $col.Back }
-    @{ Key = 'REVIEW'; Name = 'claude-reviewer'; Dir = 'review'; Branch = 'work/review'; Metric = 'tests'; Color = $col.Review }
-    @{ Key = 'LEDGER'; Name = 'claude-ledger';   Dir = 'ledger'; Branch = 'work/ledger'; Metric = 'ledger'; Color = $col.Nas }
+$roleTemplates = @(
+    @{ Key = 'FRONT'; Suffix = 'frontend'; Dir = 'mobile'; Metric = 'web'; Color = $col.Front }
+    @{ Key = 'BACK'; Suffix = 'backend'; Dir = 'server'; Metric = 'app'; Color = $col.Back }
+    @{ Key = 'REVIEW'; Suffix = 'reviewer'; Dir = 'review'; Metric = 'tests'; Color = $col.Review }
+    @{ Key = 'LEDGER'; Suffix = 'ledger'; Dir = 'ledger'; Metric = 'ledger'; Color = $col.Nas }
 )
-foreach ($role in $roles) {
-    # Keep the same history row across the handoff; only the live agent name changes.
-    $role.HistoryKey = $role.Name
-    $role.Suffix = $role.Name -replace '^claude-', ''
+$roles = @()
+foreach ($teamName in @('Claude', 'Codex')) {
+    if ($Team -notin @('Auto', 'Both', $teamName)) { continue }
+    foreach ($template in $roleTemplates) {
+        $role = $template.Clone()
+        $role.Team = $teamName
+        $role.Name = $teamName.ToLowerInvariant() + '-' + $role.Suffix
+        # Legacy keys are shared role history. Never assign them to either current team.
+        $role.HistoryKey = 'team/' + $teamName + '/' + $role.Name
+        $roles += $role
+    }
+}
+# The eight per-team activity keys this graph owns, whatever -Team shows. Only these are trimmed to the last
+# HistoryMinutes minutes; legacy shared role keys, unknown keys and unknown entries are saved back as read.
+$teamHistoryKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+foreach ($teamName in @('Claude', 'Codex')) {
+    foreach ($template in $roleTemplates) { [void]$teamHistoryKeys.Add('team/' + $teamName + '/' + $teamName.ToLowerInvariant() + '-' + $template.Suffix) }
 }
 
 # ---------- labels ----------
@@ -84,6 +117,15 @@ $L = @{
     herdrDown = 'herdr not reachable - retrying'
     units = @{ s = 's'; m = 'm'; h = 'h'; d = 'd' }
     ago = ''
+    bothTeam = 'CLAUDE + CODEX'; leadTask = 'Scope / assign / review / integrate'
+    observed = 'obs'; assigned = 'task'; stale = 'fixed?'; noTask = 'not assigned'; noPhase = 'unassigned'
+    noConfig = 'No config: assignments from progress only'; configError = 'Config invalid: keeping previous assignments'
+    flow = 'IMPLEMENT -> CROSS REVIEW -> LEAD INTEGRATION'; legacy = 'Legacy shared roles: {0}; new team logs separate'
+    observationNote = 'obs = observed agent signal, not task progress'; mismatch = 'expected'; noBranch = 'detached'
+    persistenceError = 'State unreadable: preserving file; saving suspended'
+    saveError = 'State save failed ({0}): retrying'
+    signalTime = 'SIGNAL TIME'
+    phases = @{ waiting = 'waiting'; implementing = 'implementing'; reviewing = 'reviewing'; integrating = 'integrating'; managing = 'managing'; done = 'done'; blocked = 'blocked'; working = 'working' }
 }
 if (Test-Path -LiteralPath $labelFile) {
     try {
@@ -104,6 +146,7 @@ $script:HerdrOk = $true
 $script:Agents = @{}
 $script:State = @{}
 $script:History = @{}
+$script:HistoryExtra = @{}
 $script:HistorySaved = [long]0
 $script:WorkSeconds = [double]0
 $script:WorkTick = $null
@@ -112,6 +155,17 @@ $script:WorkShown = [double]0
 $script:Git = @{}
 $script:Commits = @()
 $script:Progress = $null
+$script:Config = $null
+$script:ConfigWarning = ''
+$script:WorkDocument = $null
+$script:WorkWritable = $true
+$script:HistoryWritable = $true
+$script:WorkDirty = $false
+$script:PersistenceWarning = ''
+$script:SaveFailed = @{}
+$script:Worktrees = @()
+$script:LeadName = 'codex-lead'
+$script:LeadTask = $L.leadTask
 $script:W = 0
 $script:H = 0
 
@@ -301,8 +355,9 @@ function Get-ShortSubject([string]$s, [int]$max) {
 # Team work time: wall-clock seconds during which at least one agent (lead included) was working.
 # It only advances while this graph is running, and is kept in .team\graph_worktime.json.
 function Test-TeamWorking {
-    foreach ($k in (@('__lead') + @($roles | ForEach-Object { $_.Name }))) {
-        if ((Get-StatusOf $k) -eq 'working') { return $true }
+    # Preserve the legacy wall-clock signal meaning, including the lead; never sum agent times.
+    foreach ($key in (@('__lead') + @($roles | ForEach-Object { $_.Name }))) {
+        if ((Get-StatusOf $key) -eq 'working') { return $true }
     }
     return $false
 }
@@ -329,18 +384,62 @@ function Get-WorkEstimate {
 
 function Read-WorkTime {
     if (Test-Path -LiteralPath $worktimeFile) {
-        try { $script:WorkSeconds = [double]((Get-Content -LiteralPath $worktimeFile -Raw -Encoding UTF8 | ConvertFrom-Json).seconds); return } catch { }
+        try {
+            $script:WorkDocument = Get-Content -LiteralPath $worktimeFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            [double]$seconds = 0
+            if ($null -eq $script:WorkDocument -or -not $script:WorkDocument.PSObject.Properties['seconds'] -or
+                $script:WorkDocument.seconds -is [bool] -or
+                -not [double]::TryParse([string]$script:WorkDocument.seconds, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$seconds) -or
+                [double]::IsNaN($seconds) -or [double]::IsInfinity($seconds) -or $seconds -lt 0 -or $seconds -gt [long]::MaxValue) { throw 'Invalid work time' }
+            $script:WorkSeconds = $seconds
+            return
+        } catch {
+            $script:WorkWritable = $false
+            $script:PersistenceWarning = $L.persistenceError
+            return
+        }
     }
     $script:WorkSeconds = Get-WorkEstimate
+    $script:WorkDirty = $true
+}
+
+function Write-GraphState([string]$path, [string]$json) {
+    if (-not $script:CanWriteState) { return }
+    $tempPath = $path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::WriteAllText($tempPath, $json, (New-Object System.Text.UTF8Encoding $false))
+        # No backup file. Windows PowerShell 5.1 turns $null into "" for a string argument, and File.Replace then
+        # throws on the empty backup path, so the real null must be passed as [NullString]::Value.
+        if ([IO.File]::Exists($path)) { [IO.File]::Replace($tempPath, $path, [NullString]::Value) }
+        else { [IO.File]::Move($tempPath, $path) }
+    } finally { if ([IO.File]::Exists($tempPath)) { [IO.File]::Delete($tempPath) } }
+}
+
+# A failed save is shown in the footer (and on exit) until the same file saves again; it is never swallowed.
+function Set-SaveResult([string]$path, [bool]$ok) {
+    $name = Split-Path -Leaf $path
+    if ($ok) { [void]$script:SaveFailed.Remove($name) } else { $script:SaveFailed[$name] = $true }
+}
+
+function Get-SaveWarning {
+    if ($script:SaveFailed.Count -eq 0) { return '' }
+    return ($L.saveError -f ((@($script:SaveFailed.Keys) | Sort-Object) -join ', '))
 }
 
 function Save-WorkTime {
+    if (-not $script:CanWriteState -or -not $script:WorkWritable -or -not $script:WorkDirty) { return }
+    # Stamp the attempt, not only success: a failing save is retried on the next 20-second turn, not every poll.
+    $script:WorkSaved = Get-Date
     try {
-        $json = (@{ seconds = [long][Math]::Floor($script:WorkSeconds); saved = (Get-Date).ToString('s') } | ConvertTo-Json -Compress)
-        [IO.File]::WriteAllText($worktimeFile, $json, (New-Object System.Text.UTF8Encoding $false))
-        $script:WorkSaved = Get-Date
+        if ($null -eq $script:WorkDocument) { $script:WorkDocument = [pscustomobject]@{} }
+        $script:WorkDocument | Add-Member -NotePropertyName seconds -NotePropertyValue ([long][Math]::Floor($script:WorkSeconds)) -Force
+        $script:WorkDocument | Add-Member -NotePropertyName saved -NotePropertyValue (Get-Date).ToString('s') -Force
+        $json = $script:WorkDocument | ConvertTo-Json -Depth 100 -Compress
+        Write-GraphState $worktimeFile $json
+        $script:WorkDirty = $false
+        Set-SaveResult $worktimeFile $true
     }
-    catch { }
+    catch { Set-SaveResult $worktimeFile $false }
 }
 
 function Update-WorkTime {
@@ -348,7 +447,7 @@ function Update-WorkTime {
     if ($null -ne $script:WorkTick) {
         $delta = ($now - $script:WorkTick).TotalSeconds
         # a long gap means the machine slept or the loop stalled: do not count it
-        if ($delta -gt 0 -and $delta -lt 60 -and (Test-TeamWorking)) { $script:WorkSeconds += $delta }
+        if ($delta -gt 0 -and $delta -lt 60 -and (Test-TeamWorking) -and $script:WorkWritable) { $script:WorkSeconds += $delta; $script:WorkDirty = $true }
     }
     $script:WorkTick = $now
     if ($live -and ($now - $script:WorkSaved).TotalSeconds -ge 20) { Save-WorkTime }
@@ -356,70 +455,77 @@ function Update-WorkTime {
 
 # ---------- data ----------
 
-function Update-TeamSelection($agents) {
-    $selected = $Team
-    if ($selected -eq 'Auto') {
-        $selected = 'Claude'
-        if (Test-Path -LiteralPath $handoffFile) {
-            try {
-                $handoff = Get-Content -LiteralPath $handoffFile -Raw -Encoding UTF8 | ConvertFrom-Json
-                if ($handoff.state -eq 'codex') { $selected = 'Codex' }
-                elseif ($handoff.state -eq 'pending') {
-                    $previous = @($agents | Where-Object { $_.name -eq 'claude-frontend' })
-                    $next = @($agents | Where-Object { $_.name -in @('codex-frontend', 'codex-backend', 'codex-reviewer', 'codex-ledger') })
-                    if ($previous.Count -eq 1 -and $previous[0].agent_status -in @('idle', 'done') -and $next.Count -eq 4) {
-                        $previousDir = Join-Path $claudeWorktreeDir 'mobile'
-                        $head = & git -C $previousDir rev-parse HEAD 2>$null
-                        $headOk = ($LASTEXITCODE -eq 0 -and $head -and $head -ne $handoff.frontendBaseline)
-                        $dirty = @(& git -C $previousDir status --porcelain --untracked-files=all 2>$null)
-                        $clean = ($LASTEXITCODE -eq 0 -and $dirty.Count -eq 0)
-                        if ($headOk -and $clean) {
-                            $selected = 'Codex'
-                            if ($live) {
-                                $handoff.state = 'codex'
-                                $handoff | Add-Member -NotePropertyName completedAt -NotePropertyValue (Get-Date).ToString('s') -Force
-                                $handoff | Add-Member -NotePropertyName frontendCommit -NotePropertyValue ([string]$head) -Force
-                                [IO.File]::WriteAllText($handoffFile, ($handoff | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding $false))
-                                Save-WorkTime
-                                Save-ActivityLog
-                            }
-                        }
-                    }
-                }
+function Read-GraphConfig {
+    $script:ConfigWarning = ''
+    if (Test-Path -LiteralPath $ConfigFile) {
+        try {
+            $data = Get-Content -LiteralPath $ConfigFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($data.version -ne 1) { throw 'Unsupported config version' }
+            $names = @{}
+            foreach ($entry in @($data.agents)) {
+                if ($entry.name -notmatch '^(claude|codex)-(frontend|backend|reviewer|ledger)$' -or $names.ContainsKey([string]$entry.name)) { throw 'Invalid or duplicate agent name' }
+                $names[[string]$entry.name] = $true
             }
-            catch { }
+            $script:Config = $data
+        } catch { $script:ConfigWarning = $L.configError }
+    } else { $script:Config = $null; $script:ConfigWarning = $L.noConfig }
+    $script:LeadName = 'codex-lead'
+    $script:LeadTask = $L.leadTask
+    if ($script:Config -and $script:Config.lead.name) { $script:LeadName = [string]$script:Config.lead.name }
+    if ($script:Config -and $script:Config.lead.task) { $script:LeadTask = [string]$script:Config.lead.task }
+    foreach ($role in $roles) {
+        $role.Label = [string]$L.roles[$role.Key]
+        $role.Assignment = $L.noPhase; $role.Phase = ''; $role.Task = $L.noTask
+        $role.ExpectedBranch = ''; $role.RequestedPath = ''
+        if ($script:Progress -and $script:Progress.tasks -and $script:Progress.tasks.PSObject.Properties[$role.Name]) { $role.Task = [string]$script:Progress.tasks.PSObject.Properties[$role.Name].Value }
+        $entry = @($script:Config.agents | Where-Object { $_.name -eq $role.Name } | Select-Object -First 1)
+        if ($entry.Count -gt 0) {
+            if ($entry[0].role) { $role.Label = [string]$entry[0].role }
+            if ($entry[0].assignment) { $role.Assignment = [string]$entry[0].assignment }
+            if ($entry[0].phase) { $role.Phase = [string]$entry[0].phase }
+            if ($entry[0].task) { $role.Task = [string]$entry[0].task }
+            if ($entry[0].branch) { $role.ExpectedBranch = [string]$entry[0].branch }
+            if ($entry[0].worktree) { $role.RequestedPath = [string]$entry[0].worktree }
         }
     }
-    if ($selected -eq $script:ActiveTeam) { return }
-    $script:ActiveTeam = $selected
-    if ($selected -eq 'Codex') {
-        $L.team = $L.codexTeam
-        $script:worktreeDir = $codexWorktreeDir
-        foreach ($role in $roles) { $role.Name = 'codex-' + $role.Suffix; $role.Branch = 'work/codex-' + $role.Dir }
-    }
+}
+
+function Test-StaleSignal([string]$key) {
+    if (-not $script:State.ContainsKey($key)) { return $false }
+    $state = $script:State[$key]
+    return ($state.Status -in @('working', 'blocked') -and ((Get-Date) - $state.Since).TotalSeconds -ge $StaleSeconds)
 }
 
 function Update-Agents {
     $list = $null
     try {
-        $raw = (& herdr agent list 2>$null | Out-String)
-        $list = ($raw | ConvertFrom-Json).result.agents
+        if ($AgentsFile) { $raw = Get-Content -LiteralPath $AgentsFile -Raw -Encoding UTF8 -ErrorAction Stop }
+        elseif ($Offline) { throw 'Offline preview' }
+        else { $raw = (& herdr agent list 2>$null | Out-String); if ($LASTEXITCODE -ne 0) { throw 'Herdr unavailable' } }
+        $data = $raw | ConvertFrom-Json -ErrorAction Stop
+        if ($data.result) { $list = @($data.result.agents) }
+        elseif ($data.agents) { $list = @($data.agents) }
+        else { $list = @($data) }
         $script:HerdrOk = $true
     }
-    catch { $script:HerdrOk = $false; return }
-    Update-TeamSelection $list
+    catch { $script:HerdrOk = $false; $list = @() }
     $map = @{}
     foreach ($a in $list) {
         if ($a.name) { $map[[string]$a.name] = $a }
-        if ($a.pane_id -eq $LeadPane) { $map['__lead'] = $a }
+        if ($a.name -eq $script:LeadName) { $map['__lead'] = $a }
     }
+    if (-not $map.ContainsKey('__lead')) { foreach ($a in $list) { if ($a.pane_id -eq $LeadPane) { $map['__lead'] = $a; break } } }
     $script:Agents = $map
     $keys = @('__lead') + @($roles | ForEach-Object { $_.Name })
     foreach ($k in $keys) {
         $st = 'offline'
+        if (-not $script:HerdrOk) { $st = 'unknown' }
         if ($map.ContainsKey($k)) { $st = [string]$map[$k].agent_status }
-        if (-not $script:State.ContainsKey($k) -or $script:State[$k].Status -ne $st) {
-            $script:State[$k] = @{ Status = $st; Since = (Get-Date) }
+        if ($st -notin @('working', 'idle', 'done', 'blocked', 'offline', 'unknown')) { $st = 'unknown' }
+        $signal = ''
+        if ($map.ContainsKey($k)) { $signal = [string]$map[$k].state_change_seq }
+        if (-not $script:State.ContainsKey($k) -or $script:State[$k].Status -ne $st -or $script:State[$k].Signal -ne $signal) {
+            $script:State[$k] = @{ Status = $st; Since = (Get-Date); Signal = $signal }
         }
     }
 }
@@ -438,33 +544,38 @@ function Get-StatusRank([string]$status) {
 }
 
 function Save-ActivityLog {
+    if (-not $script:CanWriteState -or -not $script:HistoryWritable) { return }
     try {
-        $out = @{}
+        $out = $script:HistoryExtra.Clone()
         foreach ($k in $script:History.Keys) {
             $row = @{}
-            foreach ($m in $script:History[$k].Keys) { $row[[string]$m] = [string]$script:History[$k][$m] }
+            foreach ($m in $script:History[$k].Keys) { $row[[string]$m] = $script:History[$k][$m] }
             $out[[string]$k] = $row
         }
-        [IO.File]::WriteAllText($historyFile, ($out | ConvertTo-Json -Depth 4 -Compress), (New-Object System.Text.UTF8Encoding $false))
+        Write-GraphState $historyFile ($out | ConvertTo-Json -Depth 100 -Compress)
+        Set-SaveResult $historyFile $true
     }
-    catch { }
+    catch { Set-SaveResult $historyFile $false }
 }
 
 function Read-ActivityLog {
     if (-not (Test-Path -LiteralPath $historyFile)) { return }
     try {
-        $data = (Get-Content -LiteralPath $historyFile -Raw -Encoding UTF8 | ConvertFrom-Json)
-        $nowMinute = Get-NowMinute
+        $data = Get-Content -LiteralPath $historyFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ($null -eq $data -or $data -isnot [System.Management.Automation.PSCustomObject]) { throw 'Invalid history' }
         foreach ($p in $data.PSObject.Properties) {
+            if ($null -eq $p.Value -or $p.Value -isnot [System.Management.Automation.PSCustomObject]) {
+                $script:HistoryExtra[$p.Name] = $p.Value
+                continue
+            }
             $row = @{}
             foreach ($q in $p.Value.PSObject.Properties) {
-                $m = [long]$q.Name
-                if ($m -gt ($nowMinute - $HistoryMinutes) -and $m -le $nowMinute) { $row[$m] = [string]$q.Value }
+                $row[[string]$q.Name] = $q.Value
             }
             $script:History[[string]$p.Name] = $row
         }
     }
-    catch { }
+    catch { $script:HistoryWritable = $false; $script:PersistenceWarning = $L.persistenceError }
 }
 
 function Update-History {
@@ -474,8 +585,19 @@ function Update-History {
         if (-not $script:History.ContainsKey($k)) { $script:History[$k] = @{} }
         $log = $script:History[$k]
         $st = Get-StatusOf $role.Name
-        if (-not $log.ContainsKey($minute) -or (Get-StatusRank $st) -gt (Get-StatusRank ([string]$log[$minute]))) { $log[$minute] = $st }
-        foreach ($old in @($log.Keys | Where-Object { $_ -le ($minute - $HistoryMinutes) })) { $log.Remove($old) }
+        $minuteKey = [string]$minute
+        if (-not $log.ContainsKey($minuteKey) -or (Get-StatusRank $st) -gt (Get-StatusRank ([string]$log[$minuteKey]))) { $log[$minuteKey] = $st }
+    }
+    # Trim only the eight new team keys to the last HistoryMinutes minutes. An entry is dropped only when its key is
+    # a plain minute number at or before the cutoff; legacy/unknown keys and non-minute entries stay untouched.
+    $cutoff = $minute - $HistoryMinutes
+    foreach ($k in @($script:History.Keys)) {
+        if (-not $teamHistoryKeys.Contains([string]$k)) { continue }
+        $log = $script:History[$k]
+        foreach ($entry in @($log.Keys)) {
+            [long]$m = 0
+            if ([long]::TryParse([string]$entry, [Globalization.NumberStyles]::None, [Globalization.CultureInfo]::InvariantCulture, [ref]$m) -and $m -le $cutoff) { $log.Remove($entry) }
+        }
     }
     if ($live -and $minute -ne $script:HistorySaved) { Save-ActivityLog; $script:HistorySaved = $minute }
 }
@@ -519,11 +641,41 @@ function Get-Metric([string]$kind, [string]$dir) {
     return ''
 }
 
+function Read-Worktrees {
+    $script:Worktrees = @()
+    $entry = $null
+    foreach ($line in @(& git -C $repoDir worktree list --porcelain 2>$null)) {
+        if ($line -like 'worktree *') {
+            if ($entry) { $script:Worktrees += $entry }
+            $entry = @{ Path = [IO.Path]::GetFullPath($line.Substring(9)); Branch = $L.noBranch }
+        } elseif ($entry -and $line -like 'branch refs/heads/*') { $entry.Branch = $line.Substring(18) }
+    }
+    if ($entry) { $script:Worktrees += $entry }
+}
+
+function Find-RoleWorktree($role) {
+    if ($role.RequestedPath) {
+        try {
+            $path = [IO.Path]::GetFullPath($role.RequestedPath)
+            return ($script:Worktrees | Where-Object { $_.Path -eq $path } | Select-Object -First 1)
+        } catch { return $null }
+    }
+    $baseDir = $claudeWorktreeDir
+    if ($role.Team -eq 'Codex') { $baseDir = $codexWorktreeDir }
+    $path = [IO.Path]::GetFullPath((Join-Path $baseDir $role.Dir))
+    $found = $script:Worktrees | Where-Object { $_.Path -eq $path } | Select-Object -First 1
+    if ($found) { return $found }
+    if ($role.ExpectedBranch) { return ($script:Worktrees | Where-Object { $_.Branch -eq $role.ExpectedBranch } | Select-Object -First 1) }
+    return $null
+}
+
 function Update-Git {
+    Read-Worktrees
     foreach ($role in $roles) {
-        $dir = Join-Path $worktreeDir $role.Dir
-        if (-not (Test-Path -LiteralPath $dir)) { $script:Git[$role.Name] = $null; continue }
-        $info = @{ Hash = ''; Time = 0; Subject = ''; Ahead = 0; Dirty = 0; Metric = '' }
+        $tree = Find-RoleWorktree $role
+        if (-not $tree) { $script:Git[$role.Name] = $null; continue }
+        $dir = $tree.Path
+        $info = @{ Hash = ''; Time = 0; Subject = ''; Ahead = 0; Dirty = 0; Metric = ''; Path = $dir; Branch = $tree.Branch; ExpectedBranch = $role.ExpectedBranch }
         $line = (& git -C $dir log -1 --format=%h%x09%ct%x09%s 2>$null | Select-Object -First 1)
         if ($line) {
             $parts = ([string]$line).Split([char]9, 3)
@@ -531,8 +683,7 @@ function Update-Git {
         }
         $ahead = (& git -C $dir rev-list --count main..HEAD 2>$null | Select-Object -First 1)
         if ($ahead) { $info.Ahead = [int]$ahead }
-        $info.Dirty = @(& git -C $dir status --porcelain --untracked-files=all 2>$null).Count
-        $info.Metric = Get-Metric $role.Metric $dir
+        $info.Dirty = @(& git --no-optional-locks -C $dir status --porcelain --untracked-files=all 2>$null).Count
         $script:Git[$role.Name] = $info
     }
     $rows = New-Object System.Collections.Generic.List[object]
@@ -543,7 +694,7 @@ function Update-Git {
     foreach ($line in $log) {
         $parts = ([string]$line).Split([char]9, 4)
         if ($parts.Count -lt 4) { continue }
-        $ref = $parts[2] -replace '^refs/heads/', '' -replace '^work/', '' -replace '^codex-', ''
+        $ref = $parts[2] -replace '^refs/heads/', ''
         if ($onMain.ContainsKey($parts[0])) { $ref = 'main' }
         $rows.Add(@{ Hash = $parts[0].Substring(0, 7); Time = [long]$parts[1]; Ref = $ref; Subject = $parts[3] })
     }
@@ -573,255 +724,180 @@ function Get-RefLabel([string]$ref) {
 
 # ---------- drawing ----------
 
+function Get-AgentCaption([string]$name) {
+    $role = $roles | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+    if ($role) { return ($role.Team + '/' + $role.Label) }
+    if ($name -eq $script:LeadName -or $name -eq 'lead') { return $L.lead }
+    return $name
+}
+
+function Draw-AgentCard($role, [int]$row, [int]$left, [int]$width, [int]$lineCount) {
+    $st = Get-StatusOf $role.Name
+    $style = Get-StatusStyle $st
+    $signal = $style.Word
+    if (Test-StaleSignal $role.Name) { $signal += '/' + $L.stale }
+    $signal = $L.observed + ':' + $signal
+    $phase = $role.Assignment
+    if ($role.Phase -and $L.phases.ContainsKey($role.Phase)) { $phase += '/' + $L.phases[$role.Phase] }
+    $heading = $role.Label + ' [' + $phase + ']'
+    $room = $width - (Get-TextWidth $signal) - 3
+    if ($lineCount -eq 1) { $heading = $role.Label + '/' + $role.Assignment + ': ' + $role.Task }
+    Put $row $left $g.Bar $role.Color
+    Put $row ($left + 2) (Get-ShortText $heading $room) ($Bold + $role.Color)
+    PutRight $row ($left + $width - 1) $signal $style.Color
+    if ($lineCount -eq 1) { return }
+    Put ($row + 1) ($left + 2) (Get-ShortText ($L.assigned + ': ' + $role.Task) ($width - 2)) $col.Text
+    if ($lineCount -lt 3) { return }
+    $info = $script:Git[$role.Name]
+    if ($null -eq $info) { Put ($row + 2) ($left + 2) (Fit $L.noWorktree ($width - 2)) $col.Dim; return }
+    $branch = $info.Branch
+    $tail = ' @' + (Split-Path -Leaf $info.Path) + ' ' + $info.Hash
+    if ($info.Ahead -gt 0) { $tail += ' +' + $info.Ahead }
+    if ($info.Dirty -gt 0) { $tail += ' ~' + $info.Dirty }
+    Put ($row + 2) ($left + 2) (Get-ShortText ($branch + $tail) ($width - 2)) $col.Gray
+    if ($lineCount -gt 3) {
+        $detail = $info.Path
+        if ($role.ExpectedBranch -and $role.ExpectedBranch -ne $info.Branch) { $detail = $L.mismatch + ': ' + $role.ExpectedBranch + ' | ' + $detail }
+        Put ($row + 3) ($left + 2) (Get-ShortText $detail ($width - 2)) $col.Dim
+    }
+}
+
 function Draw-Scene {
-    $w = $script:W
-    $h = $script:H
-
-    # header
-    Put-Box 0 0 $w 3 $col.Dim
-    $diaColor = $col.Lead
-    if (([Math]::Floor($script:Frame / 4) % 2) -eq 0) { $diaColor = $Bold + $col.White }
-    Put 1 2 $g.Dia $diaColor
-    $x = 4
-    Put 1 $x $L.title ($Bold + $col.White)
-    $x += (Get-TextWidth $L.title) + 1
-    Put 1 $x $g.Mid $col.Dim
-    Put 1 ($x + 2) $L.team $col.Lead
-    # The total is added up once per agent poll; between polls the display runs on from the last poll
-    # so the seconds tick evenly instead of jumping two or three at a time.
-    $shownSeconds = $script:WorkSeconds
-    $clockColor = $col.Gray
-    if (Test-TeamWorking) {
-        $clockColor = $col.White
-        if ($null -ne $script:WorkTick) { $shownSeconds += [Math]::Min(((Get-Date) - $script:WorkTick).TotalSeconds, 60) }
+    $w = $script:W; $h = $script:H
+    $teams = @($roles | ForEach-Object { $_.Team } | Select-Object -Unique)
+    $teamTitle = $L.bothTeam
+    if ($teams.Count -eq 1) {
+        $teamTitle = $L.team
+        if ($teams[0] -eq 'Codex') { $teamTitle = $L.codexTeam }
     }
-    if ($shownSeconds -lt $script:WorkShown) { $shownSeconds = $script:WorkShown }
-    $script:WorkShown = $shownSeconds
-    $clock = Format-Clock $shownSeconds
-    PutRight 1 ($w - 3) $clock $clockColor
-    $workedRight = $w - 3 - (Get-TextWidth $clock) - 1
-    if (($workedRight - (Get-TextWidth $L.worked)) -gt ($x + 2 + (Get-TextWidth $L.team) + 1)) { PutRight 1 $workedRight $L.worked $col.Dim }
-
-    if (-not $script:HerdrOk) { Put 4 2 $L.herdrDown $col.Block; return }
-
-    # lead box
-    $lw = 24
-    $lx = [int][Math]::Floor(($w - $lw) / 2)
-    $cx = $lx + [int][Math]::Floor($lw / 2)
-    $leadStatus = Get-StatusOf '__lead'
-    $leadStyle = Get-StatusStyle $leadStatus
-    Put-Box 3 $lx $lw 4 $col.Lead
-    Put 4 ($lx + 2) $L.lead ($Bold + $col.Lead)
-    $leadAgent = 'codex'
-    if ($script:Agents.ContainsKey('__lead')) { $leadAgent = [string]$script:Agents['__lead'].agent }
-    Put 4 ($lx + 3 + (Get-TextWidth $L.lead)) $leadAgent $col.Gray
-    PutRight 4 ($lx + $lw - 3) $LeadPane $col.Dim
-    Put 5 ($lx + 2) $leadStyle.Icon $leadStyle.Color
-    Put 5 ($lx + 4) $leadStyle.Word $leadStyle.Color
-    PutRight 5 ($lx + $lw - 3) (Get-ElapsedOf '__lead') $col.Dim
-    $stemColor = $col.Dim
-    if ($leadStatus -eq 'working') { $stemColor = $col.Lead }
-    Put 6 $cx $g.TD $stemColor
-
-    # worker boxes
-    $n = $roles.Count
-    $gap = 1
-    $bw = [int][Math]::Floor(($w - ($n - 1) * $gap) / $n)
-    if ($bw -gt 18) { $bw = 18 }
-    $total = $n * $bw + ($n - 1) * $gap
-    $px = [int][Math]::Floor(($w - $total) / 2)
-    $centers = @()
-    for ($i = 0; $i -lt $n; $i++) { $centers += ($px + $i * ($bw + $gap) + [int][Math]::Floor($bw / 2)) }
-    $busLeft = [Math]::Min($centers[0], $cx)
-    $busRight = [Math]::Max($centers[$n - 1], $cx)
-    Put 7 $busLeft ($g.H * ($busRight - $busLeft + 1)) $col.Dim
-
-    # moving pulse from lead to each working agent
-    for ($i = 0; $i -lt $n; $i++) {
-        $role = $roles[$i]
-        if ((Get-StatusOf $role.Name) -ne 'working') { continue }
-        $len = [Math]::Abs($centers[$i] - $cx)
-        $dir = 1
-        if ($centers[$i] -lt $cx) { $dir = -1 }
-        $pos = ($script:Frame + $i * 5) % ($len + 8)
-        for ($t = 0; $t -lt 3; $t++) {
-            $p = $pos - $t
-            if ($p -ge 0 -and $p -le $len) {
-                $pc = $role.Color
-                if ($t -eq 0) { $pc = $Bold + $role.Color }
-                Put 7 ($cx + $dir * $p) $g.Heavy $pc
+    $clock = Format-Clock $script:WorkSeconds
+    if (-not $script:WorkWritable) { $clock = '--:--:--' }
+    $clock = $L.signalTime + ' ' + $clock
+    $heading = $L.title + ' | ' + $teamTitle
+    Put 0 0 (Get-ShortText $heading ($w - (Get-TextWidth $clock) - 2)) ($Bold + $col.White)
+    PutRight 0 ($w - 1) $clock $col.Gray
+    $leadStyle = Get-StatusStyle (Get-StatusOf '__lead')
+    $pane = $LeadPane
+    if ($script:Agents.ContainsKey('__lead')) { $pane = [string]$script:Agents['__lead'].pane_id }
+    $leadSignal = $L.observed + ':' + $leadStyle.Word
+    if (Test-StaleSignal '__lead') { $leadSignal += '/' + $L.stale }
+    Put 1 0 (Get-ShortText ($L.lead + ' ' + $script:LeadName + ' ' + $pane) ($w - (Get-TextWidth $leadSignal) - 1)) $col.Lead
+    PutRight 1 ($w - 1) $leadSignal $leadStyle.Color
+    Put 2 0 (Get-ShortText $script:LeadTask $w) $col.Text
+    Put 3 0 (Get-ShortText $L.flow $w) ($Bold + $col.Lead)
+    $y = 4
+    $flows = @($script:Config.flows | Where-Object { $_ })
+    $maxFlows = 3
+    if ($h -lt 34) { $maxFlows = 1 }
+    if ($flows.Count -gt 0) {
+        $shownFlows = @($flows | Select-Object -First $maxFlows)
+        # Flows that do not fit are counted on the last shown line (+N), like the pipeline steps.
+        $hiddenFlows = $flows.Count - $shownFlows.Count
+        for ($flowIndex = 0; $flowIndex -lt $shownFlows.Count; $flowIndex++) {
+            $flow = $shownFlows[$flowIndex]
+            $state = [string]$flow.stage
+            if ($L.phases.ContainsKey($state)) { $state = $L.phases[$state] }
+            $text = [string]$flow.id + ': ' + (Get-AgentCaption ([string]$flow.implementer)) + ' > ' + (Get-AgentCaption ([string]$flow.reviewer)) + ' > ' + $L.lead
+            $right = '[' + $state + ']'
+            if ($hiddenFlows -gt 0 -and $flowIndex -eq ($shownFlows.Count - 1)) { $right += ' +' + $hiddenFlows }
+            Put $y 0 (Get-ShortText $text ($w - (Get-TextWidth $right) - 1)) $col.Gray
+            PutRight $y ($w - 1) $right $col.Text
+            $y++
+        }
+    } else {
+        $text = $script:ConfigWarning
+        if (-not $text) { $text = $L.noConfig }
+        Put $y 0 (Get-ShortText $text $w) $col.Gray
+        $y++
+    }
+    # Readability at 57x40: each of eight agents gets assignment, task, actual branch/worktree.
+    $linesPerAgent = 3
+    if ($h -lt 34) { $linesPerAgent = 2 }
+    if ($h -lt 24) { $linesPerAgent = 1 }
+    $twoColumns = ($teams.Count -eq 2 -and $w -ge 110)
+    if ($twoColumns -and $h -ge 40) { $linesPerAgent = 4 }
+    $teamStart = $y
+    $teamEnds = @()
+    for ($teamIndex = 0; $teamIndex -lt $teams.Count; $teamIndex++) {
+        $left = 0; $width = $w
+        if ($twoColumns) { $width = [int][Math]::Floor(($w - 3) / 2); $left = $teamIndex * ($width + 3); $y = $teamStart }
+        $teamLabel = $L.team
+        if ($teams[$teamIndex] -eq 'Codex') { $teamLabel = $L.codexTeam }
+        Put $y $left ($g.CL + $g.H + ' ' + $teamLabel + ' (4)') ($Bold + $col.Lead)
+        $y++
+        foreach ($role in @($roles | Where-Object { $_.Team -eq $teams[$teamIndex] })) {
+            Draw-AgentCard $role $y $left $width $linesPerAgent
+            $y += $linesPerAgent
+        }
+        $teamEnds += $y
+    }
+    if ($twoColumns) { $y = ($teamEnds | Measure-Object -Maximum).Maximum }
+    if ($script:Progress -and $y -lt ($h - 2)) {
+        $text = $L.pipeline
+        if ($script:Progress.note) { $text += ': ' + [string]$script:Progress.note }
+        Put $y 0 (Get-ShortText $text $w) ($Bold + $col.Gray); $y++
+        $allSteps = @($script:Progress.steps | Where-Object { $_ })
+        $orderedSteps = @($allSteps | Where-Object { $_.state -eq 'fail' }) + @($allSteps | Where-Object { $_.state -eq 'doing' }) + @($allSteps | Where-Object { $_.state -notin @('fail', 'doing') })
+        $steps = @()
+        foreach ($step in $orderedSteps) {
+            if (-not $step) { continue }
+            $mark = $g.Ring
+            if ($step.state -eq 'done') { $mark = $g.Check }
+            elseif ($step.state -eq 'doing') { $mark = $spinner[$script:Frame % $spinner.Count] }
+            elseif ($step.state -eq 'fail') { $mark = '!' }
+            $steps += $mark + ' ' + [string]$step.name
+        }
+        if ($steps.Count -gt 0 -and $y -lt ($h - 2)) {
+            $shown = @()
+            foreach ($stepText in $steps) {
+                $remaining = $steps.Count - $shown.Count - 1
+                $suffix = ''
+                if ($remaining -gt 0) { $suffix = ' +' + $remaining }
+                $candidate = (@($shown) + @($stepText)) -join ' > '
+                if ((Get-TextWidth ($candidate + $suffix)) -gt $w) { break }
+                $shown += $stepText
             }
+            if ($shown.Count -eq 0) { $shown = @((Get-ShortText $steps[0] ($w - 6))) }
+            $remaining = $steps.Count - $shown.Count
+            $text = $shown -join ' > '
+            if ($remaining -gt 0) { $text += ' +' + $remaining }
+            Put $y 0 (Fit $text $w) $col.Gray; $y++
         }
     }
-    for ($i = 0; $i -lt $n; $i++) {
-        $role = $roles[$i]
-        $st = Get-StatusOf $role.Name
-        $jc = $col.Dim
-        if ($st -eq 'working') { $jc = $role.Color }
-        if ($st -eq 'blocked') { $jc = $col.Block }
-        $j = $g.TD
-        if ($i -eq 0 -and $centers[$i] -le $cx) { $j = $g.CL }
-        if ($i -eq ($n - 1) -and $centers[$i] -ge $cx) { $j = $g.CR }
-        Put 7 $centers[$i] $j $jc
-    }
-    $leadJoin = $g.TU
-    if ($centers -contains $cx) { $leadJoin = $g.X }
-    Put 7 $cx $leadJoin $stemColor
-
-    for ($i = 0; $i -lt $n; $i++) {
-        $role = $roles[$i]
-        $bx = $px + $i * ($bw + $gap)
-        $st = Get-StatusOf $role.Name
-        $style = Get-StatusStyle $st
-        $boxColor = $role.Color
-        if ($st -eq 'offline') { $boxColor = $col.Dim }
-        if ($st -eq 'blocked') { $boxColor = $col.Block }
-        $inner = $bw - 3
-        Put-Box 8 $bx $bw 5 $boxColor
-        Put 8 $centers[$i] $g.TU $boxColor
-        Put 9 ($bx + 2) (Fit $role.Label $inner) ($Bold + $role.Color)
-        Put 10 ($bx + 2) $style.Icon $style.Color
-        Put 10 ($bx + 4) (Fit $style.Word ($inner - 2)) $style.Color
-        $pane = ''
-        if ($script:Agents.ContainsKey($role.Name)) { $pane = [string]$script:Agents[$role.Name].pane_id }
-        $elapsed = Get-ElapsedOf $role.Name
-        Put 11 ($bx + 2) (Fit $elapsed $inner) $col.Gray
-        if ($pane -and ((Get-TextWidth $pane) + (Get-TextWidth $elapsed) + 1) -le $inner) { PutRight 11 ($bx + $bw - 2) $pane $col.Dim }
-    }
-
-    # activity timeline: one square per minute, newest on the right
-    $cells = $HistoryMinutes
-    $labelW = 6
-    $sx = 1 + $labelW + 1
-    $gapEvery = 10
-    $stripW = $cells + [int][Math]::Floor(($cells - 1) / $gapEvery)
-    if (($sx + $stripW + 6) -gt $w) { $gapEvery = 0; $stripW = $cells }
-    $ty = 13
-    $nowMinute = Get-NowMinute
-    Put $ty 1 (Fit ($L.timeline -f $cells) ($sx + $stripW - 2 - (Get-TextWidth $L.now))) ($Bold + $col.Gray)
-    PutRight $ty ($sx + $stripW - 1) $L.now $col.Dim
-    for ($i = 0; $i -lt $n; $i++) {
-        $role = $roles[$i]
-        $ry = $ty + 1 + $i
-        Put $ry 1 (Fit $role.Label $labelW) ($Bold + $role.Color)
-        $log = $null
-        if ($script:History.ContainsKey($role.HistoryKey)) { $log = $script:History[$role.HistoryKey] }
-        $worked = 0
-        for ($k = 0; $k -lt $cells; $k++) {
-            [long]$mk = $nowMinute - ($cells - 1) + $k
-            $cc = $col.Faint
-            if ($log -and $log.ContainsKey($mk)) {
-                $cellStatus = [string]$log[$mk]
-                $cc = Get-CellColor $cellStatus
-                if ($cellStatus -eq 'working' -or $cellStatus -eq 'blocked') {
-                    $worked++
-                    if ($k -eq ($cells - 1) -and ([Math]::Floor($script:Frame / 3) % 2) -eq 0) { $cc = $Bold + $col.White }
-                }
+    $legacyKeys = @($script:History.Keys | Where-Object { $_ -notlike 'team/*' })
+    if ($y -lt ($h - 1)) { Put $y 0 (Get-ShortText ($L.legacy -f $legacyKeys.Count) $w) $col.Dim; $y++ }
+    # Show new observed team activity only when space permits; legacy shared history stays untouched.
+    if (($h - $y - 1) -ge ($roles.Count + 4)) {
+        Put $y 0 (Get-ShortText ($L.timeline -f $HistoryMinutes) $w) $col.Gray; $y++
+        $cells = [Math]::Min($HistoryMinutes, $w - 24)
+        foreach ($role in $roles) {
+            Put $y 0 (Fit ($role.Team + '/' + $role.Label) 20) $role.Color
+            $log = $script:History[$role.HistoryKey]
+            for ($i = 0; $i -lt $cells; $i++) {
+                $minute = (Get-NowMinute) - $cells + $i + 1
+                $color = $col.Faint
+                if ($log -and $log.ContainsKey([string]$minute)) { $color = Get-CellColor ([string]$log[[string]$minute]) }
+                Put $y (22 + $i) $g.Sq $color
             }
-            $gx = 0
-            if ($gapEvery -gt 0) { $gx = [int][Math]::Floor($k / $gapEvery) }
-            Put $ry ($sx + $k + $gx) $g.Sq $cc
+            $y++
         }
-        $wc = $col.Dim
-        if ($worked -gt 0) { $wc = $role.Color }
-        PutRight $ry ($w - 1) ('{0}{1}' -f $worked, $L.units.m) $wc
     }
-    # legend: what each square colour means
-    $ly = $ty + 1 + $n
-    $lx = 1
-    foreach ($name in @('working', 'idle', 'done', 'blocked', 'offline')) {
-        $word = [string]$L.status[$name]
-        if (($lx + 2 + (Get-TextWidth $word)) -gt $w) { break }
-        Put $ly $lx $g.Sq (Get-CellColor $name)
-        Put $ly ($lx + 2) $word $col.Dim
-        $lx += 2 + (Get-TextWidth $word) + 2
-    }
-
-    # agent cards: two lines each - the task with pending counts, then the latest commit
-    $y = $ty + $n + 3
-    $tasks = $null
-    if ($script:Progress -and $script:Progress.tasks) { $tasks = $script:Progress.tasks }
-    foreach ($role in $roles) {
-        if (($y + 1) -ge $h) { break }
-        $info = $script:Git[$role.Name]
-        $task = $role.Name
-        if ($tasks -and $tasks.PSObject.Properties[$role.Name]) { $task = [string]$tasks.PSObject.Properties[$role.Name].Value }
-        $aheadText = ''
-        $dirtyText = ''
-        if ($null -ne $info) {
-            if ($info.Ahead -gt 0) { $aheadText = ($L.ahead -f $info.Ahead) }
-            if ($info.Dirty -gt 0) { $dirtyText = ($L.dirty -f $info.Dirty) }
-        }
-        $room = $w - 10
-        $rightWidth = 0
-        if ($aheadText) { $rightWidth += (Get-TextWidth $aheadText) + 1 }
-        if ($dirtyText) { $rightWidth += (Get-TextWidth $dirtyText) + 1 }
-        # the task text wins: drop the counts before cutting the task
-        if ($rightWidth -gt 0 -and ((Get-TextWidth $task) + $rightWidth + 1) -gt $room) { $aheadText = ''; $dirtyText = ''; $rightWidth = 0 }
-        Put $y 0 $g.Bar $role.Color
-        Put $y 2 $role.Label ($Bold + $role.Color)
-        Put $y 9 (Get-ShortText $task ($room - $rightWidth)) $col.Text
-        $rx = $w - 1
-        if ($dirtyText) { PutRight $y $rx $dirtyText $col.Work; $rx -= (Get-TextWidth $dirtyText) + 1 }
-        if ($aheadText) { PutRight $y $rx $aheadText $col.Done }
-        Put ($y + 1) 0 $g.Bar $role.Color
-        if ($null -eq $info) {
-            Put ($y + 1) 2 $L.noWorktree $col.Dim
-        }
-        elseif ($info.Hash) {
-            $age = Format-Age $info.Time
-            Put ($y + 1) 2 $info.Hash $col.Hash
-            Put ($y + 1) (3 + $info.Hash.Length) (Get-ShortSubject $info.Subject ($w - 3 - $info.Hash.Length - (Get-TextWidth $age) - 2)) $col.Gray
-            PutRight ($y + 1) ($w - 1) $age $col.Dim
-        }
-        $y += 2
-    }
-
-    # pipeline
-    $y += 1
-    if ($script:Progress -and ($y + 1) -lt $h) {
-        Put $y 0 $L.pipeline ($Bold + $col.Gray)
-        $nx = (Get-TextWidth $L.pipeline) + 2
-        if ($script:Progress.note) { Put $y $nx (Get-ShortText ([string]$script:Progress.note) ($w - $nx)) $col.Text }
-        $y += 1
-        $x = 1
-        foreach ($step in @($script:Progress.steps)) {
-            $name = [string]$step.name
-            $itemWidth = (Get-TextWidth $name) + 2
-            if (($x + $itemWidth) -gt $w) { $y += 1; $x = 1 }
-            if ($y -ge $h) { break }
-            $icon = $g.Ring; $ic = $col.Dim; $nc = $col.Dim
-            switch ([string]$step.state) {
-                'done'  { $icon = $g.Check; $ic = $col.Done; $nc = $col.Text }
-                'doing' { $icon = $spinner[$script:Frame % $spinner.Count]; $ic = $col.Work; $nc = ($Bold + $col.White) }
-                'fail'  { $icon = '!'; $ic = $col.Block; $nc = $col.Block }
-            }
-            Put $y $x $icon $ic
-            Put $y ($x + 2) $name $nc
-            $x += $itemWidth + 2
-        }
-        $y += 2
-    }
-
-    # recent commits
-    if (($y + 1) -lt ($h - 1)) {
-        Put $y 0 $L.commits ($Bold + $col.Gray)
-        $y += 1
-        foreach ($c in $script:Commits) {
+    if ($y -lt ($h - 2)) {
+        Put $y 0 $L.commits ($Bold + $col.Gray); $y++
+        foreach ($commit in $script:Commits) {
             if ($y -ge ($h - 1)) { break }
-            $age = Format-Age $c.Time
-            Put $y 1 $c.Hash $col.Hash
-            Put $y 9 (Fit (Get-RefLabel $c.Ref) 6) (Get-RefColor $c.Ref)
-            Put $y 16 (Get-ShortSubject $c.Subject ($w - 16 - (Get-TextWidth $age) - 2)) $col.Gray
-            PutRight $y ($w - 1) $age $col.Dim
-            $y += 1
+            $text = $commit.Hash + ' ' + (Get-RefLabel $commit.Ref) + ' ' + $commit.Subject
+            Put $y 0 (Get-ShortText $text $w) $col.Gray
+            $y++
         }
     }
-
-    # footer
-    $legend = ('{0} {1}  {2} {3}  {4} {5}  ! {6}' -f $spinner[0], $L.status.working, $g.Ring, $L.status.idle, $g.Check, $L.status.done, $L.status.blocked)
-    Put ($h - 1) 1 $legend $col.Dim
-    PutRight ($h - 1) ($w - 1) $L.quit $col.Dim
+    $footer = $L.observationNote
+    if (-not $script:HerdrOk) { $footer = $L.herdrDown }
+    elseif ($script:ConfigWarning -and $flows.Count -gt 0) { $footer = $script:ConfigWarning }
+    $footerColor = $col.Dim
+    $warnings = @(@((Get-SaveWarning), $script:PersistenceWarning) | Where-Object { $_ })
+    if ($warnings.Count -gt 0) { $footer = $warnings -join ' | '; $footerColor = $col.Block }
+    Put ($h - 1) 0 (Fit $footer $w) $footerColor
 }
 
 # ---------- main ----------
@@ -831,13 +907,13 @@ function Get-ViewSize {
     $h = $Height
     if ($w -le 0) { try { $w = [Console]::WindowWidth - 1 } catch { $w = 53 } }
     if ($h -le 0) { try { $h = [Console]::WindowHeight } catch { $h = 42 } }
-    if ($w -lt 48) { $w = 48 }
-    if ($h -lt 24) { $h = 24 }
+    if ($w -lt 32) { $w = 32 }
+    if ($h -lt 18) { $h = 18 }
     return @($w, $h)
 }
 
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
-$live = (-not $Once)
+$live = $script:CanWriteState
 Read-ActivityLog
 Read-WorkTime
 if ($live) { [Console]::Write("${E}[?1049h${E}[?25l${E}[2J") }
@@ -847,7 +923,7 @@ try {
     $lastSize = ''
     while ($true) {
         $now = Get-Date
-        if (($now - $lastAgents).TotalSeconds -ge $AgentSeconds) { Update-Agents; Update-History; Update-WorkTime; Update-Progress; $lastAgents = Get-Date }
+        if (($now - $lastAgents).TotalSeconds -ge $AgentSeconds) { Update-Progress; Read-GraphConfig; Update-Agents; Update-History; Update-WorkTime; $lastAgents = Get-Date }
         if (($now - $lastGit).TotalSeconds -ge $GitSeconds) { Update-Git; $lastGit = Get-Date }
         $size = Get-ViewSize
         New-Canvas $size[1] $size[0]
@@ -874,5 +950,11 @@ try {
     }
 }
 finally {
-    if ($live) { Save-WorkTime; Save-ActivityLog; [Console]::Write("${E}[0m${E}[?25h${E}[?1049l") }
+    if ($live) {
+        Save-WorkTime; Save-ActivityLog
+        [Console]::Write("${E}[0m${E}[?25h${E}[?1049l")
+        # The alternate screen is gone after exit, so a save that is still failing is repeated on stderr.
+        $saveWarning = Get-SaveWarning
+        if ($saveWarning) { [Console]::Error.WriteLine($saveWarning) }
+    }
 }
