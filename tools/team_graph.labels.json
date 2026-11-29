@@ -40,7 +40,7 @@
   "pipeline": "진행 단계",
   "commits": "최근 커밋",
   "quit": "Ctrl+C 종료",
-  "timeline": "최근 {0}분 · 한 칸 1분",
+  "timeline": "신규 팀별 관측 · 최근 {0}분 · 한 칸 1분",
   "now": "지금",
   "worked": "누적 작업",
   "mergeFrom": "{0} 병합",
@@ -51,5 +51,32 @@
     "h": "시간",
     "d": "일"
   },
-  "ago": " 전"
+  "ago": " 전",
+  "bothTeam": "Claude + Codex",
+  "leadTask": "운영 · 사양 · 배정 · 교차 검토 · 통합",
+  "observed": "관측",
+  "assigned": "업무",
+  "stale": "고정?",
+  "noTask": "배정 대기",
+  "noPhase": "미배정",
+  "noConfig": "운영 설정 없음 · 기존 progress 배정만 표시",
+  "configError": "운영 설정 오류 · 직전 배정 유지",
+  "flow": "구현 → 독립 검증·교차 검토 → 총괄 통합",
+  "legacy": "이전 통합 역할 이력 {0}개 보존 · 신규 팀별 분리",
+  "observationNote": "관측 상태는 배정 진행·작업 시간이 아닙니다",
+  "mismatch": "배정 브랜치",
+  "noBranch": "브랜치 분리됨",
+  "persistenceError": "기존 상태 읽기 실패 · 원본 보존·저장 보류",
+  "saveError": "상태 저장 실패 · 다시 시도 중 ({0})",
+  "signalTime": "누적 신호",
+  "phases": {
+    "waiting": "대기",
+    "implementing": "구현 중",
+    "reviewing": "검토 중",
+    "integrating": "통합 중",
+    "managing": "운영 중",
+    "done": "완료",
+    "blocked": "보류",
+    "working": "수행 중"
+  }
 }
