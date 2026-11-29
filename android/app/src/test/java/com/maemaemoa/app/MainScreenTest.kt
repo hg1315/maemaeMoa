@@ -1,6 +1,7 @@
 package com.maemaemoa.app
 
 import android.app.Activity
+import android.Manifest
 import android.app.DownloadManager
 import android.content.ClipData
 import android.content.Intent
@@ -94,6 +95,8 @@ class MainScreenTest : RoboTestBase() {
 
     @Test
     fun otherOriginsLeaveForTheBrowserOrAreBlocked() {
+        // 권한 요청용 시스템 Intent와 외부 주소 이동을 구분한다. 권한 요청은 전용 시험에서 확인한다.
+        grant(Manifest.permission.READ_MEDIA_IMAGES)
         val server = server()
         val (main, web) = open(server)
         val client = shadowOf(web).webViewClient
