@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "lead": {
+    "name": "codex-lead",
+    "task": "운영 · 사양 · 배정 · 교차 검토 · 통합",
+    "phase": "managing"
+  },
+  "agents": [
+    {
+      "name": "claude-frontend", "role": "프런트", "assignment": "구현", "phase": "implementing",
+      "task": "F12 달력 격자·월/년 요약", "branch": "work/claude-f12-mobile"
+    },
+    {
+      "name": "claude-backend", "role": "백엔드", "assignment": "구현", "phase": "implementing",
+      "task": "F13 추가 관리자·기존 계정 보존", "branch": "work/claude-f13-server"
+    },
+    {
+      "name": "claude-reviewer", "role": "검증", "assignment": "독립 검증", "phase": "reviewing",
+      "task": "F13 계약 테스트 준비", "branch": "work/claude-f13-review"
+    },
+    {
+      "name": "claude-ledger", "role": "원장", "assignment": "교차 검토", "phase": "reviewing",
+      "task": "Team Graph 교차 검토·F12 API", "branch": "work/claude-f12-ledger"
+    },
+    {
+      "name": "codex-frontend", "role": "프런트", "assignment": "구현", "phase": "implementing",
+      "task": "Team Graph 양 팀·운영 흐름 표시", "branch": "work/codex-mobile"
+    },
+    {
+      "name": "codex-backend", "role": "백엔드", "assignment": "교차 검토", "phase": "waiting",
+      "task": "F13 구현 완료 후 교차 검토", "branch": "work/codex-server"
+    },
+    {
+      "name": "codex-reviewer", "role": "검증", "assignment": "독립 검증", "phase": "reviewing",
+      "task": "F12 UI 검증 드라이버 준비", "branch": "work/codex-review"
+    },
+    {
+      "name": "codex-ledger", "role": "원장", "assignment": "사양 검토", "phase": "waiting",
+      "task": "F12 후속 사양 검토 대기", "branch": "work/codex-ledger"
+    }
+  ],
+  "flows": [
+    { "id": "F12", "implementer": "claude-frontend", "reviewer": "codex-reviewer", "stage": "implementing" },
+    { "id": "F13", "implementer": "claude-backend", "reviewer": "codex-backend", "stage": "implementing" },
+    { "id": "Graph", "implementer": "codex-frontend", "reviewer": "claude-ledger", "stage": "implementing" }
+  ]
+}
