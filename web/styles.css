@@ -2018,6 +2018,8 @@ textarea.input {
 
 .range-text {
   padding: 0 var(--s1);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .summary {
@@ -2932,6 +2934,62 @@ details[open] > .filters-summary::after {
 .cap-tools {
   display: grid;
   gap: var(--s3);
+}
+
+.capture-search-stack,
+.recent-searches {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.capture-search-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s2);
+}
+
+.recent-search-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.recent-search-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.recent-search {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.cond-line {
+  overflow-wrap: anywhere;
+}
+
+/* 좁은 폰의 기간 입력은 한 칸씩 충분한 너비를 준다. */
+.date-range-fields {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 599px) {
+  .date-range-fields,
+  .filter-grid > .field-pair:has(input[type='date']) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-column: 1 / -1;
+  }
+}
+
+.filter-grid input[type='date'] {
+  width: 100%;
+  min-width: 0;
+  font-size: 16px;
 }
 
 .cap-section {

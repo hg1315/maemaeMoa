@@ -20,6 +20,49 @@ const FILTER_KEYS = ['q', 'from', 'to', 'instrument', 'tag', 'kind', 'side', 'st
 const STATUS_OPTION = { needs_review: '확인 필요', confirmed: '확인됨', undated: '날짜 없음' };
 const SIDE_FILTER_LABEL = { buy: '매수 (함께 있는 것 포함)', sell: '매도 (함께 있는 것 포함)', both: '매수·매도 함께', none: '해당 없음' };
 const STATE_TITLES = { needs_review: '확인 필요', undated: '날짜 없음' };
+const RECENT_SEARCH_KEY = 'moa-capture-recent-searches';
+let recentMemory = [];
+let recentStorageFailed = false;
+
+function cleanRecent(values) {
+  const result = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(values) ? values : []) {
+    if (typeof raw !== 'string') continue;
+    const value = normalizeName(raw);
+    if (!value || [...value].length > 200 || seen.has(value.toLowerCase())) continue;
+    seen.add(value.toLowerCase());
+    result.push(value);
+    if (result.length === 5) break;
+  }
+  return result;
+}
+
+function recentSearches() {
+  if (recentStorageFailed) return [...recentMemory];
+  try {
+    const raw = localStorage.getItem(RECENT_SEARCH_KEY);
+    if (raw !== null) recentMemory = cleanRecent(JSON.parse(raw));
+  } catch {
+    // 저장소를 사용할 수 없거나 값이 손상되어도 검색은 계속된다.
+    recentStorageFailed = true;
+  }
+  return [...recentMemory];
+}
+
+function rememberSearch(value) {
+  const normalized = normalizeName(value);
+  if (!normalized || [...normalized].length > 200) return;
+  recentMemory = cleanRecent([normalized, ...recentSearches()]);
+  try { localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(recentMemory)); recentStorageFailed = false; }
+  catch { recentStorageFailed = true; }
+}
+
+export function clearRecentCaptureSearches() {
+  recentMemory = [];
+  try { localStorage.removeItem(RECENT_SEARCH_KEY); }
+  catch { recentStorageFailed = true; }
+}
 
 export function collectionHash(id) {
   return `#/captures/c/${encodeURIComponent(id)}`;
@@ -39,7 +82,7 @@ export function capturesHash(values = {}) {
 function readFilters(params) {
   const get = (key) => (params.get(key) || '').trim();
   return {
-    q: get('q').slice(0, 200),
+    q: get('q'),
     from: isValidYmd(get('from')) ? get('from') : '',
     to: isValidYmd(get('to')) ? get('to') : '',
     instrument: normalizeName(get('instrument')),
@@ -85,16 +128,39 @@ function searchForm(value, onSubmit) {
     autocapitalize: 'off',
     enterkeyhint: 'search',
     'aria-label': '캡처 검색',
-    maxlength: 200,
     value,
   });
-  const form = h('form', { class: 'search-form', role: 'search', novalidate: true }, h('label', { class: 'search-box' }, icon('search', { size: 20 }), input));
+  const form = h('form', { class: 'search-form capture-search-form', role: 'search', novalidate: true },
+    h('label', { class: 'search-box' }, icon('search', { size: 20 }), input),
+    h('button', { type: 'submit', class: 'btn' }, '검색'));
+  const recent = h('section', { class: 'recent-searches', 'aria-label': '최근 검색어', hidden: true });
+  function search(value) {
+    input.value = value;
+    rememberSearch(value);
+    paintRecent();
+    input.blur();
+    onSubmit(value.trim());
+  }
+  function paintRecent() {
+    const values = recentSearches();
+    recent.hidden = values.length === 0;
+    recent.replaceChildren(
+      h('div', { class: 'recent-search-head' }, h('p', { class: 'hint' }, '최근 검색어'),
+        h('button', { type: 'button', class: 'btn btn-small', onclick: () => {
+          clearRecentCaptureSearches();
+          paintRecent();
+          input.focus({ preventScroll: true });
+        } }, '전체 지우기')),
+      h('div', { class: 'recent-search-list' }, values.map((value) =>
+        h('button', { type: 'button', class: 'btn recent-search', onclick: () => search(value) }, value))),
+    );
+  }
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    input.blur();
-    onSubmit(input.value.trim());
+    search(input.value);
   });
-  return form;
+  paintRecent();
+  return h('div', { class: 'capture-search-stack' }, form, recent);
 }
 
 function modeSwitch(mode) {
@@ -414,6 +480,7 @@ async function renderAll(container, route, ctx) {
       filterMsg.textContent = '시작일이 종료일보다 늦습니다.';
       return;
     }
+    rememberSearch(f.q);
     ctx.go(
       capturesHash({
         q: f.q,

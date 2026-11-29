@@ -161,7 +161,7 @@ export async function renderTrades(container, route, ctx) {
     h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'trades-tag' }, '태그'), tagIn),
     h(
       'div',
-      { class: 'field-pair' },
+      { class: 'field-pair date-range-fields' },
       h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'trades-from' }, '시작일'), fromIn),
       h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'trades-to' }, '종료일'), toIn),
     ),

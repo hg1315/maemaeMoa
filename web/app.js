@@ -35,7 +35,7 @@ import { renderDashboard } from './view-dashboard.js';
 import { renderTrades } from './view-trades.js';
 import { renderDates } from './view-dates.js';
 import { renderInstruments } from './view-instruments.js';
-import { renderCaptures, collectionHash } from './view-captures.js';
+import { renderCaptures, collectionHash, clearRecentCaptureSearches } from './view-captures.js';
 import { renderAsset } from './view-asset.js';
 import { icon } from './icons.js';
 import { openIssueSheet, renderIssues } from './issues.js';
@@ -781,6 +781,7 @@ async function logout() {
       return;
     }
   }
+  clearRecentCaptureSearches();
   leaveApp();
   showAuth('login');
 }
