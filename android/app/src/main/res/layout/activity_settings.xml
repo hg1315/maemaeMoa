@@ -61,18 +61,14 @@
             style="@style/Moa.Muted"
             android:text="@string/apps_help" />
 
-        <LinearLayout
-            android:id="@+id/app_list"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:orientation="vertical" />
-
         <TextView
-            android:id="@+id/app_empty"
-            style="@style/Moa.Body"
-            android:layout_marginTop="8dp"
-            android:visibility="gone" />
+            android:id="@+id/app_selection_count"
+            style="@style/Moa.Body" />
+
+        <Button
+            android:id="@+id/select_apps"
+            style="@style/Moa.Button"
+            android:text="@string/apps_select" />
 
         <!-- 올리기 -->
         <TextView

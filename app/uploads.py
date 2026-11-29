@@ -11,7 +11,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +22,7 @@ from .config import MAX_FILE_BYTES, MAX_FILES
 from .database import Database
 from .errors import ApiError
 from .metadata import clean_filename, invalid, parse_changes, parse_origin
+from .capture_dates import default_date, parse_file_metadata
 
 try:
     from zoneinfo import ZoneInfo
@@ -38,6 +39,8 @@ class Staged:
     record: dict[str, Any]
     original: Path
     thumbnail: Path
+    capture_dates: tuple[date, ...]
+    last_modified: date | None
 
 
 def _write_durable(path: Path, data: bytes) -> None:
@@ -94,6 +97,7 @@ class UploadService:
         metadata: str | None,
         origin: str | None = None,
         device: Any = None,
+        file_metadata: str | None = None,
     ) -> tuple[list[str], list[str]]:
         """(새로 만든 사진 id, 이미 있던 사진 id). 올린 파일 하나마다 둘 중 한 곳에 한 번씩 나온다.
 
@@ -104,6 +108,7 @@ class UploadService:
             raise ApiError(413, f"한 번에 올릴 수 있는 사진은 {MAX_FILES}장까지입니다.")
         changes = self._parse_metadata(metadata)
         parsed_origin = parse_origin(origin)
+        modified_dates = parse_file_metadata(file_metadata, len(uploads))
         origin_record = None
         if parsed_origin is not None or device is not None:
             parsed_origin = parsed_origin or {}
@@ -119,7 +124,7 @@ class UploadService:
             if upload.size is not None and upload.size > MAX_FILE_BYTES:
                 raise self._too_large(index, filenames[index])
         with self._lock:
-            return self._store_batch(uploads, filenames, changes, origin_record)
+            return self._store_batch(uploads, filenames, changes, origin_record, modified_dates)
 
     @staticmethod
     def _parse_metadata(metadata: str | None) -> dict[str, Any]:
@@ -157,7 +162,8 @@ class UploadService:
             ) from None
 
     def _store_batch(
-        self, uploads: list[UploadFile], filenames: list[str], changes: dict[str, Any], origin_record: dict[str, Any] | None
+        self, uploads: list[UploadFile], filenames: list[str], changes: dict[str, Any], origin_record: dict[str, Any] | None,
+        modified_dates: list[date | None],
     ) -> tuple[list[str], list[str]]:
         batch_dir = self._staging / uuid.uuid4().hex
         batch_dir.mkdir(parents=True)
@@ -192,6 +198,8 @@ class UploadService:
                     },
                     original=batch_dir / f"{asset_id}.original",
                     thumbnail=batch_dir / f"{asset_id}.thumbnail",
+                    capture_dates=inspected.capture_dates,
+                    last_modified=modified_dates[index],
                 )
                 _write_durable(item.original, data)
                 _write_durable(item.thumbnail, inspected.thumbnail)
@@ -242,7 +250,14 @@ class UploadService:
                         continue
                     record = {**item.record, "uploaded_at": uploaded_at, "upload_date": upload_date}
                     seq = library.insert_asset(connection, record)
-                    library.apply_changes(connection, seq, changes)
+                    item_changes = dict(changes)
+                    if "dates" not in item_changes:
+                        day = default_date(item.capture_dates, (origin_record or {}).get("captured_at"), item.last_modified, now.astimezone(SEOUL).date())
+                        if day is not None:
+                            item_changes["dates"] = [day]
+                    library.apply_changes(connection, seq, item_changes)
+                    if "dates" in item_changes:
+                        connection.execute("INSERT INTO asset_date_protection (asset_seq) VALUES (?)", (seq,))
                     connection.execute(
                         "INSERT INTO asset_analysis (asset_seq, state, queued_seq) "
                         "VALUES (?, ?, (SELECT COALESCE(MAX(queued_seq), 0) + 1 FROM asset_analysis))",

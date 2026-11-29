@@ -315,6 +315,9 @@ class Analyzer:
             )
             # 체결 내역 화면(제안 유형이나 사용자가 정한 유형이 trade)에서만 거래 행을 읽는다.
             changes, applied = decide(current, previous, suggested)
+            if connection.execute("SELECT 1 FROM asset_date_protection WHERE asset_seq = ?", (job.seq,)).fetchone():
+                changes.pop("dates", None)
+                applied = [field for field in applied if field != "dates"]
             if changes:
                 library.apply_changes(connection, job.seq, changes)
             # 거래 행은 이번 인식을 반영한 뒤 사진의 kind가 trade일 때만 읽는다(자동 판정이든 사용자가 정했든).

@@ -151,6 +151,13 @@ class AppSettings(context: Context) {
         prefs.edit().putString("selected_apps", MiniJson.write(current.toSortedMap())).commit()
     }
 
+    /** 초안 전체를 한 번에 적용한다. 남아 있는 앱은 선택 시각을 그대로 보존한다. */
+    fun replaceSelectedApps(selected: Set<String>, nowMillis: Long): Boolean {
+        val current = selection()
+        val replacement = selected.sorted().associateWith { current[it] ?: nowMillis }
+        return prefs.edit().putString("selected_apps", MiniJson.write(replacement)).commit()
+    }
+
     /** 401을 받아 멈춘 상태. 다시 연결하면 풀린다. */
     var disconnected: Boolean
         get() = prefs.getBoolean("disconnected", false)
