@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 const fold = (text) => text.normalize('NFC').toLowerCase().replace(/\s/gu, '');
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const namePattern = (text) => new RegExp(`^${[...text.normalize('NFC')].filter((c) => !/\s/u.test(c)).map(escape).join('\\s*')}(?:$|[ ·])`, 'iu');
+// 연도·선택 안내를 덧붙인 이름도 같은 달이다. 날짜(일) 버튼과는 구분한다.
+const monthPattern = (year, month) => new RegExp(`^[^0-9]*(?:${year}년\\s*)?${month < 10 ? '0?' : ''}${month}월(?:$|[\\s·,:().]+(?![0-9]{1,2}일).*)$`);
 
 export async function runF10Experience(ui) {
   const { cdp, find, press, type, key, api, navigate, until, fixture, fixtures,
@@ -109,9 +111,22 @@ export async function runF10Experience(ui) {
       const dialog = await tradeDialog(false);
       if (dialog) assert(!await find(['textbox', 'combobox'], /^종목(?:$|[ (])/, dialog, false), '조회 실패를 새 거래 입력으로 처리했습니다.');
     });
-    await press(await find(['button', 'link'], /^삼성전자(?:$|[ ·])/));
-    const recovered = await until(() => tradeDialog(false), '조회 복구 뒤 기존 거래 수정 없음');
-    assert.match(recovered.name.value, /수정/);
+    // 오류 창은 남아 있어도 된다. 배경의 칩을 누를 수 있다고 가정하지 않는다.
+    const errorDialog = await find(['dialog'], /.*/, null, false);
+    let retried = false;
+    if (errorDialog) {
+      const retry = await find(['button'], /다시.*(조회|시도|불러)|재조회|재시도/, errorDialog, false);
+      if (retry) { await press(retry); retried = true; }
+      else {
+        await press(await find(['button'], /^(취소|닫기|확인)$/, errorDialog));
+        await until(async () => !await find(['dialog'], /.*/, null, false), '오류 창을 명시적으로 닫지 못했습니다.');
+      }
+    }
+    if (!retried) await press(await find(['button', 'link'], /^삼성전자(?:$|[ ·])/));
+    const recovered = await until(async () => {
+      const dialog = await tradeDialog(false);
+      return dialog && /수정/.test(dialog.name.value) ? dialog : null;
+    }, '조회 복구 뒤 기존 거래 수정 없음');
     await cancelTrade(recovered);
   });
 
@@ -162,7 +177,7 @@ export async function runF10Experience(ui) {
     // 연도 선택은 월 보기, 월 선택은 일 보기로 이어져야 한다.
     const monthData = await api(`/api/calendar/overview?year=${year}`);
     const firstMonth = Number(monthData.items[0].period.slice(5));
-    await press(await find(['button', 'link'], new RegExp(`^${firstMonth}월(?:$|[ ·])`)));
+    await press(await find(['button', 'link'], monthPattern(year, firstMonth)));
     assert.match(await text(), new RegExp(`${year}년\\s*${firstMonth}월`));
     await find(controls, /^일$/);
     await ui.screenshot('f10-calendar-day-cards'); // 날짜 카드의 외곽·간격은 이 PNG로도 확인한다.
@@ -170,13 +185,13 @@ export async function runF10Experience(ui) {
 
   await unchanged('f10-recorded-months-green-and-label', async () => {
     await navigate('/#/calendar');
-    const monthTitle = await find(['button'], /^[0-9]{4}년\s*[0-9]{1,2}월$/);
-    const year = Number(monthTitle.name.value.slice(0, 4));
+    const monthTitle = await find(['button'], /^[^0-9]*[0-9]{4}년\s*[0-9]{1,2}월(?:$|[\s·,:().]+(?![0-9]{1,2}일).*)$/);
+    const year = Number(monthTitle.name.value.match(/([0-9]{4})년/)[1]);
     const expected = await api(`/api/calendar/months?year=${year}&date_basis=record`);
     await press(monthTitle);
     const recorded = new Set(expected.months.map((item) => Number(item.month.slice(5))));
     for (let month = 1; month <= 12; month++) {
-      const control = await find(['button', 'radio'], new RegExp(`^${month}월(?:$|[ ·])`));
+      const control = await find(['button', 'radio'], monthPattern(year, month));
       const name = control.name?.value || '';
       assert.equal(name.includes('기록 있음'), recorded.has(month), `${month}월의 기록 설명 불일치`);
       if (recorded.has(month)) {
