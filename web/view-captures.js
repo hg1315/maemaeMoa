@@ -480,7 +480,6 @@ async function renderAll(container, route, ctx) {
       filterMsg.textContent = '시작일이 종료일보다 늦습니다.';
       return;
     }
-    rememberSearch(f.q);
     ctx.go(
       capturesHash({
         q: f.q,
