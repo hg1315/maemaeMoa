@@ -3637,6 +3637,7 @@ body.is-selecting .tabbar {
 .cal-stage {
   position: relative;
   min-width: 0;
+  touch-action: pan-y;
 }
 
 /* 바뀌기 전 판의 복제본(잔상). 움직임이 끝나거나 취소되면 바로 지운다. */

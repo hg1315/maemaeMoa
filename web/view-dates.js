@@ -216,6 +216,41 @@ export async function renderDates(container, route, ctx) {
   );
   container.replaceChildren(root);
 
+  // ----- 좌우 밀기: 오른쪽으로 일→월→년, 왼쪽으로 년→월→일 -----
+  const SWIPE_MIN = 50;
+  const SWIPE_RATIO = 1.5;
+  const EDGE = 24;
+  let swipe = null;
+  let swipedAt = 0;
+  stage.el.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
+    if (swipe) {
+      swipe.dead = true;
+      return;
+    }
+    const nearEdge = event.clientX < EDGE || event.clientX > window.innerWidth - EDGE;
+    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, dead: nearEdge };
+  });
+  stage.el.addEventListener('pointerup', (event) => {
+    const s = swipe;
+    if (!s || s.id !== event.pointerId) return;
+    swipe = null;
+    if (s.dead) return;
+    const dx = event.clientX - s.x;
+    const dy = event.clientY - s.y;
+    if (Math.abs(dx) < SWIPE_MIN || Math.abs(dx) < Math.abs(dy) * SWIPE_RATIO) return;
+    swipedAt = Date.now();
+    if (stage.el.querySelector(':scope > [inert]')) return;
+    const index = LEVELS.indexOf(unit) + (dx > 0 ? 1 : -1);
+    if (index >= 0 && index < LEVELS.length) setUnit(LEVELS[index]);
+  });
+  stage.el.addEventListener('pointercancel', () => { swipe = null; });
+  stage.el.addEventListener('click', (event) => {
+    if (Date.now() - swipedAt > 400) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+
   // ----- 주소 -----
   function syncRoute() {
     const query = new URLSearchParams();
