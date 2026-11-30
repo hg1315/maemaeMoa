@@ -22,7 +22,10 @@
 - F16-A8: sync 기본 출력 `.team/issues/`의 "저장소"는 도구 파일이 놓인 저장소다. 저장소 안 다른 경로 거절의 종료 코드는 0이 아님만 본다.
 - F16-A9: "기존 스키마 3 DB"는 F16 전 main(d275b86)이 공개 API로 만든 DB다.
 - F16-A10: 보내기 전에 거부된 생성(연결 거부)은 만들어지지 않았으므로 failed이고, 사용자가 다시 등록할 수 있다.
-- F16-A11: GitHub 401/403/404/410/422/429 → authentication/permission/not_found/gone/validation/rate_limit(이름 그대로).
+- F16-A11: GitHub 401/403/422/429 → authentication/permission/validation/rate_limit(이름 그대로).
+  404·410은 계약 49df35c대로 경로에 따라 나눈다: 저장소·목록·신규 생성은 permission·issues_disabled,
+  이미 아는 이슈 번호 경로는 not_found·gone.
+- 계약 49df35c: 자격 증명이 없어도 미리보기는 로컬 준비라 200·visibility null·외부 요청 0이고, publish·sync는 503·외부 쓰기 0이다.
 - F16-A12(계약 67946ad): 다른 작성자의 같은 표지는 409(확인 필요)로 멈춘다(총괄 지시). 그때의 state·error_code 값은
   계약에 없어 "게시됨이 아니고 번호 없음/다른 번호"만 본다. 같은 표지가 내 글과 남의 글에 함께 있을 때는 정해지지 않아 보지 않는다.
 - 안전 조회 상한의 값은 계약에 없어 상한 자체는 시험하지 않는다. 쓰기 간격(github_write_interval)은 계약 밖이라 0으로 둔다.
@@ -68,8 +71,12 @@ REASONS = ("ready", "disabled", "unconfigured", "authentication", "permission", 
 REMOTE_REASONS = (None, "completed", "not_planned")          # 계약 7d0dcfc: 닫힌 이유는 completed|not_planned|null
 ERROR_CODES = (None, "disabled", "unconfigured", "authentication", "permission", "rate_limit", "not_found", "gone", "validation",
                "unreachable", "timeout", "issues_disabled", "repository_changed", "unknown", "invalid_response", "upstream")
-# GitHub 응답 → 오류 코드. 이름이 뜻을 그대로 말하는 것만 정확히 본다(F16-A11).
-HTTP_ERROR_CODE = {401: "authentication", 403: "permission", 404: "not_found", 410: "gone", 422: "validation", 429: "rate_limit"}
+# GitHub 응답 → 오류 코드(F16-A11, 계약 49df35c).
+# 저장소·목록·신규 생성 경로: 404는 대상이 없거나 접근할 수 없음(permission), 410은 이슈 기능 꺼짐(issues_disabled).
+CREATE_ERROR_CODE = {401: "authentication", 403: "permission", 404: "permission", 410: "issues_disabled",
+                     422: "validation", 429: "rate_limit"}
+# 이미 아는 이슈 번호 경로: 404는 not_found, 410은 gone.
+KNOWN_ERROR_CODE = {404: "not_found", 410: "gone"}
 HANGUL = re.compile("[가-힣]")
 TOOL = REPO_ROOT / "tools" / "issues.py"
 LEGACY_COMMIT = "d275b86"   # F16 계약만 들어오고 구현은 없는 main(스키마 3). 이 릴리스가 만든 DB가 "기존 DB"다(F16-A9)
@@ -556,7 +563,37 @@ class MissingTokenTests(F16Case):
         self.assertEqual([c for c in self.github.calls if c["headers"].get("authorization")], [])
         self.assertEqual(self.credential_calls, 0, "MOA_GITHUB_USE_GIT_CREDENTIALS=1 없이는 Git 자격 증명을 읽지 않는다")
         issue = self.new_issue(title="자격 증명 없음")
-        self.assert_safe_error(self.preview(issue["id"], "제목", "요약"), 503, "자격 증명 없음")
+        # 계약 49df35c: 미리보기는 로컬 준비 기능 → 200, visibility null, 자격 증명 없는 외부 요청을 보내지 않는다.
+        before = len(self.github.calls)
+        preview = self.preview_ok(issue["id"], "제목", "요약")
+        self.assertIsNone(preview["visibility"], "자격 증명이 없으면 공개 범위를 모른다")
+        self.assertEqual(self.github.calls[before:], [], "자격 증명 없는 미리보기가 외부로 요청했습니다")
+        # 실제 등록은 503, 외부 쓰기·전송 권한 획득 없음, 링크 상태 그대로.
+        response = self.publish(issue["id"], "제목", "요약", preview["preview_hash"])
+        self.assert_safe_error(response, 503, "자격 증명 없는 등록")
+        self.assertEqual(self.github.writes(), [], "자격 증명 없이 외부에 썼습니다")
+        self.assertEqual(self.credential_calls, 0)
+        state = self.status(issue["id"])
+        self.assertEqual((state["state"], state["number"]), ("unpublished", None), "권한 획득 전 거절은 링크 상태를 바꾸지 않는다")
+
+    def test_sync_without_credentials_is_503_and_writes_nothing(self):
+        """계약 49df35c: sync도 자격 증명이 없으면 503이고 외부 쓰기를 하지 않으며 기존 링크 상태를 바꾸지 않는다."""
+        self.restart(MOA_GITHUB_TOKEN=self.token)          # 토큰으로 먼저 연결을 만든다
+        issue = self.new_issue(title="연결 뒤 자격 증명 없음")
+        _, linked = self.publish_ok(issue["id"], "제목", "요약")
+        self.restart(MOA_GITHUB_TOKEN=None)                # 토큰 없이 다시 띄운다
+        self.patch_issue_ok(issue["id"], {"status": "done"})
+        before = self.status(issue["id"])
+        writes = len(self.github.writes())
+        response = self.sync(issue["id"])
+        self.assert_safe_error(response, 503, "자격 증명 없는 동기화")
+        self.assertEqual(len(self.github.writes()), writes, "자격 증명 없이 외부에 썼습니다")
+        self.assertEqual(self.credential_calls, 0)
+        after = self.status(issue["id"])
+        self.assertEqual((after["state"], after["number"], after["url"]), (before["state"], before["number"], before["url"]),
+                         "권한 획득 전 거절은 링크 상태를 바꾸지 않는다")
+        self.assertEqual(after["number"], linked["number"])
+        self.assertEqual(self.github.remote(linked["number"])["state"], "open", "원격 상태가 바뀌었습니다")
 
 
 class GitCredentialTests(F16Case):
@@ -1028,6 +1065,7 @@ class UnknownAndDuplicateTests(F16Case):
 
 class ErrorTests(F16Case):
     def test_github_errors_are_safe_and_not_retried(self):
+        """신규 생성 경로의 GitHub 오류. 404·410은 생성 경로라 permission·issues_disabled(계약 49df35c)."""
         for code in (401, 403, 404, 410, 422, 429):
             with self.subTest(code):
                 self.github.faults.clear()
@@ -1043,7 +1081,31 @@ class ErrorTests(F16Case):
                 self.assertEqual(len(self.github.creates()) - before, 1, "무한 재시도하지 않는다")
                 state = self.status(issue["id"])
                 self.assertIn(state["state"], ("failed", "unpublished"))
-                self.assertEqual(state["error_code"], HTTP_ERROR_CODE[code], f"GitHub {code}의 안전한 오류 코드")
+                self.assertEqual(state["error_code"], CREATE_ERROR_CODE[code], f"생성 경로 GitHub {code}의 안전한 오류 코드")
+
+    def test_known_number_errors_are_not_found_and_gone(self):
+        """계약 49df35c: 이미 아는 이슈 번호 경로의 404는 not_found, 410은 gone. 번호를 지키고 새로 만들지 않는다."""
+        for code, expected in KNOWN_ERROR_CODE.items():
+            for action in ("refresh", "sync"):
+                with self.subTest(f"{action} {code}"):
+                    self.github.faults.clear()
+                    self.restart()
+                    issue = self.new_issue(title=f"알려진 번호 {action} {code}")
+                    _, linked = self.publish_ok(issue["id"], "제목", "요약")
+                    if action == "sync":
+                        self.patch_issue_ok(issue["id"], {"status": "done"})     # 원격에 보낼 변경을 만든다
+                    path = rf"/repos/{REPO_NAME}/issues/{linked['number']}(/labels.*)?"
+                    for method in ("GET", "PATCH", "POST", "PUT", "DELETE"):
+                        self.github.fault(method, path, "status", times=99, code=code,
+                                          body={"message": f"fake C:\\internal\\{code}"})
+                    creates = len(self.github.creates())
+                    response = self.refresh(issue["id"]) if action == "refresh" else self.sync(issue["id"])
+                    self.assert_safe_error(response, 502, f"알려진 번호 {action} GitHub {code}(그 밖의 외부 실패)")
+                    self.assertRegex(response.json()["detail"], HANGUL)
+                    state = self.status(issue["id"])
+                    self.assertEqual(state["error_code"], expected, f"알려진 번호 {action} GitHub {code}의 오류 코드")
+                    self.assertEqual(state["number"], linked["number"], "번호를 보존한다")
+                    self.assertEqual(len(self.github.creates()), creates, "알려진 번호가 실패해도 새로 만들지 않는다")
 
     def test_vanished_remote_issue_is_not_replaced(self):
         issue = self.new_issue(title="원격 삭제")
