@@ -1,4 +1,5 @@
-// 제보의 GitHub Issues 연동(계약 F16): 제보 상세의 'GitHub 공개' 카드와 등록 시트(쓰기 → 미리보기 확인 → 게시).
+// 제보의 GitHub Issues 연동(계약 F16·F17): 제보 상세의 'GitHub 공개' 카드와 등록 시트(쓰기 → 미리보기 확인 → 게시).
+// - F17: 서버가 정한 게시 방식(author_kind: app|user|null)을 시트의 공개 범위 아래 '게시자'로 보인다. 계정 이름은 받지도 보이지도 않는다.
 // - 원래 제보(제목·내용·처리 내용·함께 보낸 정보·연결 캡처·첨부)는 여기서 읽지도 보내지도 않는다.
 //   공개 제목·요약은 빈칸에서 따로 쓰고, 서버가 만든 미리보기를 확인한 뒤 명시적으로 게시한다.
 // - 화면은 GitHub를 직접 부르지 않는다(CSP default-src 'self'). 이 서버의 API만 쓰고 GitHub로는 링크로만 간다.
@@ -48,9 +49,32 @@ const ERROR_TEXT = {
   upstream: 'GitHub 쪽에서 요청을 처리하지 못했습니다.',
 };
 
-function errorText(code) {
+// 권한 문제(permission)가 GitHub 앱 방식에서 나면 대개 앱이 대상 저장소에 설치되지 않았거나 이슈 쓰기 권한이 빠진 것이다(계약 F17).
+// 개인 계정 방식에는 맞지 않는 안내이므로 author_kind가 'app'일 때만 덧붙인다.
+const APP_PERMISSION_HINT = 'GitHub 앱이 이 저장소에 설치되어 있는지 확인해 주세요.';
+
+function withAppHint(text, code, authorKind) {
+  return code === 'permission' && authorKind === 'app' ? `${text} ${APP_PERMISSION_HINT}` : text;
+}
+
+function errorText(code, authorKind) {
   if (typeof code !== 'string' || !code) return '';
-  return ERROR_TEXT[code] || 'GitHub 요청이 실패했습니다.';
+  return withAppHint(ERROR_TEXT[code] || 'GitHub 요청이 실패했습니다.', code, authorKind);
+}
+
+/**
+ * 누구 이름으로 GitHub에 올라가는가(계약 F17 author_kind). 서버 설정으로만 정해진다.
+ * null·빠짐(옛 서버)·모르는 값이면 ''을 돌려주고 화면에 표시하지 않는다.
+ */
+function authorText(authorKind) {
+  if (authorKind === 'app') return '매매모아 GitHub 앱(봇)';
+  if (authorKind === 'user') return '서버에 설정된 GitHub 개인 계정(계정 이름이 공개됩니다)';
+  return '';
+}
+
+/** 응답에 author_kind가 있으면 그 값, 없으면(옛 서버) undefined. */
+function authorKindOf(obj) {
+  return obj && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, 'author_kind') ? obj.author_kind : undefined;
 }
 
 function visibilityText(visibility) {
@@ -187,7 +211,7 @@ export function githubCard(initialIssue, { onBusyChange } = {}) {
     if (!integration) return null;
     if (integration.enabled !== true) return h('p', { class: 'notice' }, `${REASON_TEXT.disabled} 기존 제보는 그대로 쓸 수 있습니다.`);
     if (integration.available !== true) {
-      const reason = REASON_TEXT[integration.reason] || 'GitHub 연동을 지금 쓸 수 없습니다.';
+      const reason = withAppHint(REASON_TEXT[integration.reason] || 'GitHub 연동을 지금 쓸 수 없습니다.', integration.reason, authorKindOf(integration));
       return h('p', { class: 'notice' }, `${reason} 기존 제보는 그대로 쓸 수 있습니다.`);
     }
     return null;
@@ -203,7 +227,7 @@ export function githubCard(initialIssue, { onBusyChange } = {}) {
       return '응답을 받지 못해 GitHub에 글이 만들어졌는지 모릅니다. 중복을 막기 위해 다시 만들지 않습니다. ‘원격 상태 확인’으로 대조해 주세요.';
     }
     if (s === 'failed') {
-      const why = errorText(status.error_code) || 'GitHub 요청이 실패했습니다.';
+      const why = errorText(status.error_code, authorKindOf(integration)) || 'GitHub 요청이 실패했습니다.';
       return num ? `${why} GitHub #${num} 글은 그대로 연결되어 있습니다.` : `${why} GitHub에는 글이 만들어지지 않았습니다.`;
     }
     return '';
@@ -421,10 +445,13 @@ function openGithubSheet({ issue, status, integration, onPublished, onUncertain 
 
   const heading = h('h2', { class: 'dialog-title', id: titleId, tabindex: '-1' }, existing ? `GitHub #${existing} 공개 요약 변경` : 'GitHub에 등록');
   const repo = (integration && integration.repository) || (status && status.repository) || '';
+  // 쓰기 전에도 누구 이름으로 올라가는지 알린다(개인 계정이면 계정 이름이 공개된다). 옛 서버처럼 값이 없으면 줄을 두지 않는다.
+  const author = authorText(authorKindOf(integration));
   const scope = h(
     'div',
     { class: 'notice gh-scope' },
     h('p', null, repo ? `${repo} · ${visibilityText(integration && integration.visibility)}` : visibilityText(integration && integration.visibility)),
+    author ? h('p', null, `게시자: ${author}`) : null,
     h('p', null, '여기에 쓴 공개 제목과 요약만 올라갑니다. 금융·계정 정보 없이 기술적인 설명만 적어 주세요.'),
   );
 
@@ -459,6 +486,9 @@ function openGithubSheet({ issue, status, integration, onPublished, onUncertain 
   // 확인 단계
   const pvRepo = h('dd');
   const pvScope = h('dd');
+  // 게시자(계약 F17): 공개 범위 바로 아래. author_kind가 null이거나 없으면(옛 서버) 줄째 숨긴다.
+  const pvAuthorTerm = h('dt', { hidden: true }, '게시자');
+  const pvAuthor = h('dd', { hidden: true });
   const pvState = h('dd');
   const pvLabel = h('dd', null, LABEL_TEXT[issue.kind] || '');
   const pvTitle = h('p', { class: 'gh-preview-title' });
@@ -480,6 +510,7 @@ function openGithubSheet({ issue, status, integration, onPublished, onUncertain 
     h('dl', { class: 'info gh-info' },
       h('dt', null, '저장소'), pvRepo,
       h('dt', null, '공개 범위'), pvScope,
+      pvAuthorTerm, pvAuthor,
       h('dt', null, '라벨'), pvLabel,
       h('dt', null, 'GitHub 상태'), pvState),
     h('div', { class: 'gh-preview', 'aria-label': '게시될 내용' }, h('p', { class: 'field-label' }, '게시될 내용'), pvTitle, pvBody),
@@ -585,6 +616,12 @@ function openGithubSheet({ issue, status, integration, onPublished, onUncertain 
     const parts = splitMarker(preview.body);
     pvRepo.textContent = preview.repository || repo || '—';
     pvScope.textContent = visibilityText(preview.visibility);
+    // 미리보기 응답의 값을 쓴다. 응답에 키가 없으면(옛 서버) 연동 상태의 값, 그것도 없으면 표시하지 않는다.
+    const previewAuthor = authorKindOf(preview);
+    const authorLine = authorText(previewAuthor !== undefined ? previewAuthor : authorKindOf(integration));
+    pvAuthor.textContent = authorLine;
+    pvAuthorTerm.hidden = !authorLine;
+    pvAuthor.hidden = !authorLine;
     pvState.textContent = remoteStateText(preview.desired_state, preview.desired_state_reason) || desiredFromLocal(issue.status);
     pvTitle.textContent = preview.title || '';
     pvBody.textContent = parts.visible;
@@ -645,7 +682,7 @@ function openGithubSheet({ issue, status, integration, onPublished, onUncertain 
     } else if (next.state === 'unknown') {
       toast('게시 결과를 확인하지 못했습니다. ‘원격 상태 확인’으로 대조해 주세요.');
     } else if (next.state === 'failed') {
-      toast(errorText(next.error_code) || 'GitHub 요청이 실패했습니다.');
+      toast(errorText(next.error_code, authorKindOf(integration)) || 'GitHub 요청이 실패했습니다.');
     }
   });
 
