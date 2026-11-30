@@ -266,6 +266,8 @@ F10/F11의 기존 검증·배포 결과와 누적 이력은 보존한다. 아래
   - 데이터: 메인 폴더의 `.demo/data-auto`(설정의 절대 경로).
   - 설정 `.team/f16-demo-settings.json`, 실행 기록 `.team/f16-demo-runtime.json`, 로그 `.team/f16-server.stdout.log`·`.stderr.log`.
   - 되돌릴 때는 백업(`.team/f16-backup-path.txt`)으로 데이터를 복원하고, 메인 폴더(0.9)에서 기존 설정 `.team/f11-demo-settings.json`으로 띄운다.
+  - **다시 띄우기:** `powershell -NoProfile -File .team\start_8780_f16.ps1`(메인 폴더에서). 런처 `.team/run_8780_f16.py`가 위 설정 값을 환경 변수로 넣고 고정 인수(`.team/f16-deploy-pin.json`)로 runtime worktree에서 uvicorn을 띄운다. 스크립트는 8780이 비어 있는지, runtime이 `0a6e93a`·깨끗한지·VERSION 0.10.0인지 먼저 확인한다.
+  - **에이전트 셸에서 서버를 직접 띄우지 않는다.** Claude Code 셸에서 띄운 프로세스는 `CREATE_BREAKAWAY_FROM_JOB`을 줘도 그 셸의 Windows job 안에 남아, 나중에 job이 정리될 때 함께 꺼진다. 2026-11-30 반영 직후 8780이 종료 로그 없이 꺼졌고(약 11:44~11:52 KST 사이), 총괄이 위 스크립트로 다시 띄웠다. 스크립트는 WMI(`Win32_Process.Create`)로 띄워 부모가 `WmiPrvSE.exe`가 되므로 셸과 무관하다. 그 환경에서도 GCM 비대화형 조회·저장소 GET·`GET /user`가 모두 참인 것을 확인했다.
 - **파일**:
   - `seed_auto.py`: 실제 캡처 15장을 빈 데모에 올려 자동 인식으로 채우고 정답표와 대조한다.
   - `seed_trades.py`, `open_demo.mjs`(데모를 브라우저로 열기), `shoot_views.mjs`(화면 스크린샷).
