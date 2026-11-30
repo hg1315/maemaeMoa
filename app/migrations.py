@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import uuid
 
 from . import library
 from .metadata import name_key
@@ -25,6 +26,16 @@ def upgrade(connection: sqlite3.Connection, version: int) -> None:
         )
     if version < 3:
         _multi_admin(connection)
+    if version < 4:
+        _space_uuid(connection)
+
+
+def _space_uuid(connection: sqlite3.Connection) -> None:
+    """4판(계약 F16): 이 데이터 공간의 임의 UUID를 한 번 만든다. 이미 있으면 그대로 둔다.
+    표(moa_instance·github_links)는 스키마가 만들고, 기존 행(사용자·세션·기기·사진·거래·제보·첨부)은 건드리지 않는다."""
+    connection.execute(
+        "INSERT OR IGNORE INTO moa_instance (key, value) VALUES ('space_uuid', ?)", (str(uuid.uuid4()),)
+    )
 
 
 def _multi_admin(connection: sqlite3.Connection) -> None:
