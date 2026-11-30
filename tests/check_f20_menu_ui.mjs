@@ -155,7 +155,11 @@ function menuState(args) {
   const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && !e.closest('[inert],[hidden]'); };
   const txt = (e) => (e.textContent || '').replace(/\s+/g, ' ').trim();
   const clickable = 'a,button,[role=menuitem],[role=button],[role=link]';
-  const upload = [...document.querySelectorAll(clickable)].filter(vis).find((e) => txt(e).startsWith(UPLOAD) || (e.getAttribute('aria-label') || '').startsWith(UPLOAD));
+  // '캡처 올리기'는 홈의 빈 상태 단추로도 있다(0.14.0 실행에서 확인: 시트 뒤 홈 단추를 먼저 잡았다). 열린 대화 상자·시트 안의 것을 먼저,
+  // 없으면 화면에서 가장 아래(시트는 아래에서 올라온다)의 것을 쓴다.
+  const uploads = [...document.querySelectorAll(clickable)].filter(vis).filter((e) => txt(e).startsWith(UPLOAD) || (e.getAttribute('aria-label') || '').startsWith(UPLOAD));
+  const upload = uploads.find((e) => e.closest('[role=dialog],dialog[open],[aria-modal="true"]'))
+    || uploads.sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top)[0];
   if (!upload) return { open: false };
   let box = upload.closest('[role=dialog],[role=menu],dialog') || upload.parentElement;
   while (box && box.parentElement && [...box.querySelectorAll(clickable)].filter(vis).length < 2) box = box.parentElement;
