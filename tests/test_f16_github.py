@@ -28,7 +28,13 @@
 - 계약 49df35c: 자격 증명이 없어도 미리보기는 로컬 준비라 200·visibility null·외부 요청 0이고, publish·sync는 503·외부 쓰기 0이다.
 - F16-A12(계약 67946ad): 다른 작성자의 같은 표지는 409(확인 필요)로 멈춘다(총괄 지시). 그때의 state·error_code 값은
   계약에 없어 "게시됨이 아니고 번호 없음/다른 번호"만 본다. 같은 표지가 내 글과 남의 글에 함께 있을 때는 정해지지 않아 보지 않는다.
-- 안전 조회 상한의 값은 계약에 없어 상한 자체는 시험하지 않는다. 쓰기 간격(github_write_interval)은 계약 밖이라 0으로 둔다.
+- 쓰기 간격(github_write_interval)은 계약 밖이라 0으로 둔다.
+
+F17(계약 docs/api-contract.md F17, main 4ec7994)이 F16을 고친 부분을 이 파일에 반영했다(사용자 토큰 방식).
+- 연동 상태·미리보기 응답에 author_kind: 사용자 토큰·GCM은 "user", 꺼짐·자격 증명 없음은 null.
+- F16 공통 수정: 목록 끝은 link 머리글의 rel="next" 유무(B1, 상한 10쪽), 생성 응답에 종류 라벨이 없으면 라벨 추가 한 번(F3).
+  같은 시험 묶음(ListEndChecks·CreateLabelChecks)을 test_f17_github_app.py가 앱 방식으로 한 번 더 돌린다.
+- F17-A1: 목록 상한·invalid_response로 멈춘 첫 등록의 상태는 failed 또는 unpublished(번호 없음)를 받는다. error_code는 정확히 본다.
 """
 
 import hashlib
@@ -60,12 +66,17 @@ from test_issues import IssueCase, repo_version  # noqa: E402
 API = "https://api.github.com"
 REPO_NAME = "moa-synthetic/issues-sandbox"
 OTHER_REPO = "moa-synthetic/other-sandbox"
-GITHUB_VARS = ("MOA_GITHUB_ENABLED", "MOA_GITHUB_REPOSITORY", "MOA_GITHUB_TOKEN", "MOA_GITHUB_USE_GIT_CREDENTIALS")
+# F17: 앱 방식 설정 키도 시험마다 비우고 되돌린다(바깥 환경의 값이 섞이지 않게).
+GITHUB_VARS = ("MOA_GITHUB_ENABLED", "MOA_GITHUB_REPOSITORY", "MOA_GITHUB_TOKEN", "MOA_GITHUB_USE_GIT_CREDENTIALS",
+               "MOA_GITHUB_APP_CLIENT_ID", "MOA_GITHUB_APP_PRIVATE_KEY_FILE")
 MARKER = re.compile(r"<!--\s*maemaemoa:([0-9a-fA-F-]{36}):(\d+)\s*-->")
 STATUS_KEYS = {"state", "repository", "number", "url", "remote_state", "remote_state_reason", "title", "summary",
                "needs_sync", "error_code", "synced_at"}
-PREVIEW_KEYS = {"repository", "visibility", "title", "body", "preview_hash", "desired_state", "desired_state_reason"}
-INTEGRATION_KEYS = {"enabled", "available", "repository", "visibility", "reason"}
+# 계약 F17 "API": 연동 상태와 미리보기 응답에 author_kind("app"|"user"|null)를 더한다. 상태 객체는 그대로다.
+PREVIEW_KEYS = {"repository", "visibility", "title", "body", "preview_hash", "desired_state", "desired_state_reason",
+                "author_kind"}
+INTEGRATION_KEYS = {"enabled", "available", "repository", "visibility", "reason", "author_kind"}
+AUTHOR_KINDS = ("app", "user", None)
 STATES = ("unpublished", "sending", "published", "failed", "unknown")
 REASONS = ("ready", "disabled", "unconfigured", "authentication", "permission", "rate_limit", "unreachable", "issues_disabled")
 REMOTE_REASONS = (None, "completed", "not_planned")          # 계약 7d0dcfc: 닫힌 이유는 completed|not_planned|null
@@ -140,6 +151,10 @@ class FakeGitHub:
         self.faults = []          # {"method", "path"(정규식), "action", "times", ...}
         self.gate = None          # (method, 정규식, 들어옴 Event, 풀기 Event)
         self.lock = threading.Lock()
+        # F17 "F16 공통 수정" 시험용 조절 손잡이(기본값은 F16 때와 같은 동작).
+        self.page_size = None     # 정수면 per_page와 무관하게 그 길이로 쪽을 자른다(중간 쪽이 짧은 GitHub, B1)
+        self.link_mode = "normal"  # normal | endless | no_rel | garbage | skip_page | no_page | repositories_path
+        self.drop_create_labels = False   # 생성 때 라벨을 무시한다(push 권한 없는 생성, F3)
 
     # ---- 준비 ----
     def add_repo(self, repository, private=False, has_issues=True):
@@ -223,12 +238,21 @@ class FakeGitHub:
     def _json(self, status, payload, extra=None):
         return status, {"content-type": "application/json", **(extra or {})}, json.dumps(payload).encode("utf-8")
 
+    def _author_for(self, headers):
+        """생성 요청을 보낸 자격 증명의 게시 계정. 기본(사용자 토큰)은 이 토큰의 계정이다. F17 가짜가 봇으로 바꾼다."""
+        return None
+
+    def poster(self):
+        """지금 방식의 게시 계정(시험이 '내가 쓴 글'을 미리 심을 때). None이면 이 토큰의 계정이다."""
+        return None
+
     def _issue_json(self, repository, issue):
         result = {"number": issue["number"], "title": issue["title"], "body": issue["body"], "state": issue["state"],
                   "state_reason": issue["state_reason"], "labels": [dict(x) for x in issue["labels"]],
                   "html_url": f"https://github.com/{repository}/issues/{issue['number']}",
                   "url": f"{API}/repos/{repository}/issues/{issue['number']}",
-                  "user": {"login": issue["user"]["login"], "id": issue["user"]["id"], "type": "User"}}
+                  "user": {"login": issue["user"]["login"], "id": issue["user"]["id"],
+                           "type": issue["user"].get("type", "User")}}
         if issue["pull_request"]:
             result["pull_request"] = {"url": f"{API}/repos/{repository}/pulls/{issue['number']}"}
         return result
@@ -255,8 +279,9 @@ class FakeGitHub:
                 return self._list(repository, query)
             if rest == "/issues" and method == "POST":
                 payload = call["json"] or {}
+                wanted = [x if isinstance(x, str) else x.get("name") for x in payload.get("labels", [])]
                 number = self.seed(repository, payload.get("title", ""), payload.get("body", ""),
-                                   labels=[x if isinstance(x, str) else x.get("name") for x in payload.get("labels", [])])
+                                   labels=() if self.drop_create_labels else wanted, author=self._author_for(headers))
                 return self._json(201, self._issue_json(repository, self.issues[(repository, number)]))
             one = re.fullmatch(r"/issues/(\d+)(/labels(?:/(.+))?)?", rest)
             if one:
@@ -294,16 +319,42 @@ class FakeGitHub:
         return self._json(404, {"message": "Not Found"})
 
     def _list(self, repository, query):
+        """이슈 목록. GitHub처럼 link 머리글로 쪽을 잇는다(F17 B1: 끝은 rel="next"가 없을 때)."""
         state = (query.get("state") or ["open"])[0]
         per_page = min(int((query.get("per_page") or ["30"])[0]), 100)
         page = int((query.get("page") or ["1"])[0])
+        size = self.page_size or per_page
         items = [i for (repo, _), i in self.issues.items() if repo == repository and not i["deleted"]
                  and (state == "all" or i["state"] == state)]
         items.sort(key=lambda i: -i["number"])
-        chunk = items[(page - 1) * per_page: page * per_page]
-        extra = {}
-        if page * per_page < len(items):
-            extra["link"] = f'<{API}/repos/{repository}/issues?state={state}&per_page={per_page}&page={page + 1}>; rel="next"'
+        chunk = items[(page - 1) * size: page * size]
+        last = max(1, -(-len(items) // size))
+        more = page * size < len(items) or self.link_mode == "endless"
+
+        def url(number, base=f"{API}/repos/{repository}/issues"):
+            return f"{base}?state={state}&per_page={per_page}&page={number}"
+
+        links = []
+        if more:
+            mode = self.link_mode
+            if mode == "no_rel":
+                return self._json(200, [self._issue_json(repository, i) for i in chunk], {"link": f"<{url(page + 1)}>"})
+            if mode == "garbage":
+                return self._json(200, [self._issue_json(repository, i) for i in chunk], {"link": "next page please"})
+            if mode == "skip_page":
+                links.append(f'<{url(page + 2)}>; rel="next"')
+            elif mode == "no_page":
+                links.append(f'<{API}/repos/{repository}/issues?state={state}&per_page={per_page}&after=Y3Vyc29yOnYy>; rel="next"')
+            elif mode == "repositories_path":
+                links.append(f'<{url(page + 1, f"{API}/repositories/424242/issues")}>; rel="next"')
+            else:
+                links.append(f'<{url(page + 1)}>; rel="next"')
+            if mode != "endless":
+                links.append(f'<{url(last)}>; rel="last"')
+        if page > 1:     # GitHub는 마지막 쪽에도 prev·first를 준다. link가 있다고 다음 쪽이 있는 것은 아니다.
+            links.append(f'<{url(page - 1)}>; rel="prev"')
+            links.append(f'<{url(1)}>; rel="first"')
+        extra = {"link": ", ".join(links)} if links else {}
         return self._json(200, [self._issue_json(repository, i) for i in chunk], extra)
 
     def _search(self, query):
@@ -329,16 +380,22 @@ class F16Case(IssueCase):
     def setUp(self):
         require_f16(self)
         self.token = "ghp_" + secrets.token_urlsafe(27)        # 지어낸 토큰
-        self.github = FakeGitHub(self.token, private=self.PRIVATE)
+        self.github = self.make_github()
         for name in GITHUB_VARS:
             self.addCleanup(_restore, name, os.environ.pop(name, None))
-        os.environ.update(self.GITHUB_ENV)
+        os.environ.update(self.github_env())
         if self.WITH_TOKEN:
             os.environ["MOA_GITHUB_TOKEN"] = self.token
         self.responses = []
         self.credential_calls = 0
         self.credential_value = None
         super().setUp()
+
+    def make_github(self):
+        return FakeGitHub(self.token, private=self.PRIVATE)
+
+    def github_env(self):
+        return dict(self.GITHUB_ENV)
 
     def git_credentials(self):
         """가짜 Git Credential Manager. 계약: MOA_GITHUB_USE_GIT_CREDENTIALS=1로 명시했을 때만 쓰고 환경 토큰이 우선."""
@@ -386,6 +443,7 @@ class F16Case(IssueCase):
         self.assertIs(type(body["available"]), bool)
         self.assertIn(body["visibility"], ("public", "private", None))
         self.assertIn(body["reason"], REASONS)
+        self.assertIn(body["author_kind"], AUTHOR_KINDS, "계약 F17: author_kind는 app|user|null")
         return body
 
     def status(self, issue_id, client=None):
@@ -421,6 +479,7 @@ class F16Case(IssueCase):
         self.assertIn(body["visibility"], ("public", "private", None))
         self.assertIn(body["desired_state"], ("open", "closed"))
         self.assertIn(body["desired_state_reason"], REMOTE_REASONS)
+        self.assertIn(body["author_kind"], AUTHOR_KINDS, "계약 F17: author_kind는 app|user|null")
         return body
 
     def publish(self, issue_id, title, summary, preview_hash, client=None, **extra):
@@ -471,6 +530,23 @@ class F16Case(IssueCase):
     def outgoing_text(self):
         return "\n".join(c["body"].decode("utf-8", "replace") + " " + c["url"] for c in self.github.calls)
 
+    def space_of(self):
+        """이 DB의 공간 UUID를 등록 한 번으로 알아낸다(공개 본문 표지에서 읽는다)."""
+        anchor = self.new_issue(title="표지 얻기")
+        _, linked = self.publish_ok(anchor["id"], "표지 얻기", "요약")
+        return MARKER.findall(self.github.remote(linked["number"])["body"])[0][0]
+
+    def list_calls(self, since=0, repository=REPO_NAME):
+        return [c for c in self.github.calls[since:] if c["method"] == "GET" and c["path"] == f"/repos/{repository}/issues"]
+
+    def lose_create(self, issue_id, title="제목", summary="요약"):
+        """생성 POST가 GitHub에서는 처리됐는데 응답이 끊긴 상태(unknown)를 만든다. 원격 번호를 돌려준다."""
+        preview = self.preview_ok(issue_id, title, summary)
+        self.github.fault("POST", rf"/repos/{REPO_NAME}/issues", "timeout_after")
+        self.publish(issue_id, title, summary, preview["preview_hash"])
+        self.assertEqual(self.status(issue_id)["state"], "unknown", "시험 전제: 응답 유실은 unknown")
+        return max(n for (r, n) in self.github.issues if r == REPO_NAME)
+
 
 def labels_of(issue):
     return sorted(x["name"] for x in issue["labels"])
@@ -491,6 +567,7 @@ class DisabledTests(F16Case):
     def test_disabled_keeps_reports_working_and_sends_nothing(self):
         body = self.integration()
         self.assertEqual((body["enabled"], body["available"], body["reason"]), (False, False, "disabled"))
+        self.assertIsNone(body["author_kind"], "계약 F17: 연동이 꺼져 있으면 author_kind는 null")
         issue = self.new_issue(title="꺼진 상태의 제보")
         state = self.status(issue["id"])
         self.assertEqual((state["state"], state["number"], state["url"], state["title"], state["summary"]),
@@ -514,7 +591,7 @@ class ConfigTests(F16Case):
     def test_ready_public_repository(self):
         body = self.integration()
         self.assertEqual(body, {"enabled": True, "available": True, "repository": REPO_NAME, "visibility": "public",
-                                "reason": "ready"})
+                                "reason": "ready", "author_kind": "user"})     # 계약 F17: 사용자 토큰은 user
         self.assertEqual(self.github.writes(), [], "상태 확인은 읽기 전용")
         for call in self.github.calls:
             self.assertEqual(call["origin"], API, "API 출처는 https://api.github.com 고정")
@@ -560,6 +637,7 @@ class MissingTokenTests(F16Case):
         body = self.integration()
         self.assertFalse(body["available"])
         self.assertIn(body["reason"], ("unconfigured", "authentication"), "F16-A3: 자격 증명이 없을 때의 사유")
+        self.assertIsNone(body["author_kind"], "계약 F17: 자격 증명 방식이 정해지지 않으면 author_kind는 null")
         self.assertEqual([c for c in self.github.calls if c["headers"].get("authorization")], [])
         self.assertEqual(self.credential_calls, 0, "MOA_GITHUB_USE_GIT_CREDENTIALS=1 없이는 Git 자격 증명을 읽지 않는다")
         issue = self.new_issue(title="자격 증명 없음")
@@ -567,6 +645,7 @@ class MissingTokenTests(F16Case):
         before = len(self.github.calls)
         preview = self.preview_ok(issue["id"], "제목", "요약")
         self.assertIsNone(preview["visibility"], "자격 증명이 없으면 공개 범위를 모른다")
+        self.assertIsNone(preview["author_kind"], "계약 F17: 자격 증명 방식이 정해지지 않으면 author_kind는 null")
         self.assertEqual(self.github.calls[before:], [], "자격 증명 없는 미리보기가 외부로 요청했습니다")
         # 실제 등록은 503, 외부 쓰기·전송 권한 획득 없음, 링크 상태 그대로.
         response = self.publish(issue["id"], "제목", "요약", preview["preview_hash"])
@@ -605,7 +684,9 @@ class GitCredentialTests(F16Case):
     def test_explicit_git_credentials_are_used(self):
         self.credential_value = self.token
         self.restart()
-        self.assertEqual(self.integration()["reason"], "ready")
+        body = self.integration()
+        self.assertEqual(body["reason"], "ready")
+        self.assertEqual(body["author_kind"], "user", "계약 F17: GCM은 user")
         self.assertGreaterEqual(self.credential_calls, 1)
         self.assertTrue(self.github.calls)
         for call in self.github.calls:
@@ -693,6 +774,7 @@ class PreviewTests(F16Case):
         issue = self.original_issue()
         public_title, public_summary = secret("공개제목"), secret("공개요약") + "\n기술 설명 두 번째 줄"
         preview = self.preview_ok(issue["id"], f"  {public_title}  ", public_summary)
+        self.assertEqual(preview["author_kind"], "user", "계약 F17: 사용자 토큰 방식의 미리보기 게시자")
         self.assertEqual(preview["title"], public_title, "공개 제목은 trim한 값")
         self.assertEqual(preview["repository"], REPO_NAME)
         self.assertIn(public_summary.strip(), preview["body"])
@@ -941,11 +1023,6 @@ class UnknownAndDuplicateTests(F16Case):
 
     FOREIGN = {"login": "someone-else-synthetic", "id": 123456789}     # 다른 작성자(지어낸 값)
 
-    def space_of(self):
-        anchor = self.new_issue(title="표지 얻기")
-        _, linked = self.publish_ok(anchor["id"], "표지 얻기", "요약")
-        return MARKER.findall(self.github.remote(linked["number"])["body"])[0][0]
-
     def test_foreign_author_marker_is_not_trusted_on_refresh(self):
         """계약 67946ad: 다른 작성자가 같은 표지를 쓴 이슈는 연결·덮어쓰기하지 않고, 확인 필요로 알린다(새 생성도 멈춤)."""
         space = self.space_of()
@@ -1056,6 +1133,220 @@ class UnknownAndDuplicateTests(F16Case):
             release.set()
             worker.join(30)
         self.assertEqual(len(self.github.creates()), 1)
+
+
+# ---------------------------------------------------------------------------
+# F17 "F16 공통 수정"(모든 방식): 목록 끝은 link 머리글(B1), 생성 응답 라벨 보강(F3)
+# 아래 두 묶음은 사용자 토큰 방식으로 여기서 돌고, 앱 방식으로 test_f17_github_app.py에서 한 번 더 돈다.
+# ---------------------------------------------------------------------------
+
+
+def page_of(call):
+    return int((call["query"].get("page") or ["1"])[0])
+
+
+class ListEndChecks:
+    """계약 F17: 목록의 끝은 응답 link에 rel="next"가 없을 때다. 쪽 길이로 판정하지 않는다. 다음 쪽은 page=N+1로 요청하고
+    next URL은 따라가지 않는다. next URL의 page가 N+1이 아니거나 rel을 읽을 수 없으면 invalid_response로 멈춘다(생성 없음).
+    상한 10쪽은 그대로다."""
+
+    def assert_stopped_without_create(self, response, creates, label, code="invalid_response"):
+        self.assert_safe_error(response, 502, label)
+        self.assertEqual(len(self.github.creates()), creates, f"{label}: 새로 만들었습니다")
+        return self.status_after_stop(label, code)
+
+    def status_after_stop(self, label, code):
+        state = self.status(self.target["id"])
+        self.assertIn(state["state"], ("failed", "unpublished"), f"{label}: 보내지 않았으므로 published·unknown이 아니다")
+        self.assertIsNone(state["number"], label)
+        if code:
+            self.assertEqual(state["error_code"], code, label)
+        return state
+
+    def test_short_middle_page_with_next_is_followed(self):
+        """중간 쪽이 100개보다 짧아도 rel="next"가 있으면 다음 쪽까지 본다(복구가 다음 쪽의 표지를 찾는다)."""
+        target = self.new_issue(title="짧은 쪽 뒤의 표지")
+        lost = self.lose_create(target["id"])
+        for index in range(5):     # 더 새 글(같은 게시 계정, 표지 없음)이 앞쪽을 채운다
+            self.github.seed(REPO_NAME, f"다른 글 {index}", "관계없음", author=self.github.poster())
+        self.github.page_size = 2
+        before = len(self.github.calls)
+        response = self.refresh(target["id"])
+        self.assertEqual(response.status_code, OK, response.text[:300])
+        self.assertEqual((response.json()["state"], response.json()["number"]), ("published", lost),
+                         "짧은 쪽에서 멈추지 않고 rel=next를 따라 다음 쪽의 표지를 찾는다")
+        pages = [page_of(c) for c in self.list_calls(before)]
+        self.assertEqual(pages, list(range(1, len(pages) + 1)), "다음 쪽은 page=N+1로 차례로 요청한다")
+        self.assertGreaterEqual(len(pages), 3, "표지는 셋째 쪽에 있다")
+        self.assertEqual(len(self.github.creates()), 1, "복구는 다시 만들지 않는다")
+
+    def test_first_publish_reads_past_short_pages(self):
+        """첫 등록 전 표지 대조도 짧은 쪽에서 끝내지 않는다. 다음 쪽의 내 표지를 보면 새로 만들지 않는다(F16-A5)."""
+        space = self.space_of()
+        self.target = target = self.new_issue(title="셋째 쪽에 이미 있음")
+        author = self.github.poster()
+        existing = self.github.seed(REPO_NAME, "예전 글", f"요약\n\n<!-- maemaemoa:{space}:{target['id']} -->", author=author)
+        for index in range(5):
+            self.github.seed(REPO_NAME, f"다른 글 {index}", "관계없음", author=author)
+        self.github.page_size = 2
+        preview = self.preview_ok(target["id"], "제목", "요약")
+        creates = len(self.github.creates())
+        response = self.publish(target["id"], "제목", "요약", preview["preview_hash"])
+        self.assertIn(response.status_code, (OK, 409), response.text[:300])
+        self.assertEqual(len(self.github.creates()), creates, "짧은 쪽 뒤에 있는 표지를 못 보고 새로 만들었습니다")
+        if response.status_code == OK:
+            self.assertEqual(response.json()["number"], existing)
+
+    def test_full_page_without_next_is_the_end(self):
+        """link 머리글이 없는 한 쪽짜리 목록은 끝이다. 쪽이 꽉 차도(100개) 다음 쪽을 요청하지 않는다."""
+        author = self.github.poster()
+        for index in range(100):
+            self.github.seed(REPO_NAME, f"다른 글 {index}", "관계없음", author=author)
+        self.github.page_size = 100
+        self.target = target = self.new_issue(title="꽉 찬 한 쪽")
+        preview = self.preview_ok(target["id"], "제목", "요약")
+        before = len(self.github.calls)
+        response = self.publish(target["id"], "제목", "요약", preview["preview_hash"])
+        self.assertEqual(response.status_code, OK, response.text[:300])
+        self.assertEqual([page_of(c) for c in self.list_calls(before)], [1], "rel=next가 없으면 끝이다(쪽 길이로 판정하지 않음)")
+        self.assertEqual(len(self.github.creates()), 1)
+        self.assertEqual(response.json()["state"], "published")
+
+    def test_ten_page_cap_stops_creation(self):
+        """next가 남은 채 10쪽에 닿으면 생성하지 않고 멈춘다."""
+        author = self.github.poster()
+        for index in range(3):
+            self.github.seed(REPO_NAME, f"다른 글 {index}", "관계없음", author=author)
+        self.github.page_size = 1
+        self.github.link_mode = "endless"
+        self.target = target = self.new_issue(title="끝없는 목록")
+        preview = self.preview_ok(target["id"], "제목", "요약")
+        before = len(self.github.calls)
+        response = self.publish(target["id"], "제목", "요약", preview["preview_hash"])
+        self.assertNotEqual(response.status_code, OK, response.text[:300])
+        self.assert_error_shape(response, "10쪽 상한")
+        self.assertEqual([page_of(c) for c in self.list_calls(before)], list(range(1, 11)), "상한 10쪽까지 차례로 본다")
+        self.assertEqual(self.github.creates(), [], "상한에 걸리면 새 생성을 중지한다")
+        self.status_after_stop("10쪽 상한", None)
+
+    def test_unreadable_link_is_invalid_response(self):
+        """link가 있는데 rel 값을 읽을 수 없으면 invalid_response로 멈추고 생성 POST는 0이다."""
+        self.check_invalid_next(("no_rel", "garbage"))
+
+    def test_next_page_other_than_n_plus_1_is_invalid_response(self):
+        """next URL의 page가 N+1이 아니거나 없으면(커서 방식) invalid_response로 멈추고 생성 POST는 0이다."""
+        self.check_invalid_next(("skip_page", "no_page"))
+
+    def check_invalid_next(self, modes):
+        author = self.github.poster()
+        for index in range(3):
+            self.github.seed(REPO_NAME, f"다른 글 {index}", "관계없음", author=author)
+        self.github.page_size = 1
+        for mode in modes:
+            with self.subTest(mode):
+                self.github.link_mode = mode
+                self.target = target = self.new_issue(title=f"link {mode}")
+                preview = self.preview_ok(target["id"], "제목", "요약")
+                before = len(self.github.calls)
+                response = self.publish(target["id"], "제목", "요약", preview["preview_hash"])
+                self.assert_stopped_without_create(response, 0, f"link {mode}")
+                self.assertEqual([page_of(c) for c in self.list_calls(before)], [1], f"{mode}: 다음 쪽을 추측해 요청했습니다")
+                self.assertFalse([c for c in self.github.calls[before:] if "after=" in c["url"]], "next URL을 따라갔습니다")
+
+    def test_unknown_stays_unknown_when_next_is_unreadable(self):
+        target = self.new_issue(title="읽을 수 없는 link의 복구")
+        self.lose_create(target["id"])
+        author = self.github.poster()
+        for index in range(3):
+            self.github.seed(REPO_NAME, f"다른 글 {index}", "관계없음", author=author)
+        self.github.page_size = 1
+        self.github.link_mode = "no_rel"
+        response = self.refresh(target["id"])
+        self.assertNotEqual(response.status_code, OK, response.text[:300])
+        self.assert_error_shape(response, "읽을 수 없는 link의 복구")
+        state = self.status(target["id"])
+        self.assertEqual((state["state"], state["number"]), ("unknown", None), "멈춰도 unknown을 유지한다(자동 재생성 없음)")
+        self.assertEqual(len(self.github.creates()), 1)
+
+    def test_repositories_style_next_url_is_not_followed(self):
+        """next URL의 경로가 /repositories/{id}/issues 꼴이어도 page만 맞으면 /repos/{owner}/{repo}/issues?page=N+1을 요청한다."""
+        author = self.github.poster()
+        for index in range(3):
+            self.github.seed(REPO_NAME, f"다른 글 {index}", "관계없음", author=author)
+        self.github.page_size = 2
+        self.github.link_mode = "repositories_path"
+        target = self.new_issue(title="다른 꼴의 next URL")
+        preview = self.preview_ok(target["id"], "제목", "요약")
+        before = len(self.github.calls)
+        response = self.publish(target["id"], "제목", "요약", preview["preview_hash"])
+        self.assertEqual(response.status_code, OK, response.text[:300])
+        self.assertEqual([page_of(c) for c in self.list_calls(before)], [1, 2])
+        self.assertFalse([c for c in self.github.calls if c["path"].startswith("/repositories/")], "next URL 자체를 따라갔습니다")
+        self.assertEqual(len(self.github.creates()), 1)
+
+
+class CreateLabelChecks:
+    """계약 F17: 생성 응답의 labels에 종류 라벨이 없으면 같은 번호에 라벨 추가를 한 번 보낸 뒤에 종류를 반영 완료로 기록한다.
+    라벨 추가가 실패하면 번호를 둔 채 failed다."""
+
+    def label_calls(self, number, since=0):
+        return [c for c in self.github.writes()[since:] if c["path"] == f"/repos/{REPO_NAME}/issues/{number}/labels"]
+
+    def test_missing_kind_label_is_added_once(self):
+        self.github.drop_create_labels = True
+        for kind, label in (("bug", "bug"), ("request", "enhancement")):
+            with self.subTest(kind):
+                issue = self.new_issue(kind=kind, title=f"라벨 빠진 생성 {kind}")
+                before = len(self.github.writes())
+                _, state = self.publish_ok(issue["id"], f"공개 제목 {kind}", "요약")
+                number = state["number"]
+                writes = self.github.writes()[before:]
+                added = self.label_calls(number, before)
+                self.assertEqual(len(added), 1, "라벨 추가는 한 번")
+                self.assertEqual(added[0]["method"], "POST", "라벨 추가(POST …/issues/{n}/labels)")
+                sent = [x if isinstance(x, str) else x.get("name") for x in (added[0]["json"] or {}).get("labels", [])]
+                self.assertIn(label, sent)
+                self.assertGreater(writes.index(added[0]), 0, "라벨 추가는 생성 뒤(같은 번호)")
+                self.assertEqual(labels_of(self.github.remote(number)), [label])
+                self.assertEqual((state["state"], state["needs_sync"], state["error_code"]), ("published", False, None))
+                self.assertEqual(self.status(issue["id"])["needs_sync"], False)
+
+    def test_label_add_failure_keeps_the_number_and_is_failed(self):
+        self.github.drop_create_labels = True
+        issue = self.new_issue(title="라벨 추가 실패")
+        preview = self.preview_ok(issue["id"], "공개 제목", "요약")
+        self.github.fault("POST", rf"/repos/{REPO_NAME}/issues/\d+/labels", "status", times=99, code=403,
+                          body={"message": "fake forbidden"})
+        response = self.publish(issue["id"], "공개 제목", "요약", preview["preview_hash"])
+        self.assert_safe_error(response, 502, "라벨 추가 실패")
+        number = max(n for (r, n) in self.github.issues if r == REPO_NAME)
+        state = self.status(issue["id"])
+        self.assertEqual((state["state"], state["number"]), ("failed", number), "번호를 둔 채 failed")
+        self.assertEqual(state["url"], f"https://github.com/{REPO_NAME}/issues/{number}")
+        self.assertTrue(state["needs_sync"], "F16-A4: 종류를 반영 완료로 기록하지 않았다")
+        self.assertEqual(len(self.github.creates()), 1)
+        self.github.faults.clear()
+        response = self.sync(issue["id"])
+        self.assertEqual(response.status_code, OK, f"같은 번호로 다시 반영할 수 있다: {response.text[:300]}")
+        self.assertIn("bug", labels_of(self.github.remote(number)))
+        self.assertEqual(len(self.github.creates()), 1, "번호가 있으면 다시 만들지 않는다")
+
+    def test_labels_in_the_create_response_need_no_label_request(self):
+        issue = self.new_issue(title="라벨 붙은 생성")
+        before = len(self.github.writes())
+        _, state = self.publish_ok(issue["id"], "공개 제목", "요약")
+        writes = self.github.writes()[before:]
+        self.assertEqual([(c["method"], c["path"]) for c in writes], [("POST", f"/repos/{REPO_NAME}/issues")],
+                         "열린 제보의 생성 응답에 라벨이 있으면 생성 POST 하나뿐")
+        self.assertEqual(state["needs_sync"], False)
+
+
+class ListEndTests(ListEndChecks, F16Case):
+    pass
+
+
+class CreateLabelTests(CreateLabelChecks, F16Case):
+    pass
 
 
 # ---------------------------------------------------------------------------
