@@ -53,7 +53,7 @@ import unittest
 import uuid
 import zipfile
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -370,10 +370,12 @@ class FakeGitHub:
                 links.append(f'<{url(page + 2)}>; rel="next"')
             elif mode in ("unquoted", "unquoted_mixed"):        # RFC 8288: rel 값은 따옴표 없이 올 수 있다(원장 K1)
                 links.append(f'<{url(page + 1)}>; rel=next')
-            elif mode == "superscript_page":                     # page=²(ASCII 숫자 아님, int()로도 못 읽음)
-                links.append(f'<{API}/repos/{repository}/issues?state={state}&per_page={per_page}&page=%C2%B2>; rel="next"')
-            elif mode == "fullwidth_page":                       # page=２(ASCII 숫자 아님, int()는 2로 읽는다)
-                links.append(f'<{API}/repos/{repository}/issues?state={state}&per_page={per_page}&page=%EF%BC%92>; rel="next"')
+            elif mode in ("superscript_page", "fullwidth_page"):
+                # page=N+1을 ASCII가 아닌 숫자로 쓴다. 위첨자(²³…)는 int()로도 못 읽고, 전각(２３…)은 int()가 읽는다.
+                # 쪽마다 다음 번호를 그 숫자로 내므로, 이를 받아들이는 구현은 끝까지 넘겨 읽게 된다(옛 동작을 가려낸다).
+                digits = "⁰¹²³⁴⁵⁶⁷⁸⁹" if mode == "superscript_page" else "０１２３４５６７８９"
+                odd = quote(str(page + 1).translate(str.maketrans("0123456789", digits)))
+                links.append(f'<{API}/repos/{repository}/issues?state={state}&per_page={per_page}&page={odd}>; rel="next"')
             elif mode == "no_page":
                 links.append(f'<{API}/repos/{repository}/issues?state={state}&per_page={per_page}&after=Y3Vyc29yOnYy>; rel="next"')
             elif mode == "repositories_path":

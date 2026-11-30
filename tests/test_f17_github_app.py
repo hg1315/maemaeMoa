@@ -1084,6 +1084,58 @@ class AppCooldownTests(AppCase):
                 self.assertTrue(self.github.calls[mark:], f"{label}: 60초 뒤에는 다시 시도한다")
 
 
+class AppAfterTokenCooldownTests(AppCase):
+    """계약 F17 749행(a1f2f2d, 원장 코드 검토 C1): 토큰을 받은 뒤의 실패(응답 permissions·repositories 불일치, 봇 조회 실패·
+    응답 이상) 뒤에도 60초는 발급하지 않는다. 계약 문장이 '발급하지 않는다'이므로 발급 POST 수만 본다(다른 요청 수는 보지 않는다)."""
+
+    def cases(self):
+        g = self.github
+        bot = re.escape(f"/users/{g.bot['login']}")
+        other = {"id": 501, "name": "other-sandbox", "full_name": OTHER_REPO}
+
+        def response(field, value):
+            return lambda: setattr(g, "token_override", lambda p: {**p, field: value})
+
+        return [
+            # (이름, 준비, 연동 상태 reason — 9.4 표에 있는 것만, 없으면 None)
+            ("응답 권한 부족", response("permissions", {"issues": "write"}), "permission"),
+            ("응답 권한 초과", response("permissions", {"issues": "write", "metadata": "read", "contents": "read"}), "permission"),
+            ("응답 저장소 다름", response("repositories", [other]), "permission"),
+            ("봇 조회 404", lambda: g.fault("GET", bot, "status", times=999, code=404, body={"message": "fake"}), None),
+            ("봇 조회 5xx", lambda: g.fault("GET", bot, "status", times=999, code=500, body={"message": "fake"}), "unreachable"),
+            ("봇 조회 시간 초과", lambda: g.fault("GET", bot, "timeout_before", times=999), "unreachable"),
+            ("봇 login 다름", lambda: setattr(g, "bot_override", lambda p: {**p, "login": "someone-else[bot]"}), "unreachable"),
+            ("봇 type 다름", lambda: setattr(g, "bot_override", lambda p: {**p, "type": "User"}), "unreachable"),
+        ]
+
+    def test_failures_after_the_token_pause_issuing_for_60_seconds(self):
+        """예: 권한 불일치 뒤 60초 안에 연동 상태를 여러 번 조회하고 등록해도 발급은 1회, 61초 뒤에는 다시 발급한다."""
+        for label, arrange, reason in self.cases():
+            with self.subTest(label):
+                self.github.reset()
+                self.restart()                                     # 빈 묶음 캐시·쉬기 없음
+                arrange()
+                first = self.integration()
+                self.assertFalse(first["available"], label)
+                if reason:
+                    self.assertEqual(first["reason"], reason, label)
+                issuing = len(self.github.app_calls("POST", ACCESS_PATH))
+                self.assertEqual(issuing, 1, f"시험 전제: {label}은 토큰을 받은 뒤의 실패")
+                for step in (0, 30, 29):                           # +0초, +30초, +59초
+                    self.timeline.advance(step)
+                    body = self.integration()
+                    self.assertEqual((body["available"], body["reason"]), (False, first["reason"]), f"{label}: 쉬는 동안 같은 reason")
+                issue = self.new_issue(title=f"받은 뒤 실패 쉬는 동안 {label}")
+                before = self.status(issue["id"])
+                self.attempt_publish(issue["id"], (502, 503, 504), f"{label}: 쉬는 동안 등록")
+                self.assertEqual(self.status(issue["id"]), before, f"{label}: 링크를 바꾸지 않는다")
+                self.assertEqual(self.github.creates(), [], f"{label}: 이슈를 보내지 않는다")
+                self.assertEqual(len(self.github.app_calls("POST", ACCESS_PATH)), issuing, f"{label}: 60초 안에 다시 발급했습니다")
+                self.timeline.advance(2)                           # +61초
+                self.integration()
+                self.assertGreater(len(self.github.app_calls("POST", ACCESS_PATH)), issuing, f"{label}: 61초 뒤에는 다시 발급한다")
+
+
 class AppIssuanceErrorTests(AppCase):
     def cases(self):
         g = self.github
