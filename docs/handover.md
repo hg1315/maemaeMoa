@@ -1,6 +1,6 @@
 # 인수인계
 
-- 기준: 2026-11-30, F17(0.11.0) 8780 반영 뒤. Codex가 맡았던 일을 대응 Claude 담당 4명에게 인계한 뒤의 상태다([Claude 팀 인계 지시서](tasks/claude-team-handoff.md), main `16efb69`).
+- 기준: 2026-11-30, 8780 0.11.1 반영과 Android APK 0.11.0 배포 뒤. Codex가 맡았던 일을 대응 Claude 담당 4명에게 인계한 뒤의 상태다([Claude 팀 인계 지시서](tasks/claude-team-handoff.md), main `16efb69`).
   - 최근 완료·반영 결과는 [검증 기록](verification.md)의 F11 절, 이전 통합 결과는 F10 절을 함께 본다.
   - 현재 배정은 인계 지시서와 최신 계약을 따른다. 인계 전 F12/F13 배정은 [F12/F13 팀 지시서](tasks/F12-F13-team.md)에 있다.
   - 경로는 모두 저장소 루트 기준이다.
@@ -17,6 +17,14 @@
 - **F10 기능**: 사진 메타데이터 기본 날짜와 사용자 수정 보호, 전체 인식 칩에서 거래 입력·수정, 기존 종목 선택 버튼, 일·월·년 종합과 기록 있는 달의 초록 음영, 최근 검색어 5개, 날짜 입력 너비를 통합했다. `종목`·`모음` 명칭은 유지한다.
 - **F11 서버**: 소스 VERSION 0.8.1, 구현 `9f398f1`·독립 테스트 `f1c5acf`를 main에 반영했다. 저장 OCR 1건을 읽기 전용 재대조해 목표 TIGER·KODEX200 검출을 확인했으며 기존 사진·거래·종목은 수정하지 않았다. 전체 사진 재인식이나 기존 기록의 복구 완료를 뜻하지 않는다.
 - **데모 8780**: Git 밖 SQLite 백업 후 기존 `.demo/data-auto`와 계정·기기·세션·설정을 유지해 가상환경 Python으로 숨김 재시작했다. `/`·인증 상태 200, 초기 설정 불필요를 확인했다. 인증이 필요한 `/api/version`은 401이므로 응답 버전은 미확인이다. 승인된 환경 설정은 Git 밖 `.team/f11-demo-settings.json`, 백업과 기동 로그는 `backups/f11-0.8.1-20261129T124349Z/`에 있다. 향후 기동도 전역 Python 대신 `.venv/Scripts/python.exe`를 사용한다.
+- **8780 0.11.1 반영 완료(2026-11-30 10:47~10:48 UTC, 원장 실행·확인)**:
+  - 무엇: 거래 목록 줄의 썸네일을 자동 인식 거래에만 보인다(계약 286~287행, 사용자 결정). 서비스 워커 `moa-shell-v26`. 서버 코드(`app/`)와 lock은 0.11.0(`f746984`)과 같다.
+  - 실행 커밋(앱 runtime): `4768140`(main). 반영 전 근거(검증 담당 보고, 원장은 다시 돌리지 않음): 0.11.1 거래 줄 UI 390px·360px 각 9/9(`docs/reviews/apk-0.11.0-and-0111.md` 2절).
+  - F17 반영과 같은 helper·순서: 8780만 중지 → 데이터 폴더 전체 백업(파일 3개, SHA-256 같음, 위치는 Git 밖 `.team/f1711-backup-path.txt`) → 행 해시 기준표(판 4, 표 21개) → runtime을 `4768140`으로 분리 체크아웃(junction 그대로) → `.team/start_8780_f17.ps1`(WMI). 8780은 1분 안쪽 멈췄다.
+  - 기동 스크립트는 runtime HEAD·VERSION을 고정 확인하므로 `4768140`·0.11.1로 고쳤다. 되돌리기용으로 고치기 전 사본 `.team/start_8780_f17_f746984.ps1`(`f746984`·0.11.0)을 남겼다. 런처·설정·uvicorn 인수는 그대로다.
+  - 확인(로그인 없이, 모두 참): `/api/auth/status` 200, `/api/version` 401, `/sw.js` `moa-shell-v26`, 런처 시작 전 확인 6개, listener 부모(venv 런처)가 f17-runtime python, 기존 표 21개 행·파일 보존, `github_links` 0행, 8765 PID·실행 폴더·메인 폴더 HEAD·`app/`·`web/`·깨끗함·메인 `.venv` freeze 불변. 다른 셸 호출에서도 같은 PID로 살아 있고, 이번 시작 뒤 서버 기록에 오류 0줄.
+  - **확인 못 함:** 로그인한 화면의 썸네일 표시(UI는 검증 담당이 후보에서 확인), 실기기.
+- **Android APK 0.11.0 배포(2026-11-30, 원장 실행·확인)**: 아래 "갤럭시 앱" 항목과 `docs/verification.md` "Android 0.11.0 APK 배포".
 - **F17 GitHub App(로그인 없이 등록) 0.11.0 배포 완료(8780만, 2026-11-30)**:
   - 무엇: 서버가 사람의 GitHub 로그인(GCM·개인 토큰) 없이 GitHub App 개인 키로 설치 토큰을 받아 F16 등록을 한다(계약 F17). 게시자는 앱의 봇 계정이다. 같은 커밋에 등록 버튼 이름 `등록`과 모든 거래 줄 맨 앞 매수/매도 표시(앱 제보 1)가 들어 있다.
   - 실행 커밋(앱 runtime): `f746984`(main). 서버·웹 0.11.0, 서비스 워커 `moa-shell-v25`. 스키마는 4 그대로다.
@@ -93,7 +101,13 @@
   - 경과: Codex 초안 `b4fe393` → Claude 백엔드 수정 `0506d81` → Claude 원장 독립 재검증 `7e8d6a1` → 총괄이 기존 패널에 반영.
   - 실제 반영 확인(E3): 옛 통합 4키가 최종 백업과 같고, 신규 팀별 8키가 생겼고, 누적 시간이 이어졌다(**확인됨**, `docs/reviews/team-graph.md` 9절).
   - 배정은 총괄이 관리하는 `.team/team_graph.config.json`(버전 1)에서 읽는다. 앞으로 활성 표시는 Claude 팀이다.
-- **갤럭시 앱**: 0.9.0 / versionCode 3(2026-11-30 배포). 앱 동작은 0.8.0과 같고 버전만 올렸다(`064afd5`). 저장된 서버 주소 또는 로컬 빌드 기본 주소를 미리 넣고, 단일 제목줄·전면 진입 사진 권한 확인·별도 올릴 앱 선택 화면을 제공한다.
+- **갤럭시 앱**: 0.11.0 / versionCode 4(2026-11-30 배포, 소스 `9a0ad3a`).
+  - 바뀐 것: WebView 사용자 에이전트에 기존 `MaemaeMoaAndroid/1` 뒤로 앱 버전 토큰 `MaemaeMoaApp/<versionName>`을 더했다(계약 F18 업데이트 알림 준비). 권한·앱 동작·기본 주소 주입 방식은 0.9.0과 같다.
+  - APK 독립 점검(**확인됨**, 검증 담당 `ae0b9d6`, `docs/reviews/apk-0.11.0-and-0111.md` 1절): `com.maemaemoa.app` / 0.11.0 / code 4, 권한·매니페스트가 0.9.0과 같고 서명 인증서가 0.9.0과 같음, 기본 서버 주소 일치(참/거짓만), 시험 자료 없음, 사용자 에이전트 토큰 둘과 웹 판별식 확인. Gradle 시험·lint는 백엔드 보고값이다.
+  - 배포(원장 실행·확인): Git 밖 `dist/maemae-moa-0.11.0-debug.apk`(3,123,139바이트, SHA-256 `a656371f…8d433a`). [GitHub v0.11.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.11.0)에 APK와 `SHA256.txt`를 올렸고, 공개 주소에서 받은 두 파일이 기대값과 같았다. 태그는 main `877ff05`를 가리킨다(지시는 `4768140`, 차이는 작업 지시 문서 한 파일뿐, `docs/verification.md` 참고).
+  - F18 준비: 같은 `dist/`에 `latest.json`(계약 F18 형식, 0.11.0 / code 4)을 임시 파일 → 교체로 썼다. 서버는 F18 구현 전이라 아직 읽지 않는다.
+  - 0.9.0과 서명이 같고 versionCode가 커서 덮어 설치할 조건을 갖췄다. 실제 폰 설치는 **확인 못 함**.
+- **이전 갤럭시 앱 0.9.0**: versionCode 3(2026-11-30 배포). 앱 동작은 0.8.0과 같고 버전만 올렸다(`064afd5`). 저장된 서버 주소 또는 로컬 빌드 기본 주소를 미리 넣고, 단일 제목줄·전면 진입 사진 권한 확인·별도 올릴 앱 선택 화면을 제공한다.
   - 시험: Gradle 단위 시험 171개 통과(실패·오류·건너뜀 0), lint 오류 0(**담당 보고**, `730d998`). 1회차의 진단 시험 1건 실패는 시험이 앱 버전을 글자로 고정한 탓이었고 시험만 고쳤다.
   - APK 독립 점검(**확인됨**, 검증 담당 `a2bac6a`, `docs/reviews/apk-0.9.0.md`): `com.maemaemoa.app` / 0.9.0 / code 3, 권한과 서명 인증서가 0.8.0과 같음, 기본 서버 주소가 승인 설정과 같음, 시험 자료·계정·DB 없음.
   - 배포(원장 실행·확인): Git 밖 `dist/maemae-moa-0.9.0-debug.apk`(SHA-256 `f710e523…45336ff`). [GitHub v0.9.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.9.0)(태그 → main `f57211f`)에 APK와 `SHA256.txt`를 올렸고, 공개 주소에서 받은 두 파일이 기대값과 같았다. 상세는 `docs/verification.md` "Android 0.9.0 APK 배포".
@@ -216,6 +230,7 @@ F10/F11의 기존 검증·배포 결과와 누적 이력은 보존한다. 아래
   - 순서는 `android/README.md` "처음 설치하기", 안 될 때는 "안 될 때"와 설정 화면의 "진단"을 본다.
   - 폰에서 올라온 캡처의 인식 결과는 아직 0장이다.
   - 0.9.0 APK(GitHub v0.9.0)의 실제 폰 설치와 0.8.0 위 덮어 설치도 아직 확인하지 않았다.
+  - 0.11.0 APK(GitHub v0.11.0)의 실제 폰 설치, 0.9.0 위 덮어 설치, 실제 WebView 사용자 에이전트도 아직 확인하지 않았다.
 - **Backend**: 갤럭시 앱 AND-5·AND-6(낮음, 아래 5절)을 고친다.
 - **총괄**:
   - 계약 문구 C-12를 고친다(`docs/review.md` 15.6).
@@ -276,14 +291,15 @@ F10/F11의 기존 검증·배포 결과와 누적 이력은 보존한다. 아래
 
 - **위치**: `.demo/`는 Git 밖이다(메인 저장소에만 있다).
 - **포트**: 데모 서버는 **8780**(데이터 `.demo/data-auto`)이고, 실제 사용 서버는 **8765**다. 둘 다 총괄·사용자의 것이라 담당은 건드리지 않는다.
-- **8780 실행 폴더(F16부터):** `D:\project\maemae-moa-release-8780`(영구 runtime worktree). F17부터 `f746984` 분리 체크아웃(0.11.0)이다.
+- **8780 실행 폴더(F16부터):** `D:\project\maemae-moa-release-8780`(영구 runtime worktree). 지금은 `4768140` 분리 체크아웃(0.11.1)이다(F17 0.11.0은 `f746984`).
   - 데이터: 메인 폴더의 `.demo/data-auto`(설정의 절대 경로).
   - **python(F17부터):** `D:\project\maemae-moa-venvs\f17-runtime\Scripts\python.exe`. 기동 스크립트의 절대 경로가 정한다. runtime의 `.venv` junction(메인 `.venv`)은 8780 python과 무관하다.
   - 설정 `.team/f17-demo-settings.json`(F16 설정에서 GCM 키를 빼고 앱 두 키를 더함), 핀 `.team/f17-deploy-pin.json`(uvicorn 인수), 실행 기록 `.team/f17-demo-runtime.json`, 런처 시작 전 확인 `.team/f17-launch-check.json`, 로그 `.team/f17-server.stdout.log`·`.stderr.log`.
   - **다시 띄우기:** `powershell -NoProfile -ExecutionPolicy Bypass -File D:\project\maemae-moa-claude\.team\start_8780_f17.ps1`.
-    - 스크립트는 8780이 비어 있는지, f17-runtime python이 있는지, runtime이 `f746984`·깨끗한지·VERSION 0.11.0인지 먼저 본다. 그다음 WMI로 런처 `.team/run_8780_f17.py`를 띄운다.
+    - 스크립트는 8780이 비어 있는지, f17-runtime python이 있는지, runtime이 `4768140`·깨끗한지·VERSION 0.11.1인지 먼저 본다. 그다음 WMI로 런처 `.team/run_8780_f17.py`를 띄운다. 런처는 판과 무관하다.
     - 런처는 상속된 `MOA_*`·추적 변수를 지우고 설정 값만 넣는다. 시작 전 확인(앱 두 키뿐, `sys.prefix`, cryptography 판, F17 로컬 검사)을 `.team/f17-launch-check.json`에 참/거짓으로 남기고, 하나라도 거짓이면 띄우지 않는다.
     - 멈출 때는 8780 listener의 부모(f17-runtime venv 런처)에만 `taskkill /T /F`를 건다. 그 전에 8765가 그 트리 밖인지 본다.
+  - **0.11.0(F17)으로 되돌리기:** 8780 중지 → `git -C D:\project\maemae-moa-release-8780 checkout --detach f746984` → `powershell -NoProfile -ExecutionPolicy Bypass -File D:\project\maemae-moa-claude\.team\start_8780_f17_f746984.ps1`. 같은 런처·설정·f17-runtime을 쓰고, 데이터는 복원하지 않는다.
   - **F16(0.10.0)으로 되돌리기:** 8780 중지 → `git -C D:\project\maemae-moa-release-8780 checkout --detach 0a6e93a` → `.team\start_8780_f16.ps1`. f16 설정·런처·스크립트는 고치지 않았고, 데이터는 복원하지 않는다(스키마가 같다). 그보다 앞(0.9)으로 되돌릴 때는 F16 백업(`.team/f16-backup-path.txt`)과 `.team/f11-demo-settings.json`을 쓴다.
   - **에이전트 셸에서 서버를 직접 띄우지 않는다.** Claude Code 셸에서 띄운 프로세스는 `CREATE_BREAKAWAY_FROM_JOB`을 줘도 그 셸의 Windows job 안에 남아, 나중에 job이 정리될 때 함께 꺼진다. 2026-11-30 반영 직후 8780이 종료 로그 없이 꺼졌고(약 11:44~11:52 KST 사이), 총괄이 위 스크립트로 다시 띄웠다. 스크립트는 WMI(`Win32_Process.Create`)로 띄워 부모가 `WmiPrvSE.exe`가 되므로 셸과 무관하다. 그 환경에서도 GCM 비대화형 조회·저장소 GET·`GET /user`가 모두 참인 것을 확인했다.
 - **파일**:
@@ -302,7 +318,7 @@ F10/F11의 기존 검증·배포 결과와 누적 이력은 보존한다. 아래
 | 자동 인식 | Tesseract 5.4.0(Windows 기본 설치 위치), 인식 데이터 `.tools/tessdata`(kor·eng, Git 밖). NAS 설계는 fast 데이터·스레드 1 |
 | 화면 점검 | Node 24.14.1, 헤드리스 Edge(`tools/check_ui.mjs`, `tools/render_page.mjs`) |
 | 갤럭시 앱 | JDK `%USERPROFILE%\.jdks\jbr-21.0.11`, Android SDK `%LOCALAPPDATA%\Android\Sdk`(플랫폼 35, 빌드 도구 34·36), Gradle 8.9 래퍼, AGP 8.7.3, Kotlin 2.1.0, Robolectric 4.14.1(안드로이드 15 이미지는 `%USERPROFILE%\.m2`) |
-| 포트 | 8765 사용자용(메인 폴더에서 0.9.0), 8780 데모(runtime worktree에서 0.11.0, F17부터 f17-runtime 가상환경). 담당의 시험 서버는 임시 데이터 폴더로 8771~8775 등 다른 포트(시험 서버는 `MOA_DATA_DIR`) |
+| 포트 | 8765 사용자용(메인 폴더에서 0.9.0), 8780 데모(runtime worktree에서 0.11.1, F17부터 f17-runtime 가상환경). 담당의 시험 서버는 임시 데이터 폴더로 8771~8775 등 다른 포트(시험 서버는 `MOA_DATA_DIR`) |
 | NAS(설계만) | Synology DS220+, RAM 2GB, DSM 7.1.1. 외부 접속은 Tailscale을 추천했다(`docs/nas-deploy.md`) |
 
 ## 9. 저장소 이름이 바뀔 때
