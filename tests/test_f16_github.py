@@ -23,6 +23,8 @@
 - F16-A9: "기존 스키마 3 DB"는 F16 전 main(d275b86)이 공개 API로 만든 DB다.
 - F16-A10: 보내기 전에 거부된 생성(연결 거부)은 만들어지지 않았으므로 failed이고, 사용자가 다시 등록할 수 있다.
 - F16-A11: GitHub 401/403/404/410/422/429 → authentication/permission/not_found/gone/validation/rate_limit(이름 그대로).
+- F16-A12(계약 67946ad): 다른 작성자의 같은 표지는 409(확인 필요)로 멈춘다(총괄 지시). 그때의 state·error_code 값은
+  계약에 없어 "게시됨이 아니고 번호 없음/다른 번호"만 본다. 같은 표지가 내 글과 남의 글에 함께 있을 때는 정해지지 않아 보지 않는다.
 - 안전 조회 상한의 값은 계약에 없어 상한 자체는 시험하지 않는다. 쓰기 간격(github_write_interval)은 계약 밖이라 0으로 둔다.
 """
 
@@ -122,6 +124,8 @@ class FakeGitHub:
 
     def __init__(self, token, repository=REPO_NAME, private=False, has_issues=True):
         self.token = token
+        # 이 토큰의 게시 계정(지어낸 값). 숫자·이름이 앱 응답·공개 본문·로그에 나오면 안 된다(계약 67946ad).
+        self.user = {"login": f"moa-synthetic-bot-{secrets.token_hex(3)}", "id": 700000000000 + secrets.randbelow(99999999)}
         self.repos = {repository: {"private": private, "has_issues": has_issues}}
         self.issues = {}          # (repo, number) -> 이슈
         self.next_number = {}
@@ -134,13 +138,15 @@ class FakeGitHub:
     def add_repo(self, repository, private=False, has_issues=True):
         self.repos[repository] = {"private": private, "has_issues": has_issues}
 
-    def seed(self, repository, title, body, state="open", labels=(), pull_request=False, state_reason=None):
+    def seed(self, repository, title, body, state="open", labels=(), pull_request=False, state_reason=None, author=None):
+        """원격 이슈 하나. author를 주지 않으면 이 토큰의 게시 계정이 쓴 것이다."""
         with self.lock:
             number = self.next_number.get(repository, 1)
             self.next_number[repository] = number + 1
             self.issues[(repository, number)] = {
                 "number": number, "title": title, "body": body, "state": state, "state_reason": state_reason,
                 "labels": [{"name": name} for name in labels], "pull_request": pull_request, "deleted": False,
+                "user": dict(author or self.user),
             }
             return number
 
@@ -214,7 +220,8 @@ class FakeGitHub:
         result = {"number": issue["number"], "title": issue["title"], "body": issue["body"], "state": issue["state"],
                   "state_reason": issue["state_reason"], "labels": [dict(x) for x in issue["labels"]],
                   "html_url": f"https://github.com/{repository}/issues/{issue['number']}",
-                  "url": f"{API}/repos/{repository}/issues/{issue['number']}"}
+                  "url": f"{API}/repos/{repository}/issues/{issue['number']}",
+                  "user": {"login": issue["user"]["login"], "id": issue["user"]["id"], "type": "User"}}
         if issue["pull_request"]:
             result["pull_request"] = {"url": f"{API}/repos/{repository}/pulls/{issue['number']}"}
         return result
@@ -224,7 +231,7 @@ class FakeGitHub:
             return self._json(401, {"message": "Bad credentials"})
         method, path, query = call["method"], call["path"], call["query"]
         if method == "GET" and path == "/user":
-            return self._json(200, {"login": "moa-synthetic-bot"})
+            return self._json(200, {"login": self.user["login"], "id": self.user["id"], "type": "User"})
         if method == "GET" and path == "/rate_limit":
             return self._json(200, {"resources": {"core": {"remaining": 5000}}})
         match = re.fullmatch(r"/repos/([^/]+/[^/]+)(/.*)?", path)
@@ -485,6 +492,16 @@ class DisabledTests(F16Case):
         self.assertEqual(self.github.calls, [], "꺼져 있으면 GitHub에 아무 요청도 하지 않는다")
         self.assertEqual(self.get_json(f"/api/issues/{issue['id']}")["title"], "꺼진 상태의 제보")
 
+    def test_only_the_value_1_enables(self):
+        """계약: MOA_GITHUB_ENABLED=1일 때만 활성화한다. 다른 값은 꺼진 것이다."""
+        for value in ("0", "true", "yes", "on", "TRUE"):
+            with self.subTest(value):
+                self.github.calls.clear()
+                self.restart(MOA_GITHUB_ENABLED=value, MOA_GITHUB_REPOSITORY=REPO_NAME)
+                body = self.integration()
+                self.assertEqual((body["enabled"], body["available"], body["reason"]), (False, False, "disabled"), value)
+                self.assertEqual(self.github.calls, [], f"{value!r}로 GitHub에 요청했습니다")
+
 
 class ConfigTests(F16Case):
     def test_ready_public_repository(self):
@@ -510,7 +527,8 @@ class ConfigTests(F16Case):
     def test_reasons_from_github_responses(self):
         cases = [
             ("authentication", lambda g: g.fault("GET", r"/repos/.*|/user", "status", times=99, code=401, body={"message": "Bad credentials"})),
-            ("permission", lambda g: g.fault("GET", r"/repos/.*|/user", "status", times=99, code=403, body={"message": "fake forbidden"})),
+            # 저장소 권한 없음만 본다. 계정 확인(GET /user) 자체의 403은 계약이 사유를 정하지 않아 섞지 않는다(F16-A12).
+            ("permission", lambda g: g.fault("GET", r"/repos/.*", "status", times=99, code=403, body={"message": "fake forbidden"})),
             ("rate_limit", lambda g: g.fault("GET", r"/repos/.*|/user", "status", times=99, code=429, body={"message": "fake rate"})),
             ("unreachable", lambda g: g.fault("GET", r".*", "refused", times=99)),
         ]
@@ -566,6 +584,19 @@ class GitCredentialTests(F16Case):
                 self.assertFalse(body["available"], label)
                 self.assertIn(body["reason"], ("unconfigured", "authentication"), label)
                 self.assertEqual([c for c in self.github.calls if c["headers"].get("authorization")], [], label)
+
+    def test_only_the_value_1_turns_on_git_credentials(self):
+        """계약: MOA_GITHUB_USE_GIT_CREDENTIALS=1로 명시 활성화했을 때만 Git 자격 증명을 읽는다."""
+        self.credential_value = self.token
+        for value in ("0", "true", "yes"):
+            with self.subTest(value):
+                self.credential_calls = 0
+                self.github.calls.clear()
+                self.restart(MOA_GITHUB_USE_GIT_CREDENTIALS=value)
+                body = self.integration()
+                self.assertFalse(body["available"], value)
+                self.assertEqual(self.credential_calls, 0, f"{value!r}로 Git 자격 증명을 읽었습니다")
+                self.assertEqual([c for c in self.github.calls if c["headers"].get("authorization")], [], value)
 
     def test_environment_token_wins(self):
         self.credential_value = "ghp_" + secrets.token_urlsafe(27)    # 다른 가짜 값
@@ -871,6 +902,44 @@ class UnknownAndDuplicateTests(F16Case):
         if response.status_code == OK:
             self.assertEqual(response.json()["number"], existing)
 
+    FOREIGN = {"login": "someone-else-synthetic", "id": 123456789}     # 다른 작성자(지어낸 값)
+
+    def space_of(self):
+        anchor = self.new_issue(title="표지 얻기")
+        _, linked = self.publish_ok(anchor["id"], "표지 얻기", "요약")
+        return MARKER.findall(self.github.remote(linked["number"])["body"])[0][0]
+
+    def test_foreign_author_marker_is_not_trusted_on_refresh(self):
+        """계약 67946ad: 다른 작성자가 같은 표지를 쓴 이슈는 연결·덮어쓰기하지 않고, 확인 필요로 알린다(새 생성도 멈춤)."""
+        space = self.space_of()
+        target = self.new_issue(title="위조 표지 대상")
+        self.github.fault("POST", rf"/repos/{REPO_NAME}/issues", "timeout_before")
+        self.publish(target["id"], "제목", "요약", self.preview_hash(target["id"]))
+        self.assertEqual(self.status(target["id"])["state"], "unknown")
+        forged = self.github.seed(REPO_NAME, "남이 쓴 글", f"요약\n\n<!-- maemaemoa:{space}:{target['id']} -->", author=self.FOREIGN)
+        before = dict(self.github.remote(forged))
+        writes = len(self.github.writes())
+        response = self.refresh(target["id"])
+        self.assert_safe_error(response, 409, "다른 작성자의 같은 표지(복구)")
+        state = self.status(target["id"])
+        self.assertNotEqual(state["number"], forged, "다른 작성자의 이슈에 연결했습니다")
+        self.assertNotEqual(state["state"], "published")
+        self.assertEqual(len(self.github.writes()), writes, "다른 작성자의 이슈를 덮어쓰거나 새로 만들었습니다")
+        self.assertEqual(self.github.remote(forged), before)
+
+    def test_foreign_author_marker_stops_the_first_publish(self):
+        space = self.space_of()
+        target = self.new_issue(title="첫 등록 전 위조 표지")
+        forged = self.github.seed(REPO_NAME, "남이 쓴 글", f"요약\n\n<!-- maemaemoa:{space}:{target['id']} -->", author=self.FOREIGN)
+        creates = len(self.github.creates())
+        response = self.publish(target["id"], "제목", "요약", self.preview_hash(target["id"]))
+        self.assert_safe_error(response, 409, "다른 작성자의 같은 표지(첫 등록)")
+        self.assertEqual(len(self.github.creates()), creates, "새 생성도 멈춘다")
+        self.assertFalse([c for c in self.github.writes() if c["path"].endswith(f"/issues/{forged}")], "다른 작성자의 이슈를 고쳤습니다")
+        state = self.status(target["id"])
+        self.assertNotEqual(state["state"], "published")
+        self.assertIsNone(state["number"])
+
     def test_refused_before_sending_is_failed_not_unknown(self):
         """계약이 unknown으로 정한 것은 보낸 뒤의 끊김·5xx·시간 초과·종료다. 보내기 전에 거부됐으면 만들어지지 않았다(F16-A10)."""
         issue = self.new_issue(title="보내기 전 거부")
@@ -1142,6 +1211,13 @@ class PreservationTests(F16Case):
                 self.assertNotIn(self.token.encode(), path.read_bytes(), f"{path.name}에 토큰")
         self.assertFalse([r for r in records if self.token in r], "로그에 토큰")
         self.assertFalse([r for r in records if "authorization" in r.lower() and "bearer" in r.lower()], "로그에 인증 헤더")
+        # 계약 67946ad: 인증 계정 ID·응답은 공개 본문·앱 응답·로그에 넣지 않는다.
+        account = (str(self.github.user["id"]), self.github.user["login"])
+        for value in account:
+            self.assertFalse([r for r in self.responses if value in r.text], "앱 응답에 게시 계정 정보")
+            self.assertFalse([r for r in records if value in r], "로그에 게시 계정 정보")
+            self.assertFalse([c for c in self.github.writes() if value in c["body"].decode("utf-8", "replace")],
+                             "공개 본문(보낸 요청)에 게시 계정 정보")
 
     def test_backup_restore_keeps_space_uuid_and_links(self):
         first = self.new_issue(title="백업 전")
