@@ -6,10 +6,10 @@
 
 ## 갤럭시 앱 받기
 
-- **최신 APK: [maemae-moa-0.11.0-debug.apk 내려받기](https://github.com/hg1315/maemaeMoa/releases/download/v0.11.0/maemae-moa-0.11.0-debug.apk)** (앱 0.11.0, versionCode 4)
-- 배포 페이지: [v0.11.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.11.0) · 항상 최신: [Releases/latest](https://github.com/hg1315/maemaeMoa/releases/latest) · [지난 판 모두](https://github.com/hg1315/maemaeMoa/releases)
-- SHA-256 `a656371f196a41aaefae3e974e17f83a8b17d62cc0bfe0292b25ce37f88d433a` (Release의 `SHA256.txt`와 같다)
-- 기존 앱(0.9.0 등) 위에 지우지 않고 덮어 설치한다(같은 서명). 처음 설치할 때는 폰에서 "출처를 알 수 없는 앱 설치 허용"이 필요할 수 있다.
+- **최신 APK: [maemae-moa-0.14.0-debug.apk 내려받기](https://github.com/hg1315/maemaeMoa/releases/download/v0.14.0/maemae-moa-0.14.0-debug.apk)** (앱 0.14.0, versionCode 5 — 캡처 분류하기)
+- 배포 페이지: [v0.14.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.14.0) · 항상 최신: [Releases/latest](https://github.com/hg1315/maemaeMoa/releases/latest) · [지난 판 모두](https://github.com/hg1315/maemaeMoa/releases)
+- SHA-256 `2ee1b3b5ff77afd64d116f64c69ba4b5fb5fd4df8e9a66120e3f79bd42de40c2` (Release의 `SHA256.txt`와 같다)
+- 기존 앱(0.9.0·0.11.0 등) 위에 지우지 않고 덮어 설치한다(같은 서명). 0.11.0 앱은 서버 0.12.0부터 새 판을 앱 안에서 알린다. 처음 설치할 때는 폰에서 "출처를 알 수 없는 앱 설치 허용"이 필요할 수 있다.
 - 앱 화면은 연결한 서버에서 받아 오므로, 서버만 바뀐 기능은 APK를 새로 받지 않아도 보인다. 0.11.0 앱부터는 서버가 새 APK를 앱 안에서 알린다(F18, 서버 0.12.0부터).
 
 ## 기능
@@ -23,7 +23,7 @@
 - **CSV 내보내기·가져오기**, 전체 백업 zip, 비밀번호 변경.
 - **홈 화면 설치(PWA)**와 밝게·어둡게 테마.
 
-검증 결과와 아직 확인하지 못한 것은 [docs/verification.md](docs/verification.md). 현재 버전과 실제 반영 상태는 [docs/handover.md](docs/handover.md) 1절에 있다. 데모 8780은 2026-11-30 서버 0.13.0(F19: 달력 하나로·캡처 올린 순·지도 설정 기억 / F17: GitHub App 봇으로 로그인 없이 제보 등록, 모든 거래 줄 맨 앞 매수/매도 / F18: 새 APK를 앱 안에서 알리고 같은 서버에서 받기)으로 반영됐고(별도 실행 폴더), 사용자 서버 8765는 0.9.0 그대로다. 갤럭시 앱 0.11.0(versionCode 4)은 같은 날 [GitHub v0.11.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.11.0)로 배포했다.
+검증 결과와 아직 확인하지 못한 것은 [docs/verification.md](docs/verification.md). 현재 버전과 실제 반영 상태는 [docs/handover.md](docs/handover.md) 1절에 있다. 데모 8780은 2026-12-01 서버 0.14.0(F20: 캡처 분류하기 / F19: 달력 하나로·캡처 올린 순·지도 설정 기억 / F19: 달력 하나로·캡처 올린 순·지도 설정 기억 / F17: GitHub App 봇으로 로그인 없이 제보 등록, 모든 거래 줄 맨 앞 매수/매도 / F18: 새 APK를 앱 안에서 알리고 같은 서버에서 받기)으로 반영됐고(별도 실행 폴더), 사용자 서버 8765는 0.9.0 그대로다. 갤럭시 앱 0.14.0(versionCode 5)은 같은 날 [GitHub v0.14.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.14.0)로 배포했다.
 
 ## 팀
 
