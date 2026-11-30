@@ -1,22 +1,22 @@
 """F18 앱 업데이트 알림 계약 시험(서버 API).
 
-기준: docs/api-contract.md "F18 앱 업데이트 알림"(main 877ff05), 작업 지시 docs/tasks/F18-app-update.md. 구현은 읽지 않고 계약 글자로
-기대값을 정했다.
+기준: docs/api-contract.md "F18 앱 업데이트 알림"(main 877ff05)과 그 "해석 확정" 절(main 6b7c9c1), 작업 지시
+docs/tasks/F18-app-update.md. 구현은 읽지 않고 계약 글자로 기대값을 정했다.
 
 - APK는 지어낸 바이트(실제 APK 아님)를 TEMP 폴더에 두고, 그 폴더의 latest.json을 시험이 쓴다(임시 파일 → 교체, 계약 "릴리스 때").
   실제 APK·dist·8780·%LOCALAPPDATA%\\MaemaeMoa\\는 쓰지 않는다. 외부 요청 없음.
 - 필수 시험이다: 경로가 없으면 건너뛰지 않고 실패한다.
 
-계약이 정하지 않아 시험이 가정한 것(총괄 판정 전까지):
-- F18-A1: MOA_APK_DIR는 다른 서버 설정처럼 앱을 만들 때 읽는다. 설정을 바꾸는 시험은 같은 자료 폴더로 앱을 다시 만든다.
-  latest.json과 APK는 요청 때 읽는다(계약: 재시작 필요 없음).
-- F18-A2: "서버 기록에 고정 문장 한 줄"은 기록 설정이 없는 서버에서 실제로 나가는 WARNING 이상으로 본다(F17 원장 K2 판정과 같은 기준).
-  한 번의 어긋난 조회에 한 줄, 경로·파일 이름·해시·크기 값은 없다.
-- F18-A3: 판 형식(version_name이 major.minor.patch ASCII가 아님)은 계약이 화면의 비교 규칙으로 정했다. 서버가 그런 latest.json을
-  "없음"으로 볼지 그대로 알릴지는 정하지 않아, 시험은 둘 다 받되 알릴 때는 파일의 글자를 바꾸지 않는지만 본다(계약 의문 1).
-- F18-A4: 200 MiB 상한은 실제 큰 파일 대신 latest.json의 size가 상한을 넘는 경우로만 본다(그 경우 크기 불일치와 겹친다).
-- F18-A5: latest.json에서 file·sha256·size가 빠지면 검증할 수 없으므로 "없음"이다. version_name·version_code·published_at이 빠진
-  경우는 계약이 정하지 않아 보지 않는다.
+처음 가정 F18-A1~A5는 총괄의 "해석 확정"(6b7c9c1)으로 답이 났다:
+- MOA_APK_DIR는 서버 시작 때 한 번 읽는다(상대 경로면 끄고 경고 한 줄). latest.json과 APK는 요청 때 읽는다.
+- 서버 기록은 WARNING 한 줄(이유 종류만, 값 없음), 같은 상태는 되풀이하지 않는다. latest.json이 없을 때도 같다.
+- 서버도 판 형식(ASCII 숫자 세 칸, 칸마다 1~9자리)을 확인해 다르면 "없음"이다. 필수 키 6개 중 하나라도 빠지거나 형식이 다르면 "없음".
+  sha256은 소문자 64자만, version_code·size는 양의 정수(불리언 아님), published_at은 UTC(Z 또는 +00:00), latest.json은 64 KiB 이하
+  UTF-8(BOM 허용). file은 영문·숫자·.·_·-만, .apk로 끝나고, 이름 어디에도 ..가 없다.
+- 내려받기는 Range를 무시하고 전체를 보내며 HEAD는 405다.
+남은 시험 쪽 한계:
+- 200 MiB 상한은 실제 큰 파일 대신 latest.json의 size가 상한을 넘는 경우로만 본다(그 경우 크기 불일치와 겹친다).
+- "연 파일의 크기·수정 시각이 검증 때와 다르면 404"는 한 요청 안의 경합이라 보지 않는다.
 - Windows에서는 파일 심볼릭 링크를 만들 권한이 없어(1314), "폴더 밖 파일"은 `..`·절대 경로·하위 폴더 이름과, 폴더 밖을 가리키는
   junction(디렉터리)으로 본다. POSIX에서는 폴더 밖 파일을 가리키는 심볼릭 링크도 본다.
 """
@@ -171,6 +171,33 @@ class AvailableTests(F18Case):
         self.assertEqual(headers.get("cache-control"), "no-store")
         self.assertEqual(headers.get("x-content-type-options"), "nosniff")
 
+    def test_range_is_ignored_and_head_is_closed(self):
+        """해석 확정: 내려받기는 Range를 무시하고 전체를 보낸다. HEAD는 열지 않는다(405)."""
+        response = self.download(headers={"Range": "bytes=0-9"})
+        self.assertEqual(response.status_code, OK, f"Range를 무시하고 200: {response.status_code}")
+        self.assertEqual(response.content, self.apk_bytes, "Range를 무시하고 전체")
+        self.assertEqual(response.headers.get("content-length"), str(len(self.apk_bytes)))
+        head = self.client.head("/api/app/android/apk")
+        self.assertEqual(head.status_code, 405, f"HEAD는 열지 않는다: {head.status_code}")
+
+    def test_accepted_formats(self):
+        """해석 확정에서 받는 꼴: published_at의 +00:00, BOM 있는 UTF-8 latest.json, 칸마다 1~9자리 판, 영문·숫자·.·_·- 이름."""
+        cases = [
+            ("published_at +00:00", dict(published_at="2026-11-30T12:00:00+00:00"), None),
+            ("칸마다 9자리 판", dict(version_name="123456789.0.987654321"), None),
+            ("영문·숫자·.·_·- 이름", dict(file="Maemae_Moa-0.12.0.build_7.apk"), None),
+            ("BOM 있는 UTF-8", {}, "bom"),
+        ]
+        for label, override, form in cases:
+            with self.subTest(label):
+                meta = self.release(**override)
+                if form == "bom":
+                    temporary = self.apk_dir / "latest.json.tmp"
+                    temporary.write_bytes(b"\xef\xbb\xbf" + json.dumps(meta).encode("utf-8"))
+                    os.replace(temporary, self.apk_dir / "latest.json")
+                self.assert_available(meta, label)
+                self.assertEqual(self.download().content, self.apk_bytes, label)
+
     def test_unknown_keys_are_ignored(self):
         meta = self.release(channel="beta", notes="합성 메모", min_android=26)
         self.assert_available(meta, "모르는 키")
@@ -223,18 +250,20 @@ class MismatchTests(F18Case):
         self.assert_absent("해시 불일치")
 
     def test_size_over_200_mib_is_refused(self):
-        """F18-A4: 실제 큰 파일 대신 size가 상한(200 MiB)을 넘는 latest.json."""
+        """실제 큰 파일 대신 size가 상한(200 MiB)을 넘는 latest.json."""
         self.release(size=200 * MIB + 1)
         self.assert_absent("200 MiB 초과")
 
     def test_file_name_rules(self):
-        """file은 경로 구분자·.. 없는 파일 이름이고 .apk로 끝난다. 가리키는 파일의 크기·해시가 맞아도 이름 규칙이 우선이다."""
+        """해석 확정: file은 영문·숫자·.·_·-만 쓰고 .apk로 끝나며 이름 어디에도 ..가 없다. 가리키는 파일의 크기·해시가 맞아도
+        이름 규칙이 우선이다(이름마다 맞는 파일을 실제로 둔다)."""
         (self.outside / "outside.apk").write_bytes(self.apk_bytes)       # 폴더 밖의 '맞는' 파일
         sub = self.apk_dir / "sub"
         sub.mkdir()
         (sub / "inner.apk").write_bytes(self.apk_bytes)                     # 폴더 안이지만 이름에 구분자
-        (self.apk_dir / "maemae-moa-0.11.0-debug.bin").write_bytes(self.apk_bytes)
-        (self.apk_dir / "maemae-moa-0.11.0-debug").write_bytes(self.apk_bytes)
+        for name in ("maemae-moa-0.11.0-debug.bin", "maemae-moa-0.11.0-debug", "maemae..moa.apk", "maemae-moa..apk",
+                     "매매모아-0.11.0.apk", "maemae moa.apk", "maemae+moa.apk", "maemae~moa.apk"):
+            (self.apk_dir / name).write_bytes(self.apk_bytes)
         relative_out = os.path.relpath(self.outside / "outside.apk", self.apk_dir)
         cases = [
             ("..로 폴더 밖", relative_out.replace("\\", "/")),
@@ -247,6 +276,12 @@ class MismatchTests(F18Case):
             (".apk로 끝나지 않음", "maemae-moa-0.11.0-debug.bin"),
             ("확장자 없음", "maemae-moa-0.11.0-debug"),
             ("빈 이름", ""),
+            ("이름 가운데 ..", "maemae..moa.apk"),
+            ("확장자 앞 ..", "maemae-moa..apk"),
+            ("영문 아닌 글자", "매매모아-0.11.0.apk"),
+            ("공백", "maemae moa.apk"),
+            ("허용 밖 기호 +", "maemae+moa.apk"),
+            ("허용 밖 기호 ~", "maemae~moa.apk"),
         ]
         for label, name in cases:
             with self.subTest(label):
@@ -270,14 +305,16 @@ class MismatchTests(F18Case):
                 self.assert_absent(label)
 
     def test_latest_json_missing_or_broken(self):
+        """해석 확정: 필수 키 6개 중 하나라도 빠지면 없음. latest.json은 64 KiB 이하 UTF-8."""
         cases = [
             ("latest.json 없음", None),
             ("JSON 아님", "{not json"),
             ("JSON 배열", json.dumps([self.meta])),
             ("빈 객체", "{}"),
         ]
-        for key in ("file", "sha256", "size"):           # F18-A5
+        for key in ("version_name", "version_code", "file", "sha256", "size", "published_at"):
             cases.append((f"{key} 빠짐", json.dumps({k: v for k, v in self.meta.items() if k != key})))
+        cases.append(("64 KiB 초과(모르는 키로 늘림)", json.dumps({**self.meta, "padding": "x" * (64 * 1024)})))
         for label, raw in cases:
             with self.subTest(label):
                 if raw is None:
@@ -285,17 +322,50 @@ class MismatchTests(F18Case):
                 else:
                     self.write_latest(None, raw=raw)
                 self.assert_absent(label)
+        with self.subTest("UTF-8 아님(UTF-16)"):
+            temporary = self.apk_dir / "latest.json.tmp"
+            temporary.write_bytes(json.dumps(self.meta).encode("utf-16"))
+            os.replace(temporary, self.apk_dir / "latest.json")
+            self.assert_absent("UTF-16 latest.json")
 
-    def test_version_format_is_not_normalized(self):
-        """F18-A3(계약 의문 1): 형식이 다른 판을 서버가 없음으로 보든 그대로 알리든, 500이 아니고 글자를 바꾸지 않는다."""
-        for version in ("0.12", "0.12.0-beta", "v0.12.0", "0.12.0.1", "０.12.0", " 0.12.0", "0.12.x"):
-            with self.subTest(version):
+    def test_field_formats(self):
+        """해석 확정: sha256은 소문자 64자만(대문자는 없음), version_code·size는 양의 정수(불리언 아님), published_at은 UTC(Z·+00:00)."""
+        upper = hashlib.sha256(self.apk_bytes).hexdigest().upper()
+        cases = [
+            ("sha256 대문자(값은 맞음)", dict(sha256=upper)),
+            ("sha256 63자", dict(sha256=hashlib.sha256(self.apk_bytes).hexdigest()[:63])),
+            ("version_code 불리언", dict(version_code=True)),
+            ("version_code 0", dict(version_code=0)),
+            ("version_code 음수", dict(version_code=-4)),
+            ("version_code 글자", dict(version_code="4")),
+            ("version_code 소수", dict(version_code=4.0)),
+            ("size 글자", dict(size=str(len(self.apk_bytes)))),
+            ("published_at 다른 시간대", dict(published_at="2026-11-30T21:00:00+09:00")),
+            ("published_at 시간대 없음", dict(published_at="2026-11-30T12:00:00")),
+            ("published_at 날짜 아님", dict(published_at="어제")),
+            ("published_at 숫자", dict(published_at=1795000000)),
+        ]
+        for label, override in cases:
+            with self.subTest(label):
+                self.release(**override)
+                self.assert_absent(label)
+        with self.subTest("size 불리언(1바이트 APK라 true == 1)"):
+            self.release(data=b"\x01", file="one-byte.apk", size=True)
+            self.assert_absent("size true")
+        with self.subTest("size 0(빈 APK, 해시는 맞음)"):
+            self.release(data=b"", file="empty.apk", size=0)
+            self.assert_absent("size 0")
+
+    def test_version_format_is_checked_by_the_server(self):
+        """해석 확정: 서버도 판 형식(ASCII 숫자 세 칸, 칸마다 1~9자리)을 확인해 다르면 없음."""
+        for version in ("0.12", "0.12.0-beta", "v0.12.0", "0.12.0.1", "０.12.0", " 0.12.0", "0.12.x", "1234567890.0.0",
+                        "0..12", "", "0.12.0 "):
+            with self.subTest(repr(version)):
                 self.release(version_name=version, file="maemae-moa-format-debug.apk")
-                body = self.info()
-                if body["available"]:
-                    self.assertEqual(body["latest"]["version_name"], version, "판 글자를 바꾸지 않는다")
-                else:
-                    self.assertIsNone(body["latest"])
+                self.assert_absent(f"판 {version!r}")
+        with self.subTest("판이 글자가 아님"):
+            self.release(version_name=12, file="maemae-moa-format-debug.apk")
+            self.assert_absent("판 숫자")
 
 
 # ---------------------------------------------------------------------------
@@ -309,6 +379,22 @@ class OffTests(F18Case):
         self.assert_absent("MOA_APK_DIR 없음")
         self.assertEqual(self.client.get("/api/auth/status").status_code, OK)
         self.assertEqual(self.client.get("/api/issues").status_code, OK, "다른 동작은 그대로")
+
+    def test_apk_dir_is_read_once_at_startup(self):
+        """해석 확정: MOA_APK_DIR는 서버 시작 때 한 번 읽는다. 실행 중 환경 값을 바꿔도 따르지 않고, 다시 시작하면 따른다."""
+        other = Path(tempfile.mkdtemp(prefix="apk-other-", dir=SESSION_TMP))
+        self.addCleanup(shutil.rmtree, other, True)
+        data = b"FAKE-APK-OTHER-" + secrets.token_bytes(3000)
+        (other / "maemae-moa-0.12.0-debug.apk").write_bytes(data)
+        meta = {"version_name": "0.12.0", "version_code": 5, "file": "maemae-moa-0.12.0-debug.apk",
+                "sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "published_at": "2026-11-30T12:00:00Z"}
+        (other / "latest.json").write_text(json.dumps(meta), encoding="utf-8")
+        os.environ["MOA_APK_DIR"] = str(other)
+        self.assert_available(self.meta, "실행 중 바꾼 환경 값은 따르지 않는다")
+        self.assertEqual(self.download().content, self.apk_bytes)
+        self.restart()
+        self.assert_available(meta, "다시 시작하면 새 폴더")
+        self.assertEqual(self.download().content, data)
 
     def test_relative_or_missing_folder_is_off(self):
         missing = SESSION_TMP / f"no-such-apk-dir-{secrets.token_hex(4)}"
@@ -373,25 +459,45 @@ class LogTests(F18Case):
         return [str(self.apk_dir), self.apk_dir.name, str(self.outside), meta["file"], meta["sha256"], str(meta["size"]),
                 hashlib.sha256(self.apk_bytes).hexdigest()]
 
-    def test_a_failed_check_leaves_one_fixed_line_without_paths_or_values(self):
+    def test_a_failed_state_leaves_one_line_and_is_not_repeated(self):
+        """해석 확정: 어긋난 상태는 WARNING 한 줄(이유 종류만, 경로·이름·해시·크기 값 없음), 같은 상태는 되풀이하지 않는다.
+        latest.json이 없을 때도 같다."""
         records = self.collect()
         self.info()
         self.download()
-        normal = list(records)
-        meta = self.release(sha256=hashlib.sha256(b"something else").hexdigest())
-        mark = len(records)
-        self.assertFalse(self.info()["available"])
-        failed = records[mark:]
-        self.assertEqual(len(failed), 1, f"어긋난 조회 한 번에 서버 기록 한 줄(WARNING 이상, F18-A2): {failed}")
-        meta_size = self.release(size=len(self.apk_bytes) + 7)
-        mark = len(records)
-        self.assertFalse(self.info()["available"])
-        other = records[mark:]
-        self.assertEqual(len(other), 1, f"다른 이유로 어긋나도 한 줄: {other}")
-        self.assertEqual(normal, [], f"맞는 파일의 조회·내려받기는 경고를 남기지 않는다: {normal}")
+        self.assertEqual(records, [], f"맞는 파일의 조회·내려받기는 경고를 남기지 않는다: {records}")
+        metas = [self.meta]
+
+        def step(label, expect):
+            mark = len(records)
+            self.assertFalse(self.info()["available"], label)
+            self.assertEqual(self.download().status_code, 404, label)
+            self.assertEqual(len(records) - mark, expect, f"{label}: WARNING {expect}줄이어야 한다 {records[mark:]}")
+
+        metas.append(self.release(sha256=hashlib.sha256(b"something else").hexdigest()))
+        step("해시 불일치(처음)", 1)
+        step("같은 상태로 다시 조회", 0)
+        metas.append(self.release(size=len(self.apk_bytes) + 7))
+        step("크기 불일치(다른 이유)", 1)
+        (self.apk_dir / "latest.json").unlink()
+        step("latest.json 없음(처음)", 1)
+        step("latest.json 없음(다시)", 0)
         for line in records:
-            for value in self.secrets_of(meta) + self.secrets_of(meta_size):
-                self.assertNotIn(value, line, "서버 기록에 경로·파일 이름·해시·크기 값")
+            for meta in metas:
+                for value in self.secrets_of(meta):
+                    self.assertNotIn(value, line, "서버 기록에 경로·파일 이름·해시·크기 값")
+
+    def test_relative_apk_dir_is_off_with_one_warning(self):
+        """해석 확정: 상대 경로면 끄고 경고 한 줄(값 없이). 다른 시작 경고와 섞이지 않게 맞는 폴더로 시작할 때와 비교한다."""
+        records = self.collect()
+        self.restart(MOA_APK_DIR=str(self.apk_dir))
+        baseline = len(records)
+        mark = len(records)
+        self.restart(MOA_APK_DIR="relative-apk-dir")
+        added = records[mark:]
+        self.assertEqual(len(added) - baseline, 1, f"상대 경로면 경고 한 줄(맞는 폴더로 시작할 때 {baseline}줄): {added}")
+        self.assertFalse([line for line in added if "relative-apk-dir" in line], "경고에 설정 값")
+        self.assert_absent("상대 경로")
 
 
 if __name__ == "__main__":

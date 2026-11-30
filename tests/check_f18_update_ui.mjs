@@ -1,4 +1,8 @@
-// F18 앱 업데이트 알림 UI 점검(Claude 검증, 준비만 — 총괄 UI 슬롯에서 돈다). 기준: 계약 F18(main 877ff05) "대상과 앱 버전"·"화면".
+// F18 앱 업데이트 알림 UI 점검(Claude 검증, 준비만 — 총괄 UI 슬롯에서 돈다). 기준: 계약 F18(main 877ff05) "대상과 앱 버전"·"화면"과
+// "해석 확정"(main 6b7c9c1: 띠 문구 '새 앱 <판> 버전이 나왔습니다.', 앱 판별은 MaemaeMoaApp/ 토큰만, 토큰 없음·판 형식 깨짐이면
+// 띠·설정 줄 모두 없음, 설치 안내는 받기를 누른 뒤 띠 안, 조회 결과 5분 재사용, 나중에는 그 판만 숨김).
+// 조회 결과를 5분 다시 쓰므로, 홈을 열 때마다 페이지의 시계(Date)를 6분씩 앞으로 당겨 앞선 조회 결과가 다음 시험에 섞이지 않게 한다
+// (서버·쿠키 시계는 그대로).
 // 구현 내부(클래스·변수·저장소 키)를 보지 않고 공개 DOM·글자·링크 주소·내려받은 바이트만 본다. 사용자 에이전트는 CDP로 흉내 낸다.
 // 실행: $env:MOA_TEST_ROOT='<후보 트리>'; $env:MOA_TEST_PYTHON='<python>'; node tests/check_f18_update_ui.mjs
 //   임시 MOA_DATA_DIR·MOA_APK_DIR(지어낸 APK 바이트와 latest.json)로 127.0.0.1:8772(MOA_F18_UI_PORT, 8771~8779) 서버와 헤드리스 Edge를
@@ -27,11 +31,12 @@ assert(edgePath && typeof WebSocket === 'function', 'Edge와 Node 내장 WebSock
 const WEBVIEW = 'Mozilla/5.0 (Linux; Android 14; SM-S921N Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 Mobile Safari/537.36';
 const UA = {
   app: (v) => `${WEBVIEW} MaemaeMoaAndroid/1 MaemaeMoaApp/${v}`,
+  tokenOnly: (v) => `${WEBVIEW} MaemaeMoaApp/${v}`,                              // 해석 확정: 앱 판별은 MaemaeMoaApp/ 토큰만 본다
   oldApp: `${WEBVIEW} MaemaeMoaAndroid/1`,                                       // 0.9.0 이하(앱 버전 토큰 없음)
   browser: WEBVIEW.replace('; wv', '').replace(' Version/4.0', ''),             // 일반 모바일 브라우저
 };
 const GUIDE = '내려받기가 끝나면 알림을 눌러 설치하세요. 처음 한 번은 \'이 출처 허용\'을 켜야 할 수 있습니다.';
-const banner = (v) => `새 앱 ${v}이 나왔습니다.`;
+const banner = (v) => `새 앱 ${v} 버전이 나왔습니다.`;
 
 const dataDir = mkdtempSync(join(tmpdir(), 'moa-f18ui-data-'));
 const apkDir = mkdtempSync(join(tmpdir(), 'moa-f18ui-apk-'));
@@ -114,7 +119,16 @@ async function as(userAgent, width = 390) {
   await cdp.send('Emulation.setUserAgentOverride', { userAgent, platform: 'Linux armv8l' });
   await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: width === 360 ? 740 : 844, deviceScaleFactor: 2, mobile: true });
 }
+let clockMinutes = 0, clockScript = null;
+async function advanceClock() {
+  // 새 문서의 Date를 앞당긴다(조회 결과 5분 재사용이 다음 시험에 섞이지 않게).
+  clockMinutes += 6;
+  if (clockScript) await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: clockScript });
+  ({ identifier: clockScript } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source:
+    `(()=>{const off=${clockMinutes * 60000};const R=Date;class S extends R{constructor(...a){a.length?super(...a):super(R.now()+off);}static now(){return R.now()+off;}}window.Date=S;})();` }));
+}
 async function openHome() {
+  await advanceClock();
   const origin = await cdp.eval('performance.timeOrigin');
   await cdp.send('Page.navigate', { url: `${BASE}/?ts=${Date.now()}#/home` });
   await until(async () => (await cdp.eval('performance.timeOrigin')) !== origin && (await cdp.eval(`document.readyState==='complete'`)), '홈 로드 실패');
@@ -135,9 +149,10 @@ function updateState(text) {
   const controls = box ? [...box.querySelectorAll('a,button')].filter(vis).map((b) => ({ text: b.textContent.trim(), tag: b.tagName.toLowerCase(),
     href: b.tagName === 'A' ? b.href : null, download: b.hasAttribute('download') })) : [];
   const apkLinks = [...document.querySelectorAll('a')].filter(vis).filter((a) => /\/api\/app\/android\/apk/.test(a.href)).map((a) => a.textContent.trim());
-  const anyNewApp = /새 앱 \S+이 나왔습니다/.test(flat);
+  const anyNewApp = /새 앱 \S+ 버전이 나왔습니다/.test(flat);
+  const guide = arguments[1] || '';
   return { bannerVisible: !!holder, anyNewApp, controls, apkLinks, flat: flat.slice(0, 400), overflowX: document.documentElement.scrollWidth - innerWidth,
-    guide: flat.includes(arguments[1] || '') };
+    guideAnywhere: flat.includes(guide), guideInBanner: !!(box && (box.innerText || '').replace(/\s+/g, ' ').includes(guide)) };
 }
 const stateOf = (text) => cdp.eval(`(${updateState.toString()})(${JSON.stringify(text)}, ${JSON.stringify(GUIDE)})`);
 async function openSettings() {
@@ -209,15 +224,31 @@ try {
     assert(!/앱 버전/.test(text), '앱 밖 브라우저에 앱 버전 줄');
     assert(!/최신 \S+ · 받기/.test(text), '앱 밖 브라우저에 최신·받기');
   });
-  await check('앱 버전 토큰 없는 예전 앱(MaemaeMoaAndroid/1만): 알림 띠·받기 없음', async () => {
+  await check('앱 버전 토큰 없는 예전 앱(MaemaeMoaAndroid/1만): 알림 띠·받기·설정 줄 모두 없음', async () => {
     await as(UA.oldApp); await openHome(); await noBanner('예전 앱');
     const text = await openSettings();
+    assert(!/앱 버전/.test(text), '해석 확정: 토큰이 없으면 설정 줄도 없음');
     assert(!/최신 \S+ · 받기/.test(text), '예전 앱 설정에 받기');
-    report.notes.push(`예전 앱 설정의 앱 버전 줄: ${/앱 버전/.test(text) ? '보임' : '안 보임'}(계약이 정하지 않음)`);
   });
-  for (const [label, version] of [['같은 판(0.12.0)', '0.12.0'], ['더 높은 판(0.13.0)', '0.13.0'], ['형식 다른 판(0.11)', '0.11'], ['형식 다른 판(0.11.0-beta)', '0.11.0-beta']]) {
-    await check(`앱 ${label}: 알림 띠 없음`, async () => { await as(UA.app(version)); await openHome(); await noBanner(label); });
+  for (const [label, version] of [['형식 다른 판(0.11)', '0.11'], ['형식 다른 판(0.11.0-beta)', '0.11.0-beta'], ['형식 다른 판(０.11.0)', '０.11.0']]) {
+    await check(`앱 ${label}: 알림 띠·설정 줄 모두 없음`, async () => {
+      await as(UA.app(version)); await openHome(); await noBanner(label);
+      const text = await openSettings();
+      assert(!/앱 버전/.test(text), `해석 확정: 앱 판 형식이 깨졌으면 설정 줄도 없음 — ${label}`);
+    });
   }
+  for (const [label, version] of [['같은 판(0.12.0)', '0.12.0'], ['더 높은 판(0.13.0)', '0.13.0']]) {
+    await check(`앱 ${label}: 알림 띠 없음, 설정은 앱 버전 줄만(최신·받기 없음)`, async () => {
+      await as(UA.app(version)); await openHome(); await noBanner(label);
+      const text = await openSettings();
+      assert(new RegExp(`앱 버전 ${version.replace(/\./g, '\\.')}`).test(text), `설정에 '앱 버전 ${version}' 없음`);
+      assert(!/최신 \S+ · 받기/.test(text), '새 판이 없는데 최신·받기');
+    });
+  }
+  await check('MaemaeMoaApp/ 토큰만 있는 사용자 에이전트(MaemaeMoaAndroid/1 없음)도 앱으로 본다: 띠가 보인다', async () => {
+    await as(UA.tokenOnly('0.11.0')); await openHome();
+    await until(async () => (await stateOf(banner('0.12.0'))).bannerVisible, '해석 확정: 앱 판별은 MaemaeMoaApp/ 토큰만 — 띠가 보이지 않음');
+  });
   await check('조회 실패(업데이트 조회를 끊음): 띠 없음, 홈은 그대로', async () => {
     block = '/api/app/android'; expectedFailures = 2;
     const consoleBefore = report.console.length;
@@ -242,9 +273,10 @@ try {
       await snap(`banner-${width}`);
     });
   }
-  await check('받기: 같은 출처에서 그 APK 바이트를 내려받고 설치 안내 문장을 보인다', async () => {
+  await check('받기: 같은 출처에서 그 APK 바이트를 내려받고, 누른 뒤에 띠 안에 설치 안내 문장을 보인다', async () => {
     await as(UA.app('0.11.0')); await openHome();
-    await until(async () => (await stateOf(banner('0.12.0'))).bannerVisible, '알림 띠가 보이지 않음');
+    const first = await until(async () => { const v = await stateOf(banner('0.12.0')); return v.bannerVisible ? v : null; }, '알림 띠가 보이지 않음');
+    assert(!first.guideAnywhere, '해석 확정: 설치 안내는 받기를 누른 뒤에 보인다(누르기 전에 보임)');
     const before = apkRequests.length;
     await clickText('받기', banner('0.12.0'));
     await until(() => apkRequests.length > before, '받기를 눌러도 APK 요청이 없음');
@@ -252,7 +284,8 @@ try {
     report.notes.push(`내려받은 파일 이름: ${file}`);
     assert.equal(file, 'maemae-moa-0.12.0-debug.apk', 'Content-Disposition의 파일 이름');
     assert(readFileSync(join(downloads, file)).equals(apkBytes['0.12.0']), '내려받은 바이트가 서버의 APK와 다름');
-    assert(await cdp.eval(`(document.body.innerText||'').replace(/\\s+/g,' ').includes(${JSON.stringify(GUIDE)})`), '설치 안내 문장이 없음');
+    const after = await until(async () => { const v = await stateOf(banner('0.12.0')); return v.guideInBanner ? v : null; }, '받기를 누른 뒤 띠 안에 설치 안내 문장이 없음');
+    assert(after.bannerVisible);
     await snap('after-download');
   });
   await check('나중에: 띠가 닫히고, 같은 판으로는 다시 열어도 띠가 없다', async () => {
