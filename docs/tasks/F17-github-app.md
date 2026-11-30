@@ -9,7 +9,7 @@
 | 담당 | 브랜치 | 소유 |
 |---|---|---|
 | Claude 백엔드 | `work/claude-f17-github-app-server` | `app/`: 새 `app/github_app.py`, `app/github.py`(방식 선택·충돌·묶음 흐름·F16 공통 수정 B1·F3·author_kind·문구), `app/config.py`·`main.py`·`runtime.py`(설정 키·`github_clock` 시험 경계). TEMP UI fixture에 앱 방식 선택 추가 |
-| Claude 프런트 | `work/claude-f17-github-app-mobile` | `web/issues-github.js` 문구·미리보기 게시자 표시(`author_kind`), 서비스 워커 캐시 `moa-shell-v25` |
+| Claude 프런트 | `work/claude-f17-github-app-mobile` | `web/issues-github.js` 문구·미리보기 게시자 표시(`author_kind`), 서비스 워커 캐시 `moa-shell-v25`. 추가(사용자 결정 2026-11-30): 미등록 버튼 이름을 `등록`으로(계약 F16 730행), 앱 제보 1 수정 — 모든 거래 줄 맨 앞에 매수/매도 표시(계약 285행) |
 | Claude 검증 | `work/claude-f17-github-app-review` | `tests/`: F17 시험과 F16 공통 수정 시험, FakeGitHub 확장(JWT 검증·`GET /app`·설치 조회·발급·봇 조회), 가짜 키는 TEMP에서 생성 |
 | Claude 원장 | `work/claude-f17-github-app-ops` | 백엔드 구현의 GitHub 전송·자격 증명 독립 코드 검토. 8780 반영 helper·f17-runtime 가상환경은 총괄이 반영 슬롯을 따로 배정할 때 |
 | 총괄 | `work/integration-f17-github-app-20261130` | 계약, `requirements*.txt`·`.gitignore`·AGENTS/CLAUDE 규칙, 시험용 가상환경 `D:\project\maemae-moa-venvs\f17-test`, 통합·VERSION 0.11.0·main 반영 |
