@@ -527,7 +527,8 @@ class ConfigTests(F16Case):
     def test_reasons_from_github_responses(self):
         cases = [
             ("authentication", lambda g: g.fault("GET", r"/repos/.*|/user", "status", times=99, code=401, body={"message": "Bad credentials"})),
-            ("permission", lambda g: g.fault("GET", r"/repos/.*|/user", "status", times=99, code=403, body={"message": "fake forbidden"})),
+            # 저장소 권한 없음만 본다. 계정 확인(GET /user) 자체의 403은 계약이 사유를 정하지 않아 섞지 않는다(F16-A12).
+            ("permission", lambda g: g.fault("GET", r"/repos/.*", "status", times=99, code=403, body={"message": "fake forbidden"})),
             ("rate_limit", lambda g: g.fault("GET", r"/repos/.*|/user", "status", times=99, code=429, body={"message": "fake rate"})),
             ("unreachable", lambda g: g.fault("GET", r".*", "refused", times=99)),
         ]
