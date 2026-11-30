@@ -124,10 +124,45 @@ export function githubCard(initialIssue, { onBusyChange } = {}) {
     msg.classList.toggle('is-error', Boolean(text) && isError);
   }
 
+  // ----- 초점: 카드를 다시 그려도 누르던 단추(또는 GitHub 링크)로 돌려준다 -----
+  let focusWish = null; // null | 단추 이름 | 'link'
+
+  function captureFocus() {
+    const active = document.activeElement;
+    if (!active || !el.contains(active)) return false;
+    if (active.matches('button, a')) focusWish = active.classList.contains('gh-link') ? 'link' : active.textContent.trim();
+    return true;
+  }
+
+  function applyFocus() {
+    if (focusWish === null) return;
+    const target = focusWish === 'link'
+      ? el.querySelector('.gh-link')
+      : [...el.querySelectorAll('button')].find((b) => b.textContent.trim() === focusWish);
+    if (target && !target.disabled) {
+      target.focus({ preventScroll: true });
+      focusWish = null;
+      return;
+    }
+    // 단추가 잠겨 있으면(요청 중) 카드 제목에 잠시 두고, 끝난 뒤 다시 그릴 때 그 단추로 돌려준다.
+    const fallback = el.querySelector('.gh-link') || el.querySelector('h2');
+    if (fallback) fallback.focus({ preventScroll: true });
+    if (!busy) focusWish = null;
+  }
+
+  /** 상세 화면에 알린다(지우기 잠금 갱신). 상세가 카드를 다시 끼워 넣어도 카드 안의 초점을 지킨다. */
+  function notifyParent() {
+    if (!onBusyChange) return;
+    const active = document.activeElement;
+    const inside = active && el.contains(active) ? active : null;
+    onBusyChange(busy);
+    if (inside && inside.isConnected && document.activeElement !== inside) inside.focus({ preventScroll: true });
+  }
+
   function setBusy(value) {
     busy = value;
-    if (onBusyChange) onBusyChange(value);
     paint();
+    notifyParent();
   }
 
   async function load({ forceIntegration = false } = {}) {
@@ -139,7 +174,7 @@ export function githubCard(initialIssue, { onBusyChange } = {}) {
     integration = i.status === 'fulfilled' && i.value && typeof i.value === 'object' ? i.value : null;
     integrationError = i.status === 'rejected' ? i.reason : null;
     paint();
-    if (onBusyChange) onBusyChange(busy);
+    notifyParent();
   }
 
   const ready = () => Boolean(integration && integration.enabled === true && integration.available === true);
@@ -172,12 +207,19 @@ export function githubCard(initialIssue, { onBusyChange } = {}) {
     return '';
   }
 
-  function paint() {
+  function paint(opts = {}) {
     if (disposed) return;
+    const had = captureFocus();
+    if (opts.focus) focusWish = opts.focus;
+    render();
+    if (had || focusWish !== null) applyFocus();
+  }
+
+  function render() {
     const s = state();
     const num = numberOf(status);
     const url = safeUrl(status && status.url);
-    const head = h('h2', { class: 'section-title' }, 'GitHub 공개');
+    const head = h('h2', { class: 'section-title', tabindex: '-1' }, 'GitHub 공개');
 
     if (!status && !statusError) {
       el.replaceChildren(head, h('p', { class: 'list-status', role: 'status' }, 'GitHub 연결 상태를 읽는 중…'));
@@ -316,7 +358,9 @@ export function githubCard(initialIssue, { onBusyChange } = {}) {
       onPublished: (next) => {
         status = next;
         say('');
-        paint();
+        // 시트를 연 단추는 다시 그리면 사라진다. 초점은 새 GitHub 링크로(없으면 카드 제목으로) 옮긴다.
+        paint({ focus: 'link' });
+        notifyParent();
       },
       onUncertain: () => load(),
     });
