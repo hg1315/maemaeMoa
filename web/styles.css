@@ -2698,10 +2698,6 @@ details[open] > .filters-summary::after {
 
 /* ================= 달력 ================= */
 
-.basis-row {
-  display: flex;
-}
-
 .calendar {
   padding: var(--s3) 0;
 }
@@ -2782,14 +2778,19 @@ details[open] > .filters-summary::after {
   letter-spacing: -0.03em;
 }
 
+/* 둘째 줄: 그날 거래 수. 거래 없이 사진만 있는 날은 그 자리에 작은 점(F19, 뜻은 칸의 접근성 이름). */
 .cal-count {
-  color: var(--accent);
-  font-weight: 700;
-}
-
-.calendar.is-trades .cal-count {
   color: var(--muted);
   font-weight: 400;
+}
+
+.cal-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  vertical-align: middle;
 }
 
 /* F12: 사진 또는 거래가 있는 날의 배경은 초록 하나로 통일한다(손익 숫자의 빨강·파랑은 그대로). */
@@ -2931,6 +2932,11 @@ details[open] > .filters-summary::after {
 .cap-tools {
   display: grid;
   gap: var(--s3);
+}
+
+/* 캡처 '전체'의 정렬(기록 날짜순 | 올린 순, F19): 보기 전환(전체·모음)과 구분되게 글자 폭만큼의 작은 전환 */
+.sort-switch {
+  justify-self: start;
 }
 
 .capture-search-stack,

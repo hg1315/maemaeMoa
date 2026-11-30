@@ -27,11 +27,10 @@ export function inRangeMonth(value) {
 
 const count = (n) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0);
 
-/** 사진 기준(record|upload)으로 이 기간에 사진 또는 거래가 한 건 이상 있는가. */
-export function periodHasRecords(row, basis) {
+/** 이 기간에 사진(기록일) 또는 거래(거래일)가 한 건 이상 있는가. 달력의 사진 기준은 기록일 하나다(F19). */
+export function periodHasRecords(row) {
   if (!row || typeof row !== 'object') return false;
-  const photos = basis === 'upload' ? row.uploaded_assets : row.record_assets;
-  return count(photos) > 0 || count(row.trades) > 0;
+  return count(row.record_assets) > 0 || count(row.trades) > 0;
 }
 
 // ---------- 달마다 마지막으로 고른 날짜(이 기기에만, 날짜만) ----------
@@ -127,12 +126,11 @@ export function periodBoard({ kind, prevLabel, nextLabel, onPrev, onNext, onPick
   let buttons = new Map();
   let phase = 'loading';
   let rows = new Map();
-  let basis = 'record';
   let selected = null;
 
   function recordText(value) {
     if (phase !== 'ready') return RECORD_TEXT[phase];
-    return periodHasRecords(rows.get(value), basis) ? '기록 있음' : '기록 없음';
+    return periodHasRecords(rows.get(value)) ? '기록 있음' : '기록 없음';
   }
 
   function paint() {
@@ -142,7 +140,7 @@ export function periodBoard({ kind, prevLabel, nextLabel, onPrev, onNext, onPick
     for (const item of items) {
       const btn = buttons.get(item.value);
       const on = item.value === selected;
-      btn.classList.toggle('has-records', phase === 'ready' && periodHasRecords(rows.get(item.value), basis));
+      btn.classList.toggle('has-records', phase === 'ready' && periodHasRecords(rows.get(item.value)));
       btn.classList.toggle('is-selected', on);
       btn.setAttribute('aria-label', [item.label, item.now, recordText(item.value), on ? '선택됨' : null].filter(Boolean).join(', '));
     }
@@ -177,10 +175,8 @@ export function periodBoard({ kind, prevLabel, nextLabel, onPrev, onNext, onPick
       selected = value;
       paint();
     },
-    setBasis(value, legendText) {
-      basis = value === 'upload' ? 'upload' : 'record';
+    setLegend(legendText) {
       legend.textContent = legendText;
-      paint();
     },
     loading() {
       phase = 'loading';
