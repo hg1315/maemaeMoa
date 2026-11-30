@@ -2687,6 +2687,19 @@ details[open] > .filters-summary::after {
 
 /* ================= 거래 내역 ================= */
 
+/* 건수와 '최신순 ↓ / 오래된순 ↑' 한 단추(F22). 건수가 비어도 단추는 오른쪽에 둔다. */
+.trades-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.order-toggle {
+  margin-left: auto;
+}
+
 .cond-line {
   display: flex;
   flex-wrap: wrap;
