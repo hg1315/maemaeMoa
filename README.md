@@ -23,7 +23,7 @@
 - **CSV 내보내기·가져오기**, 전체 백업 zip, 비밀번호 변경.
 - **홈 화면 설치(PWA)**와 밝게·어둡게 테마.
 
-검증 결과와 아직 확인하지 못한 것은 [docs/verification.md](docs/verification.md). 현재 버전과 실제 반영 상태는 [docs/handover.md](docs/handover.md) 1절에 있다. 데모 8780은 2026-11-30 서버 0.12.1(F17: GitHub App 봇으로 로그인 없이 제보 등록, 모든 거래 줄 맨 앞 매수/매도 / F18: 새 APK를 앱 안에서 알리고 같은 서버에서 받기)으로 반영됐고(별도 실행 폴더), 사용자 서버 8765는 0.9.0 그대로다. 갤럭시 앱 0.11.0(versionCode 4)은 같은 날 [GitHub v0.11.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.11.0)로 배포했다.
+검증 결과와 아직 확인하지 못한 것은 [docs/verification.md](docs/verification.md). 현재 버전과 실제 반영 상태는 [docs/handover.md](docs/handover.md) 1절에 있다. 데모 8780은 2026-11-30 서버 0.13.0(F19: 달력 하나로·캡처 올린 순·지도 설정 기억 / F17: GitHub App 봇으로 로그인 없이 제보 등록, 모든 거래 줄 맨 앞 매수/매도 / F18: 새 APK를 앱 안에서 알리고 같은 서버에서 받기)으로 반영됐고(별도 실행 폴더), 사용자 서버 8765는 0.9.0 그대로다. 갤럭시 앱 0.11.0(versionCode 4)은 같은 날 [GitHub v0.11.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.11.0)로 배포했다.
 
 ## 팀
 
