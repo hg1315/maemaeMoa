@@ -173,7 +173,7 @@ const clickText = (text, scopeText) => cdp.eval(`(()=>{const vis=e=>{const r=e.g
 try {
   assert(!(await portOpen()), `포트 ${PORT}가 이미 쓰이고 있습니다.`);
   release('0.12.0', 5);
-  const env = { ...process.env, MOA_DATA_DIR: dataDir, MOA_APK_DIR: apkDir, MOA_OCR: 'off' };
+  const env = { ...process.env, MOA_DATA_DIR: dataDir, MOA_APK_DIR: apkDir, MOA_OCR: 'off', PYTHONDONTWRITEBYTECODE: '1' };   // 후보 트리에 __pycache__를 남기지 않음
   for (const name of Object.keys(env)) if (name.startsWith('MOA_GITHUB')) delete env[name];
   server = spawn(python, ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', String(PORT)], { cwd: ROOT, env, windowsHide: true, stdio: 'ignore' });
   server.on('exit', () => { serverExited = true; });

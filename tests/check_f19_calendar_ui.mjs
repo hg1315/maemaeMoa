@@ -165,8 +165,13 @@ function calendarCells(kind) {
     const name = nameOf(e); const m = name.match(RE); if (!m) continue;
     const r = e.getBoundingClientRect();
     const bg = bgOf(e);
+    // 점: 글자 없는 12px 이하의 바탕색 있는 요소(또는 ::before/::after). 장식 점은 aria-hidden이기 쉬워 여기서는 aria-hidden을 화면 숨김으로 보지 않는다
+    // (0.13.0 실행에서 확인: 점이 화면에 보이는데 aria-hidden 제외로 0개로 셌다).
+    const shownDot = (d) => { const q = d.getBoundingClientRect(); return q.width > 0 && q.height > 0 && getComputedStyle(d).visibility !== 'hidden' && !d.closest('[inert],[hidden]'); };
+    const pseudoDot = (d) => ['::before', '::after'].some((p) => { const s = getComputedStyle(d, p); const w = parseFloat(s.width), hh = parseFloat(s.height);
+      return s.content && s.content !== 'none' && s.display !== 'none' && w > 0 && w <= 12 && hh > 0 && hh <= 12 && rgb(s.backgroundColor); });
     const dots = [...e.querySelectorAll('*')].filter((d) => { const q = d.getBoundingClientRect(); const s = getComputedStyle(d);
-      return vis(d) && q.width > 0 && q.width <= 12 && q.height <= 12 && !(d.textContent || '').trim() && rgb(s.backgroundColor); }).length;
+      return shownDot(d) && ((q.width <= 12 && q.height <= 12 && !(d.textContent || '').trim() && rgb(s.backgroundColor)) || pseudoDot(d)); }).length;
     // 날짜 숫자: 칸 안에서 글자가 그 날짜 숫자 하나인 요소, 그 글자의 줄 수와 칸 안에 있는지
     let digits = null;
     if (kind === 'day') {
@@ -200,12 +205,19 @@ function gridState() {
   const main = [...document.querySelectorAll('main')].find(vis) || document.body;
   // 그리드 범위: 정렬 전환 단추('기록 날짜순'·'올린 순') 뒤(문서 순서)의 것만 본다. 앞쪽 다른 묶음(예: 모음 표지)의 그림이 섞이지 않게.
   const own = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').replace(/\s+/g, ' ').trim();
-  const toggle = [...main.querySelectorAll('button,[role=tab],[role=radio]')].filter(vis).find((e) => ['기록 날짜순', '올린 순'].includes((e.textContent || '').replace(/\s+/g, ' ').trim()));
+  // 정렬 전환은 링크(aria-current)일 수도 있다(0.13.0 실행에서 확인: nav 안 a[aria-current="true"]).
+  const toggle = [...main.querySelectorAll('button,a,[role=tab],[role=radio]')].filter(vis).find((e) => ['기록 날짜순', '올린 순'].includes((e.textContent || '').replace(/\s+/g, ' ').trim()));
   const after = (e) => !toggle || !!(toggle.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
-  const ids = [...main.querySelectorAll('img')].filter(vis).filter(after).map((i) => (/\/api\/assets\/([^/]+)\/thumbnail/.exec(i.currentSrc || i.src || '') || [])[1]).filter(Boolean);
-  const order = [...new Set(ids)];
-  const separators = [...main.querySelectorAll('*')].filter(vis).filter(after).map(own).filter((t) => /^(\d{4}년\s*)?\d{1,2}월$/.test(t));
-  const pressed = [...document.querySelectorAll('[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"]')].filter(vis)
+  // 순서는 화면에서 읽는 순서(위→아래, 같은 줄은 왼쪽→오른쪽)로 본다. 그리드는 칸을 열에 나눠 넣어(벽돌식) 문서 순서가 열 순서다
+  // (0.13.0 실행에서 확인). 합성 사진은 모두 같은 크기라 줄이 맞아 읽는 순서 = 넣은 순서다.
+  const imgs = [...main.querySelectorAll('img')].filter(vis).filter(after)
+    .map((i) => ({ id: (/\/api\/assets\/([^/]+)\/thumbnail/.exec(i.currentSrc || i.src || '') || [])[1], r: i.getBoundingClientRect() })).filter((x) => x.id)
+    .sort((a, b) => (Math.abs(a.r.top - b.r.top) > 4 ? a.r.top - b.r.top : a.r.left - b.r.left));
+  const order = [...new Set(imgs.map((x) => x.id))];
+  // 월 구분선: 짧은 글자가 "YYYY년 M월"로 시작하는 것(올린 순은 "2026년 11월에 올림" 꼴). 달을 "YYYY-M"으로 돌려준다.
+  const separators = [...main.querySelectorAll('*')].filter(vis).filter(after).map(own)
+    .map((t) => (t.length <= 20 ? /^(\d{4})년\s*(\d{1,2})월(?:$|\s|에)/.exec(t) : null)).filter(Boolean).map((m) => `${Number(m[1])}-${Number(m[2])}`);
+  const pressed = [...document.querySelectorAll('[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],[aria-current="true"],[aria-current="page"]')].filter(vis)
     .map((e) => (e.textContent || '').replace(/\s+/g, ' ').trim());
   return { order, separators, pressed, hash: location.hash };
 }
@@ -359,7 +371,7 @@ try {
   const apiOrder = async (q) => (await api('GET', `/api/assets?limit=100${q}`)).body.items.map((a) => a.id);
   const sortButton = (label) => cdp.eval(`(()=>{const b=[...document.querySelectorAll('button,[role=tab],[role=radio],a')].find(e=>(e.textContent||'').replace(/\\s+/g,' ').trim()===${JSON.stringify(label)}&&e.getBoundingClientRect().width>0&&!e.closest('[inert]'));if(!b)throw new Error('정렬 단추 ${label} 없음');b.click();return true})()`);
   const grid = (label, ready) => until(async () => { const g = await cdp.call(gridState); return g.order.length >= PHOTOS.length && (!ready || ready(g)) ? g : null; }, label);
-  const P_LABELS = [`${P.y}년 ${P.m}월`, `${P.m}월`], NOW_LABELS = [`${TY}년 ${TM}월`, `${TM}월`];
+  const P_KEY = `${P.y}-${P.m}`, NOW_KEY = `${TY}-${TM}`;
   let uploadHash = null;
   for (const w of [390, 360]) {
     await check(`${w}px 캡처 탭: '기록 날짜순 | 올린 순'(기본 기록 날짜순), 각 정렬이 API 정렬과 같고 월 구분선은 그 기준, 넘침 없음`, async () => {
@@ -371,13 +383,14 @@ try {
       assert(record.pressed.includes('기록 날짜순') && !record.pressed.includes('올린 순'), `기본 정렬이 기록 날짜순이 아님: ${JSON.stringify(record.pressed)}`);
       const recordApi = (await apiOrder('')).filter((id) => record.order.includes(id));
       assert.deepEqual(record.order.filter((id) => recordApi.includes(id)), recordApi, '기록 날짜순 그리드가 GET /api/assets 정렬과 다름');
-      assert(record.separators.some((s) => P_LABELS.includes(s)), `기록 날짜순 구분선에 지난달이 없음: ${JSON.stringify(record.separators)}`);
+      assert(record.separators.includes(P_KEY), `기록 날짜순 구분선에 지난달(${P_KEY})이 없음: ${JSON.stringify(record.separators)}`);
+      assert(!record.separators.includes(NOW_KEY), `기록 날짜순인데 올린 달(${NOW_KEY}) 구분선이 있음: ${JSON.stringify(record.separators)}`);
       const before = record.hash;
       await sortButton('올린 순');
       const up = await grid('올린 순 그리드가 보이지 않음', (g) => g.pressed.includes('올린 순'));
       const uploadApi = (await apiOrder('&date_basis=upload')).filter((id) => up.order.includes(id));
       assert.deepEqual(up.order.filter((id) => uploadApi.includes(id)), uploadApi, '올린 순 그리드가 GET /api/assets?date_basis=upload 정렬과 다름');
-      assert.deepEqual([...new Set(up.separators)].filter((s) => !NOW_LABELS.includes(s)), [], `올린 순 구분선이 올린 달(${TY}-${TM}) 하나가 아님: ${JSON.stringify(up.separators)}`);
+      assert.deepEqual([...new Set(up.separators)], [NOW_KEY], `올린 순 구분선이 올린 달(${NOW_KEY}) 하나가 아님: ${JSON.stringify(up.separators)}`);
       assert(up.hash !== before, `고른 정렬이 주소에 반영되지 않음(${up.hash})`);
       uploadHash = up.hash;
       assert((await overflow()) <= 0, `${w}px 캡처 탭 가로 넘침`);

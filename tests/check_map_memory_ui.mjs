@@ -1,15 +1,16 @@
-// 종목 지도 설정 기억 UI 점검(Claude 검증, 준비만 — 총괄 UI 슬롯에서 돈다). 기준: 계약 '종목 지도' 절 '설정 기억' 줄(main cc4e3ca, 0.13.0)
-//   "지도에서 마지막으로 고른 기간·크기 기준·색 기준·범위를 이 기기의 브라우저 저장소(localStorage)에 기억한다. 서버에는 저장하지 않는다.
-//    주소에 이 값이 없이 지도를 열면(하단 탭·홈·다른 화면에서 들어올 때) 기억한 값으로 연다. 주소에 값이 있으면 주소가 우선하고, 그 값을 새로 기억한다.
-//    모르는 값·깨진 기억은 버리고 기본값으로 연다. 저장소를 못 쓰면 기억 없이 지금처럼 동작한다. 종목 화면의 지도/목록 전환도 같은 방식으로 기억한다."
-//   기본값: 지도(종목 둘 이상), 기간 누적(F14), 크기 보유 원가, 색 실현 수익률, 범위는 전체(확인된 것만 꺼짐).
-// 구현 내부(클래스·저장소 키 이름·주소 쿼리 이름)를 보지 않는다. 단추는 계약의 이름 글자와 aria-pressed/selected/checked·선택된 option으로 읽는다.
-//   주소 쿼리 이름은 계약에 없다(F14의 period=3m만). 그래서 "주소 우선"은 앱이 설정을 고른 뒤 스스로 만든 주소를 다시 열어 본다.
-//   앱이 주소에 값을 쓰지 않으면 그 점검은 '확인 불가'로 남긴다(계약 질문).
-//   "깨진 기억"은 설정을 고르기 전후 localStorage를 비교해 바뀐 키만 망가뜨린다(키 이름을 미리 알 필요 없음).
+// 종목 지도 설정 기억 UI 점검(Claude 검증). 기준: 계약 '종목 지도' 절 530·531행(main 4b72a1b, 0.13.0)
+//   530 "지도에서 마지막으로 고른 기간·크기 기준·색 기준·범위를 이 기기의 브라우저 저장소(localStorage)에 기억한다. 서버에는 저장하지 않는다.
+//        주소에 이 값이 없이 지도를 열면(하단 탭·홈·다른 화면에서 들어올 때) 기억한 값으로 연다. 주소에 값이 있으면 주소가 우선하고, 그 값을 새로 기억한다.
+//        모르는 값·깨진 기억은 버리고 기본값으로 연다. 저장소를 못 쓰면 기억 없이 지금처럼 동작한다. 종목 화면의 지도/목록 전환도 같은 방식으로 기억한다."
+//   531 "#/instruments?view=map|list&period=today|month|year|all&size=cost|buy|trades&color=rate|pnl&scope=all|confirmed. 칩을 바꾸면 기본값까지
+//        모든 값을 주소에 싣는다. 범위(scope)는 지도에 칩이 없고 다른 화면의 링크로 정해지며, confirmed이면 지도 위에 '확인된 거래만 · 전체 거래로 보기'.
+//        모르는 값(예: period=3m)은 그 칸이 주소에 없는 것으로 보고 기억한 값, 기억도 없으면 기본값. 로그아웃해도 지도·정렬 기억은 지우지 않는다."
+//   기본값: 지도(종목 둘 이상), 기간 누적(F14), 크기 보유 원가, 색 실현 수익률, 범위 all.
+// 구현 내부(클래스·저장소 키 이름)를 보지 않는다. 칩은 계약 이름 글자와 aria-pressed/selected/checked·선택된 option으로 읽는다.
+//   "깨진 기억"은 칩을 고르기 전후 localStorage를 비교해 바뀐 키만 망가뜨린다(키 이름을 미리 알 필요 없음).
 // 실행: node tests/check_map_memory_ui.mjs  (MOA_TEST_ROOT=후보, MOA_TEST_PYTHON=python, MOA_MAP_UI_PORT 기본 8774, 8771~8779만)
 //   tests/trade_side_server.py(바이트코드 안 남김)로 임시 MOA_DATA_DIR 서버, 헤드리스 Edge. 결과는 TEMP moa-mapmem-results-*.
-// 합성 자료: 계정 1, 직접 입력 거래 2건(종목 2), 가짜 인식기로 만든 자동 인식 매수 1건(확인 전 → 범위 전환이 나오게).
+// 합성 자료: 계정 1, 직접 입력 거래 2건(종목 2), 가짜 인식기로 만든 자동 인식 매수 1건(확인 전 — scope=confirmed와 all이 달라지게).
 //   모든 거래의 수량·단가·금액·실현손익은 null(화면에 금융 수치 없음).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -34,9 +35,13 @@ assert(existsSync(python) && existsSync(LAUNCHER), 'Python(MOA_TEST_PYTHON)과 t
 assert(edgePath && typeof WebSocket === 'function', 'Edge와 Node 내장 WebSocket이 필요합니다.');
 
 const GROUPS = { view: ['지도', '목록'], period: ['오늘', '이번 달', '올해', '누적'], size: ['보유 원가', '매수 금액', '거래 수'], color: ['실현 수익률', '실현손익'] };
+// 계약 531행의 칩 이름 ↔ 주소 값
+const TOKENS = { view: { 지도: 'map', 목록: 'list' }, period: { 오늘: 'today', '이번 달': 'month', 올해: 'year', 누적: 'all' },
+  size: { '보유 원가': 'cost', '매수 금액': 'buy', '거래 수': 'trades' }, color: { '실현 수익률': 'rate', 실현손익: 'pnl' } };
 const DEFAULTS = { view: '지도', period: '누적', size: '보유 원가', color: '실현 수익률', scope: false };
-const A = { period: '이번 달', size: '거래 수', color: '실현손익', scope: true };
-const B = { period: '올해', size: '매수 금액', color: '실현 수익률', scope: false };
+const A = { period: '이번 달', size: '거래 수', color: '실현손익' };
+const B = { period: '올해', size: '매수 금액', color: '실현 수익률' };
+const query = (s, scope = 'all') => `view=${TOKENS.view[s.view || '지도']}&period=${TOKENS.period[s.period]}&size=${TOKENS.size[s.size]}&color=${TOKENS.color[s.color]}&scope=${scope}`;
 const tag = randomBytes(2).toString('hex');
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
 const AUTO_NAME = `합성종목바${tag}`;
@@ -46,8 +51,8 @@ const OCR_TEXT = ['체결 내역', AUTO_NAME, '체결일 일평균체결단가 �
 const dataDir = mkdtempSync(join(tmpdir(), 'moa-mapmem-data-'));
 const profile = mkdtempSync(join(tmpdir(), 'moa-mapmem-edge-'));
 const output = mkdtempSync(join(tmpdir(), 'moa-mapmem-results-'));
-const report = { spec: "계약 '종목 지도' 설정 기억(main cc4e3ca)", base: BASE, root: ROOT, checks: [], console: [], foreign_console: [], external: [],
-  requests: [], notes: [], output };
+const report = { spec: "계약 '종목 지도' 530·531행(main 4b72a1b)", base: BASE, root: ROOT, checks: [], console: [], foreign_console: [], external: [],
+  requests: [], dialogs: [], notes: [], output };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(action, message, timeout = 10000) {
   const end = performance.now() + timeout;
@@ -95,15 +100,11 @@ class CDP {
   call(fn, ...args) { return this.eval(`(${fn.toString()})(${args.map((a) => JSON.stringify(a ?? null)).join(',')})`); }
 }
 
-class Unverifiable extends Error {}
 let server, edge, cdp, serverExited = false, edgeExited = false, phase = 'setup';
 async function snap(name) { try { const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(output, `${name}.png`), Buffer.from(data, 'base64')); } catch { /* 무시 */ } }
 async function check(name, fn) {
   try { await fn(); report.checks.push({ name, result: '통과' }); }
-  catch (e) {
-    if (e instanceof Unverifiable) { report.checks.push({ name, result: '확인 불가', reason: e.message }); return; }
-    report.checks.push({ name, result: '실패', reason: e.message }); await snap(`fail-${report.checks.length}`);
-  }
+  catch (e) { report.checks.push({ name, result: '실패', reason: e.message }); await snap(`fail-${report.checks.length}`); }
 }
 async function settle() {
   await cdp.eval('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
@@ -123,33 +124,36 @@ async function reload() {
   await pause(600); await settle();
 }
 const api = (method, path, body) => cdp.eval(`fetch(${JSON.stringify(path)},{method:${JSON.stringify(method)},headers:{'Content-Type':'application/json'}${body ? `,body:${JSON.stringify(JSON.stringify(body))}` : ''}}).then(async r=>({status:r.status,body:await r.json().catch(()=>null)}))`);
+const hashQuery = (h) => Object.fromEntries(new URLSearchParams((h.split('?')[1] || '')));
 
 // ---- 페이지 안 함수(공개 DOM만) ----
-// 보이는 main 안에서 계약 이름 글자와 정확히 같은 단추(또는 option·label·checkbox)를 찾아, 무리마다 빠진 이름과 켜진 이름을 돌려준다.
+// 보이는 main 안에서 계약 이름 글자와 정확히 같은 칩(button·tab·radio·option·label·checkbox)을 찾아 무리마다 빠진 이름과 켜진 이름을 돌려준다.
+// 범위: 지도 위 '확인된 거래만' 글자와 '전체 거래로 보기' 링크(계약 531행).
 function mapControls(GROUPS) {
   const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && !e.closest('[inert],[hidden]'); };
   const txt = (e) => (e.getAttribute('aria-label') || e.textContent || '').replace(/\s+/g, ' ').trim();
   const main = [...document.querySelectorAll('main')].find(vis) || document.body;
   const on = (e) => { if (e.tagName === 'OPTION') return e.selected; if (e.tagName === 'LABEL') return !!e.control?.checked; if (e.tagName === 'INPUT') return e.checked;
-    return ['aria-pressed', 'aria-selected', 'aria-checked'].some((a) => e.getAttribute(a) === 'true'); };
+    return ['aria-pressed', 'aria-selected', 'aria-checked'].some((a) => e.getAttribute(a) === 'true') || ['true', 'page'].includes(e.getAttribute('aria-current')); };
   const shown = (e) => (e.tagName === 'OPTION' ? vis(e.closest('select')) : vis(e));
-  const cands = [...main.querySelectorAll('button,[role=tab],[role=radio],[role=switch],[role=checkbox],option,label,input[type=checkbox],input[type=radio]')].filter(shown);
+  // 지도/목록은 링크(aria-current), 기간·크기·색은 select의 option일 수 있다(0.13.0 실행에서 확인).
+  const cands = [...main.querySelectorAll('button,a,[role=link],[role=tab],[role=radio],[role=switch],[role=checkbox],option,label,input[type=checkbox],input[type=radio]')].filter(shown);
   const out = {};
   for (const [g, labels] of Object.entries(GROUPS)) {
     const found = labels.map((l) => ({ l, els: cands.filter((e) => txt(e) === l) }));
     out[g] = { missing: found.filter((f) => !f.els.length).map((f) => f.l), on: found.filter((f) => f.els.some(on)).map((f) => f.l) };
   }
-  const sc = cands.filter((e) => /확인된 것만/.test(txt(e)));
-  out.scope = { found: sc.length > 0, on: sc.some(on), text: [...new Set(sc.map(txt))].slice(0, 3) };
+  const allLink = [...main.querySelectorAll('a,button,[role=link],[role=button]')].filter(vis).find((e) => txt(e).includes('전체 거래로 보기'));
+  out.scope = { banner: (main.innerText || '').includes('확인된 거래만'), allLink: !!allLink };
   return out;
 }
-function chooseControl(label, isScope) {
+function chooseControl(label) {
   const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && !e.closest('[inert],[hidden]'); };
   const txt = (e) => (e.getAttribute('aria-label') || e.textContent || '').replace(/\s+/g, ' ').trim();
   const main = [...document.querySelectorAll('main')].find(vis) || document.body;
-  const cands = [...main.querySelectorAll('button,[role=tab],[role=radio],[role=switch],[role=checkbox],option,label,input[type=checkbox],input[type=radio]')]
+  const cands = [...main.querySelectorAll('button,[role=tab],[role=radio],[role=switch],[role=checkbox],option,label,input[type=checkbox],input[type=radio],a,[role=link]')]
     .filter((e) => (e.tagName === 'OPTION' ? vis(e.closest('select')) : vis(e)));
-  const e = cands.find((x) => (isScope ? /확인된 것만/.test(txt(x)) : txt(x) === label));
+  const e = cands.find((x) => txt(x) === label) || cands.find((x) => ['A', 'BUTTON'].includes(x.tagName) && txt(x).includes(label));
   if (!e) throw new Error(`단추 없음: ${label}`);
   if (e.tagName === 'OPTION') { const s = e.closest('select'); s.value = e.value; s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true })); return 'option'; }
   e.scrollIntoView({ block: 'center' }); e.click(); return e.tagName.toLowerCase();
@@ -157,23 +161,18 @@ function chooseControl(label, isScope) {
 function storageSnapshot() { try { return Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)])); } catch (e) { return { __error: String(e) }; } }
 
 async function state(label) {
-  const c = await until(async () => { const v = await cdp.call(mapControls, GROUPS); return Object.values(GROUPS).length && v.view.missing.length === 0 && v.period.missing.length === 0 ? v : null; },
-    `${label}: 종목 화면의 지도/목록·기간 단추가 보이지 않음`);
-  // 지도 보기에서만 크기·색 단추가 보일 수 있다(목록 보기는 표).
+  // 지도/목록 전환만 늘 있다. 기간·크기·색 칩은 지도 보기에만 있다(목록 보기는 종목 목록, 0.13.0 실행에서 확인). 지도 보기면 기간 칩이 그려질 때까지 기다린다.
+  const c = await until(async () => { const v = await cdp.call(mapControls, GROUPS); return v.view.missing.length === 0 && (!v.view.on.includes('지도') || v.period.missing.length === 0) ? v : null; },
+    `${label}: 종목 화면의 지도/목록 전환(지도면 기간 칩까지)이 보이지 않음`);
   const one = (g) => (c[g].on.length === 1 ? c[g].on[0] : c[g].missing.length === GROUPS[g].length ? null : `?${JSON.stringify(c[g].on)}`);
-  return { view: one('view'), period: one('period'), size: one('size'), color: one('color'), scope: c.scope.found ? c.scope.on : null, raw: c };
+  return { view: one('view'), period: one('period'), size: one('size'), color: one('color'), scope: c.scope.banner, allLink: c.scope.allLink, raw: c };
 }
 function same(s, want, label) {
   const got = Object.fromEntries(Object.keys(want).map((k) => [k, s[k]]));
   assert.deepEqual(got, want, `${label}: 설정이 다름 ${JSON.stringify(s.raw)}`);
 }
 async function choose(settings) {
-  for (const k of ['period', 'size', 'color']) if (settings[k]) { await cdp.call(chooseControl, settings[k], false); await settle(); }
-  if (settings.scope !== undefined) {
-    const s = await state('범위 고르기 전');
-    assert(s.scope !== null, '범위(확인된 것만) 전환이 지도에 없음 — 확인 전 자동 인식 거래가 있는데도');
-    if (s.scope !== settings.scope) { await cdp.call(chooseControl, '확인된 것만', true); await settle(); }
-  }
+  for (const k of ['view', 'period', 'size', 'color']) if (settings[k]) { await cdp.call(chooseControl, settings[k]); await settle(); }
 }
 async function viaTab() {
   await cdp.eval(`location.hash='#/home'`); await pause(800); await settle();
@@ -184,6 +183,7 @@ async function viaTab() {
   return cdp.eval('location.hash');
 }
 
+let account;
 try {
   assert(!(await portOpen()), `포트 ${PORT}가 이미 쓰이고 있습니다.`);
   const env = { ...process.env, MOA_TEST_ROOT: ROOT, MOA_DATA_DIR: dataDir, MOA_UI_PORT: String(PORT), MOA_UI_OCR_TEXT: OCR_TEXT, MOA_OCR: 'off', PYTHONDONTWRITEBYTECODE: '1' };
@@ -203,6 +203,8 @@ try {
   await cdp.send('Network.setBypassServiceWorker', { bypass: true });
   await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Seoul' });
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  // 로그아웃 확인 창이 뜨면 받아들이고 남긴다(창이 떠 있으면 다음 명령이 막힌다).
+  cdp.on('Page.javascriptDialogOpening', ({ message, type }) => { report.dialogs.push(`${type}: ${message.slice(0, 80)}`); cdp.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {}); });
   await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
   cdp.on('Fetch.requestPaused', ({ requestId, request }) => {
     if (!request.url.startsWith(BASE) && !/^(data|blob):/.test(request.url)) {
@@ -210,7 +212,7 @@ try {
     }
     cdp.send('Fetch.continueRequest', { requestId }).catch(() => {});
   });
-  // 지도 단계의 서버 요청을 모두 남긴다(설정을 서버로 보내는지 보려고).
+  // 지도 단계의 서버 요청을 모두 남긴다(설정을 서버로 보내는지 보려고). 로그아웃·로그인 단계('auth')는 따로 둔다.
   cdp.on('Network.requestWillBeSent', ({ request }) => {
     if (phase === 'map' && request.url.startsWith(`${BASE}/api/`)) report.requests.push({ method: request.method, url: request.url.slice(BASE.length), body: (request.postData || '').slice(0, 200) });
   });
@@ -226,13 +228,16 @@ try {
       report.foreign_console.push({ text: entry.text.slice(0, 120), url, source_head: head });
       return;
     }
+    // 로그아웃 뒤 첫 화면의 인증 확인 401은 앱 오류가 아니다(auth 단계에서만 따로 남김).
+    if (phase === 'auth' && /401/.test(entry.text)) { report.notes.push(`auth 단계 기록: ${entry.text.slice(0, 120)}`); return; }
     report.console.push(`로그(${entry.source}): ${entry.text.slice(0, 160)} ${url}`);
   });
 
   // ---- 합성 자료 ----
   await cdp.send('Page.navigate', { url: `${BASE}/` });
   await until(() => cdp.eval(`document.readyState==='complete'`), '첫 페이지 로드 실패');
-  assert.equal((await api('POST', '/api/auth/setup', { username: `mapmem-${tag}`, password: randomBytes(12).toString('hex') })).status, 200, '합성 계정 실패');
+  account = { username: `mapmem-${tag}`, password: randomBytes(12).toString('hex') };
+  assert.equal((await api('POST', '/api/auth/setup', account)).status, 200, '합성 계정 실패');
   for (const [n, side] of [['사', 'buy'], ['아', 'sell']]) {
     const r = await api('POST', '/api/trades', { date: today, instrument: `합성종목${n}${tag}`, side, quantity: null, price: null, amount: null, realized_pnl: null, asset_id: null, note: '' });
     assert.equal(r.status, 200, `합성 거래 실패 ${JSON.stringify(r).slice(0, 160)}`);
@@ -245,63 +250,115 @@ try {
     '가짜 인식기로 자동 인식 거래가 만들어지지 않음', 10000);
   const patched = await api('PATCH', `/api/trades/${made[0].id}`, { date: today, instrument: AUTO_NAME, quantity: null, price: null, amount: null, realized_pnl: null });
   assert.equal(patched.status, 200, '자동 거래 수치 지우기 실패');
-  assert.equal(patched.body.source, 'auto', '시험 전제: source auto');
+  assert.deepEqual([patched.body.source, patched.body.status], ['auto', 'needs_review'], '시험 전제: source auto·확인 전');
   report.seed = { trades: '직접 입력 2(종목 2) + 자동 인식 1(확인 전)', numbers: '모든 수치 null' };
   await cdp.send('Page.navigate', { url: 'about:blank' });
   await cdp.send('Storage.clearDataForOrigin', { origin: BASE, storageTypes: 'local_storage' });
   phase = 'map';
 
-  let changedKeys = [], hashA = null;
-  await check('기억 없이 처음 열면 기본값: 지도·누적·보유 원가·실현 수익률·범위 전체', async () => {
+  let changedKeys = [];
+  await check('기억 없이 처음 열면 기본값: 지도·누적·보유 원가·실현 수익률·범위 전체(확인된 거래만 표시 없음)', async () => {
     await open('#/instruments');
     same(await state('처음'), DEFAULTS, '처음');
     await snap('defaults');
   });
-  await check('설정(이번 달·거래 수·실현손익·확인된 것만)을 바꾸고 홈을 거쳐 하단 탭으로 다시 들어오면 그 설정', async () => {
+  await check('칩(이번 달·거래 수·실현손익)을 바꾸면 주소에 기본값까지 다섯 값, 홈을 거쳐 하단 탭으로 다시 들어오면 그 설정', async () => {
     const before = await cdp.call(storageSnapshot);
     await choose(A);
-    hashA = await cdp.eval('location.hash');
-    same(await state('고른 직후'), { view: '지도', ...A }, '고른 직후');
+    same(await state('고른 직후'), { view: '지도', ...A, scope: false }, '고른 직후');
+    const h = await cdp.eval('location.hash');
+    report.notes.push(`칩을 고른 뒤 주소: ${h}`);
+    assert.deepEqual(hashQuery(h), hashQuery(`?${query(A)}`), `주소 쿼리가 계약 531행과 다름(칩을 바꾸면 기본값까지 모든 값) — ${h}`);
     const after = await cdp.call(storageSnapshot);
     changedKeys = Object.keys(after).filter((k) => after[k] !== before[k]);
-    report.notes.push(`고른 뒤 주소: ${hashA}`, `설정으로 바뀐 localStorage 키 수: ${changedKeys.length}`);
+    report.notes.push(`칩으로 바뀐 localStorage 키 수: ${changedKeys.length}`);
     const back = await viaTab();
     report.notes.push(`하단 탭으로 연 주소: ${back}`);
-    same(await state('하단 탭으로 다시'), { view: '지도', ...A }, '하단 탭으로 다시');
+    same(await state('하단 탭으로 다시'), { view: '지도', ...A, scope: false }, '하단 탭으로 다시');
     await snap('remembered-tab');
   });
-  await check('새로 고침 뒤에도 유지(지금 주소 그대로 새로 고침, 값 없는 #/instruments를 새로 열기 둘 다)', async () => {
+  await check('새로 고침 뒤에도 유지(지금 주소 그대로, 값 없는 #/instruments 새로 열기 둘 다)', async () => {
     await reload();
     same(await state('새로 고침'), { view: '지도', ...A }, '새로 고침');
     await open('#/instruments');
     same(await state('값 없는 주소로 새로 열기'), { view: '지도', ...A }, '값 없는 주소로 새로 열기');
   });
-  await check('지도/목록 전환도 기억: 목록을 고르면 홈을 거쳐 탭으로 와도, 새로 열어도 목록', async () => {
-    await cdp.call(chooseControl, '목록', false); await settle();
+  await check('지도/목록 전환도 기억: 목록을 고르면 주소 view=list, 홈을 거쳐 탭으로 와도·새로 열어도 목록', async () => {
+    await choose({ view: '목록' });
     assert.equal((await state('목록 고른 직후')).view, '목록');
+    assert.equal(hashQuery(await cdp.eval('location.hash')).view, 'list', '목록을 골라도 주소 view=list가 아님');
     await viaTab();
     assert.equal((await state('하단 탭으로 다시')).view, '목록', '하단 탭으로 다시 들어오면 목록이 아님');
     await open('#/instruments');
     assert.equal((await state('새로 열기')).view, '목록', '새로 열면 목록이 아님');
-    await cdp.call(chooseControl, '지도', false); await settle();
+    await choose({ view: '지도' });
     assert.equal((await state('지도로 되돌림')).view, '지도');
   });
-  await check('주소에 값이 있으면 주소가 우선하고 그 값을 새로 기억(앱이 만든 주소를 다시 열기)', async () => {
-    if (!hashA || !hashA.includes('?')) throw new Unverifiable(`설정을 고른 뒤에도 주소에 값이 없음(${hashA}) — 계약에 주소 쿼리 이름이 없어 주소 우선을 시험할 주소를 만들 수 없음`);
+  await check('주소 우선: B를 기억한 상태에서 A 값의 주소를 열면 A, 그 뒤 값 없이 들어와도 A(새로 기억)', async () => {
     await open('#/instruments');
     await choose(B);
     same(await state('B로 바꿈'), { view: '지도', ...B }, 'B로 바꿈');
-    await open(hashA);
-    same(await state('A 주소로 열기'), { view: '지도', ...A }, 'A 주소로 열기(주소 우선)');
+    await open(`#/instruments?${query(A)}`);
+    same(await state('A 주소로 열기'), { view: '지도', ...A, scope: false }, 'A 주소로 열기(주소 우선)');
     await viaTab();
-    same(await state('주소 값을 새로 기억'), { view: '지도', ...A }, '주소로 연 값을 새로 기억(하단 탭)');
+    same(await state('주소 값을 새로 기억'), { view: '지도', ...A, scope: false }, '주소로 연 값을 새로 기억(하단 탭)');
   });
-  await check('모르는 기간 값(period=3m, F14)은 누적으로 연다', async () => {
+  await check('일부 값만 있는 주소: period=year만 주소에서, 나머지는 기억(A), 그 기간도 새로 기억', async () => {
+    await open('#/instruments?period=year');
+    same(await state('period=year'), { view: '지도', period: '올해', size: A.size, color: A.color }, 'period=year만 있는 주소');
+    await viaTab();
+    assert.equal((await state('하단 탭으로 다시')).period, '올해', '주소로 연 기간(올해)을 새로 기억하지 않음');
+  });
+  await check('모르는 값(period=3m·size=zzz)은 기억한 값, 아는 값(color=rate)은 주소', async () => {
+    await open('#/instruments?period=3m&size=zzz&color=rate');
+    same(await state('모르는 값'), { period: '올해', size: A.size, color: '실현 수익률' }, '모르는 값은 기억(올해·거래 수), 아는 값은 주소(실현 수익률)');
+  });
+  await check('범위: scope=confirmed 링크면 지도 위 확인된 거래만·전체 거래로 보기, 지도 조회도 scope=confirmed, 값 없이 들어와도 기억, 전체 거래로 보기를 누르면 all', async () => {
+    const mark = report.requests.length;
+    await open('#/instruments?scope=confirmed');
+    const s = await state('scope=confirmed');
+    assert(s.scope && s.allLink, `scope=confirmed인데 '확인된 거래만 · 전체 거래로 보기'가 없음 ${JSON.stringify(s.raw.scope)}`);
+    const reqs = report.requests.slice(mark).filter((r) => r.url.startsWith('/api/instruments/map'));
+    assert(reqs.length && reqs.every((r) => new URL(r.url, BASE).searchParams.get('scope') === 'confirmed'), `지도 조회가 scope=confirmed가 아님 ${JSON.stringify(reqs)}`);
+    await snap('scope-confirmed');
+    await viaTab();
+    assert((await state('하단 탭으로 다시')).scope, '값 없이 들어오면 범위(confirmed)를 기억하지 않음');
+    await cdp.call(chooseControl, '전체 거래로 보기'); await settle();
+    const after = await state('전체 거래로 보기 누름');
+    assert(!after.scope, "'전체 거래로 보기'를 눌러도 확인된 거래만 표시가 남음");
+    assert.notEqual(hashQuery(await cdp.eval('location.hash')).scope, 'confirmed', '전체 거래로 보기 뒤 주소가 아직 scope=confirmed');
+    await viaTab();
+    assert(!(await state('하단 탭으로 다시')).scope, '전체로 바꾼 범위를 기억하지 않음');
+  });
+  await check('기억이 없으면 모르는 값(period=3m)은 기본값(누적)', async () => {
+    await cdp.send('Page.navigate', { url: 'about:blank' });
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE, storageTypes: 'local_storage' });
     await open('#/instruments?period=3m');
-    assert.equal((await state('period=3m')).period, '누적', 'period=3m이 누적이 아님');
+    same(await state('기억 없음 period=3m'), DEFAULTS, '기억 없음 period=3m');
   });
-  await check('깨진 기억(설정으로 바뀐 저장소 값을 망가뜨림)은 버리고 기본값, 예외 없음', async () => {
-    if (!changedKeys.length) throw new Error('설정을 바꿔도 localStorage가 바뀌지 않음 — 이 기기 저장소에 기억하지 않음');
+  await check('화면에서 로그아웃하고 다시 로그인해도 지도·캡처 정렬 기억은 남음', async () => {
+    await open('#/instruments');
+    await choose(A);
+    await open('#/captures');
+    await cdp.call(chooseControl, '올린 순'); await settle();
+    assert(await cdp.eval(`[...document.querySelectorAll('[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],[aria-current="true"],[aria-current="page"]')].some(e=>e.textContent.replace(/\\s+/g,' ').trim()==='올린 순')`), '캡처 탭에서 올린 순을 고르지 못함');
+    phase = 'auth';
+    try {
+      await open('#/settings');
+      await cdp.call(chooseControl, '로그아웃'); await settle();
+      await until(async () => (await cdp.eval(`fetch('/api/auth/status').then(r=>r.json())`))?.authenticated === false, '화면에서 로그아웃되지 않음');
+      report.notes.push(`로그아웃 확인 창: ${JSON.stringify(report.dialogs)}`);
+      const login = await api('POST', '/api/auth/login', account);
+      assert.equal(login.status, 200, '다시 로그인 실패');
+    } finally { phase = 'map'; }
+    await open('#/instruments');
+    same(await state('로그아웃 뒤'), { view: '지도', ...A }, '로그아웃 뒤 지도 기억');
+    await open('#/captures');
+    assert(await until(() => cdp.eval(`[...document.querySelectorAll('[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],[aria-current="true"],[aria-current="page"]')].some(e=>e.textContent.replace(/\\s+/g,' ').trim()==='올린 순')`), '로그아웃 뒤 캡처 정렬이 올린 순이 아님').catch(() => false),
+      '로그아웃 뒤 캡처 정렬 기억(올린 순)이 지워짐');
+  });
+  await check('깨진 기억(칩으로 바뀐 저장소 값을 망가뜨림)은 버리고 기본값, 예외 없음', async () => {
+    if (!changedKeys.length) throw new Error('칩을 바꿔도 localStorage가 바뀌지 않음 — 이 기기 저장소에 기억하지 않음');
     for (const broken of ['{"broken', 'zz-모르는-값']) {
       await open('#/home');
       await cdp.eval(`(()=>{for(const k of ${JSON.stringify(changedKeys)})localStorage.setItem(k,${JSON.stringify(broken)});return true})()`);
@@ -311,7 +368,7 @@ try {
       assert.deepEqual(report.console.slice(errors), [], `깨진 기억(${broken})에서 콘솔 오류·예외`);
     }
   });
-  await check('저장소를 못 쓰면(예외) 기본값으로 열리고 설정을 바꿀 수 있다, 예외 없음', async () => {
+  await check('저장소를 못 쓰면(예외) 기본값으로 열리고 칩을 바꿀 수 있다, 예외 없음', async () => {
     const { identifier } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source:
       `(()=>{const bad=()=>{throw new DOMException('시험: 저장소 막힘','SecurityError')};try{for(const k of ['getItem','setItem','removeItem','key','clear'])Storage.prototype[k]=bad;}catch(e){}
         try{Object.defineProperty(window,'localStorage',{get:bad,configurable:true});}catch(e){}})();` });
@@ -332,7 +389,7 @@ try {
     const keys = (u) => [...new URL(u, BASE).searchParams.keys()];
     const mapBad = report.requests.filter((r) => r.url.startsWith('/api/instruments/map')).filter((r) => keys(r.url).some((k) => !['from', 'to', 'scope'].includes(k)));
     assert.deepEqual(mapBad, [], '지도 조회에 from·to·scope 밖의 쿼리');
-    const named = report.requests.filter((r) => keys(r.url).some((k) => /size|color|colour|view|metric|basis|setting|pref/i.test(k)));
+    const named = report.requests.filter((r) => keys(r.url).some((k) => /^(size|color|colour|view|metric|setting|pref)/i.test(k)));
     assert.deepEqual(named, [], '설정 이름으로 보이는 쿼리를 서버로 보냄');
     assert(report.requests.some((r) => r.url.startsWith('/api/instruments/map')), '판정 전제: 지도 조회 요청이 기록되지 않음');
     report.notes.push(`지도 단계 /api 요청 ${report.requests.length}건, 경로: ${[...new Set(report.requests.map((r) => r.url.split('?')[0]))].join(' ')}`);
@@ -350,11 +407,10 @@ try {
   for (let i = 0; i < 30 && (await portOpen()); i++) await pause(200);
   report.server_stopped = !(await portOpen());
   for (const dir of [profile, dataDir]) { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { report.notes.push(`정리 필요: ${dir}`); } }
-  const failed = report.checks.filter((c) => c.result === '실패').length;
-  const unknown = report.checks.filter((c) => c.result === '확인 불가').length;
-  report.summary = `${report.checks.length - failed - unknown}개 통과, ${failed}개 실패, ${unknown}개 확인 불가`;
+  const failed = report.checks.filter((c) => c.result !== '통과').length;
+  report.summary = `${report.checks.length - failed}개 통과, ${failed}개 실패`;
   writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ summary: report.summary, output, checks: report.checks, external: report.external, console: report.console,
-    foreign_console: report.foreign_console.length, notes: report.notes }, null, 2));
+    foreign_console: report.foreign_console.length, dialogs: report.dialogs, notes: report.notes }, null, 2));
   if (failed || !report.server_stopped) process.exitCode = 1;
 }
