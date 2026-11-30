@@ -2825,10 +2825,13 @@ details[open] > .filters-summary::after {
   cursor: pointer;
 }
 
+/* 날짜 숫자는 한 덩어리다. 본문의 overflow-wrap:anywhere를 물려받으면 칸이 좁을 때 '30'이 '3'/'0'으로 갈라진다(앱 제보 2). */
 .cal-num {
   font-size: var(--fs-sm);
   font-weight: 400;
   line-height: 18px;
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 .cal-line {
@@ -2861,11 +2864,16 @@ details[open] > .filters-summary::after {
   background: var(--ok-soft);
 }
 
+/* 오늘 표시는 글자 크기를 따라 커진다(em). 런드리고딕 굵은 숫자 두 자리는 약 1.43em이라, 고정 22px 동그라미는
+   앱의 글자 확대(시스템 글꼴 크기)에서 '30'을 담지 못해 둘째 자리가 동그라미 밖 바탕색 글자로 밀려 보이지 않았다(앱 제보 2).
+   14px에서 약 22px로 예전과 같고, 더 넓은 숫자는 옆으로 늘어난다. */
 .cal-day.is-today .cal-num {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  min-width: 1.6em;
+  height: 1.6em;
+  padding-inline: 0.1em;
+  line-height: 1;
   border-radius: var(--r-pill);
   background: var(--text);
   color: var(--surface);
