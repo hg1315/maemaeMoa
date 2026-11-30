@@ -6,7 +6,8 @@
 - 실제 GitHub API는 부르지 않았다. 아래 GitHub 동작은 공개 공식 문서(14절)에 근거한다. 직접 확인하지 못한 것은 13절에 모았다.
 - **판 이력**
   - 초판 `6f68ea5`.
-  - 2판(이 판): 원장 교차 검토(`work/claude-f17-github-app-ops` `89c1362`, `docs/reviews/f17-github-app-design.md`)와 총괄 결정을 반영했다.
+  - 2판 `1e5708c`: 원장 교차 검토(`work/claude-f17-github-app-ops` `89c1362`, `docs/reviews/f17-github-app-design.md`)와 총괄 결정을 반영했다.
+  - 3판(이 판): 원장 재확인(`da39363`, 같은 파일 7절)의 N1~N6을 반영했다. 8780 python은 기동 스크립트의 절대 경로로 정하고, runtime `.venv` junction은 바꾸지 않는다.
 - 다음 단계: 총괄의 계약 반영 → 사용자 결정 두 가지(12.1절) → 구현 배정.
 
 ## 검토 반영 내역
@@ -37,6 +38,12 @@
 | R12 인용 위치 | 권고 | 반영 | 1(`docs/reviews/f16-github-ops.md` 5절 3) |
 | 사용자 결정 정리 | 총괄 | 반영 | 12. 사용자에게 물을 것은 둘만 남기고, 나머지는 총괄 기본값으로 적었다 |
 | 확인 못 한 전제 세 가지 | 총괄 | 반영 | 설계가 기대지 않게 바꿨다. B1의 PR 포함 여부는 4.3, F3의 라벨은 4.3, 설치 조회 응답의 `app_slug`·`suspended_at`은 3·4.2·9.4(`GET /app`의 slug와 발급 403을 쓴다). 셋 다 13절에 남긴다 |
+| N1 8780 python은 기동 스크립트의 절대 경로가 정한다 | 고쳐야 함(재확인) | 반영(총괄) | 8.3, 9.2, 11.1, 11.2, 11.3. `start_8780_f17.ps1`의 python을 `D:\project\maemae-moa-venvs\f17-runtime\Scripts\python.exe` 절대 경로로 고정한다. runtime `.venv` junction 교체·복원 단계는 모두 뺐다. 롤백은 runtime을 `0a6e93a`로 되돌리고 f16 스크립트로 띄운다 |
+| N2 listener로 python을 판정하면 늘 거짓 | 고쳐야 함(재확인) | 반영(총괄) | 11.1, 11.2 7단계, 11.3. listener의 부모(venv 런처) 실행 파일의 풀린 경로, 또는 런처가 시작 전에 기록한 `sys.prefix` 참/거짓으로 본다. 롤백 확인도 같다 |
+| N3 junction 명령을 실행할 셸 | 권고(재확인) | 필요 없음 | N1을 받아 junction 명령 자체가 없어졌다 |
+| N4 기준표를 행 수로 줄임 | 권고(재확인) | 반영 | 11.2 4·8단계. F16 helper의 기준표(표별 행 해시와 파일 목록)를 그대로 쓰고, 세션·기기의 `last_used_at`은 뺀다 |
+| N5 띄운 서버 자체의 설정 확인 | 권고(재확인) | 반영 | 11.1 3단계, 11.2 6·7단계. 런처가 시작 전에 서버와 같은 함수로 F17 로컬 검사(방식이 app인지, 키 경로·권한 검사 통과)를 하고 참/거짓을 기록한다. 네트워크는 쓰지 않는다 |
+| N6 다음 쪽 번호 대조 | 권고(재확인) | 반영 | 4.3 B1 행, 10.2 2, 13. next URL의 `page`가 N+1이 아니거나 없으면 `invalid_response`로 멈춘다(생성 없음) |
 
 ## 0. 결론
 
@@ -204,7 +211,7 @@
 |---|---|
 | 짧은 트랜잭션으로 전송 권한을 원자적으로 잡는다(`_claim`) | 그대로다. 자격 증명 묶음은 권한을 잡기 **전에** 얻는다. 지금도 publish·sync는 `_require_token` 다음에 `_claim`을 부른다. 묶음 얻기가 실패하면 링크 상태가 바뀌지 않는다(계약 726행) |
 | 생성 전 closed 포함 전체 목록에서 표지를 대조하고, 상한이면 멈춘다 | **B1 수정 뒤에** 그대로다. 대조 기준 id만 봇 id다. 아래 B1 행을 본다 |
-| (B1 수정) 목록의 끝 판정 | 지금은 한 쪽이 100개보다 적으면 끝으로 본다(`app/github.py:590`). 이것을 응답 `link` 헤더에 `rel="next"`가 없을 때만 끝으로 보도록 바꾼다(공식: "Once the `link` header no longer includes a link to the next page, all of the results are returned"). 다음 쪽은 지금처럼 `page=N+1`로 요청하고, next 링크의 URL 자체는 따라가지 않는다. 다른 경로·출처로 토큰을 보내지 않기 위해서다. `link`가 있는데 `rel` 값을 하나도 읽을 수 없으면 `invalid_response`로 멈춘다(새로 만들지 않는다). next가 남은 채 10쪽에 닿으면 지금처럼 멈춘다. PR이 목록에 섞이든 빠지든 쪽 길이를 보지 않으므로 결과는 같다. 사용자 토큰 방식에도 같이 적용된다. **지금 위험은 없다:** 서버가 GitHub에 만든 이슈가 0건이다 |
+| (B1 수정) 목록의 끝 판정 | 지금은 한 쪽이 100개보다 적으면 끝으로 본다(`app/github.py:590`). 이것을 응답 `link` 헤더에 `rel="next"`가 없을 때만 끝으로 보도록 바꾼다(공식: "Once the `link` header no longer includes a link to the next page, all of the results are returned"). 다음 쪽은 지금처럼 `page=N+1`로 요청하고, next 링크의 URL 자체는 따라가지 않는다. 다른 경로·출처로 토큰을 보내지 않기 위해서다. 대신 next URL의 쿼리 `page`가 N+1인지 맞춰 본다(N6). 다르거나 없으면, 곧 GitHub가 쪽 방식을 바꿨으면 `invalid_response`로 멈춘다(새로 만들지 않는다). `link`가 있는데 `rel` 값을 하나도 읽을 수 없을 때도 같다. next가 남은 채 10쪽에 닿으면 지금처럼 멈춘다. PR이 목록에 섞이든 빠지든 쪽 길이를 보지 않으므로 결과는 같다. 사용자 토큰 방식에도 같이 적용된다. **지금 위험은 없다:** 서버가 GitHub에 만든 이슈가 0건이다 |
 | 결과를 모르는 생성은 unknown이고, 다시 POST하지 않는다 | 그대로다. 묶음 얻기 단계(`GET /app`, 설치 조회, 발급, 봇 조회)의 시간 초과·5xx는 이슈를 보낸 적이 없으므로 "보냈을 수 있음"이 아니다. 이 단계 실패는 **절대 unknown이 되지 않는다**(시간 초과는 504 `timeout`으로만 알린다) |
 | 받은 번호를 상태·라벨 반영보다 먼저 저장한다 | 그대로다 |
 | (F3 수정) 생성 때의 라벨 | 생성 응답의 `labels`에 종류 라벨이 없으면 같은 번호에 라벨 추가(`POST …/issues/{n}/labels`, Issues 쓰기 권한)를 한 번 보낸다. 그 뒤에 `_finish`가 종류를 반영 완료로 기록한다. 생성 때 라벨이 붙든 안 붙든 응답을 확인하므로 결과는 같다. 라벨 추가가 실패하면 번호를 둔 채 `failed`가 된다(F16의 "후속 반영만 실패" 규칙). 사용자 토큰 방식에도 같이 적용된다 |
@@ -424,7 +431,7 @@
 ### 8.3 가상환경 (총괄 결정 B2: 안 나)
 
 - **메인 `.venv`(`D:\project\maemae-moa-claude\.venv`)에는 아무것도 설치하지 않는다.**
-  - 함께 쓰는 곳: 8765 실행 환경, 담당 worktree들의 `.venv` junction, 지금의 8780 runtime junction.
+  - 함께 쓰는 곳: 8765 실행 환경, 담당 worktree들의 `.venv` junction, 지금의 8780(f16 기동 스크립트가 절대 경로로 부른다).
 - **F17 전용 가상환경 두 개를 저장소와 모든 worktree 밖에 만든다.** 둘 다 같은 lock으로 만들고, 용도를 섞지 않는다.
 
 | 가상환경 | 자리 | 누가 | 언제 | 쓰는 곳 |
@@ -448,17 +455,24 @@
   ```
   - F17 시험은 `cryptography`가 없으면 이유를 적고 skip한다("F17 시험은 f17-test 가상환경에서"). 다른 담당이 메인 `.venv`로 전체 시험을 돌려도 막히지 않게 하기 위해서다.
   - **F17 검증으로 인정하는 실행은 시험용 가상환경에서 F17 skip이 0건인 실행뿐이다.** 실행기가 skip 수를 확인한다.
-- **8780 runtime의 `.venv` junction:** 지금 `D:\project\maemae-moa-release-8780\.venv`는 메인 `.venv`로 가는 junction이다(`docs/handover.md:30`). 8780이 멈춰 있는 동안에만 바꾼다(11.2절 5단계).
-  1. 현재 대상이 메인 `.venv`인지 확인한다(참/거짓).
-  2. **junction만** 지운다: `cmd /c rmdir "<runtime>\.venv"`.
-     - `Remove-Item -Recurse`는 쓰지 않는다. junction 대상의 내용까지 지울 수 있다.
-  3. `New-Item -ItemType Junction -Path "<runtime>\.venv" -Target "D:\project\maemae-moa-venvs\f17-runtime"`.
-  4. 새 대상이 f17-runtime인지, 메인 `.venv`의 내용이 그대로인지(freeze 목록) 확인한다(참/거짓).
-  - `.tools\tessdata` junction은 그대로 둔다.
-- **롤백 때 f16 런처의 python:** 롤백은 junction을 위와 같은 방법으로 다시 메인 `.venv`로 돌린 뒤에 f16 스크립트를 띄운다(11.3절).
-  - 그래서 f16 런처는 반영 전과 같은 python(메인 `.venv`, 한 번도 설치하지 않은 상태)을 쓴다.
+- **8780이 쓰는 python은 기동 스크립트의 절대 경로가 정한다(N1, 원장 확인).**
+  - `.team/start_8780_f16.ps1`은 메인 `.venv\Scripts\python.exe`를 절대 경로로 WMI 명령줄에 넣는다.
+  - 런처 `.team/run_8780_f16.py`는 새 python을 띄우지 않고, 같은 인터프리터 안에서 `runpy.run_module("uvicorn")`을 부른다.
+  - 그래서 runtime의 `.venv` junction(`D:\project\maemae-moa-release-8780\.venv` → 메인 `.venv`, `docs/handover.md:30`)은 8780의 python에 영향이 없다.
+- **F17:** `.team/start_8780_f17.ps1`의 python을 `D:\project\maemae-moa-venvs\f17-runtime\Scripts\python.exe` **절대 경로로 고정한다.**
+  - f16 스크립트를 복사해 만들 때 이 줄을 반드시 바꾼다. 그대로 두면 `cryptography`가 없는 메인 `.venv`로 뜬다.
+  - 런처의 시작 전 `sys.prefix` 확인(11.1절)이 이 실수를 잡아 띄우지 않고 멈춘다.
+- **runtime `.venv` junction은 바꾸지 않는다.** 메인 `.venv`를 가리킨 채로 둔다. `.tools\tessdata` junction도 그대로 둔다.
+  - 그래서 반영·롤백 경로에 junction 삭제·생성 동작이 없다.
+- **롤백 때 f16 런처의 python:** f16 스크립트가 메인 `.venv`를 절대 경로로 쓴다.
+  - 그래서 runtime을 `0a6e93a`로 되돌리고 f16 스크립트로 띄우면, 반영 전과 같은 python(메인 `.venv`, 한 번도 설치하지 않은 상태)으로 뜬다(11.3절).
   - f16 스크립트·런처·설정은 고치지 않는다.
-  - f16 스크립트가 python을 junction으로 부르는지 절대 경로로 부르는지는 원장이 helper 준비 때 확인한다. 어느 쪽이든 메인 `.venv`다.
+- **python 확인 방법(N2):** Windows의 venv `python.exe`는 기반 python을 자식 프로세스로 다시 띄운다.
+  - 그래서 listener의 실행 파일은 기반 python이고, venv 경로는 그 부모(venv 런처)에만 보인다(원장 확인: 8765도 그렇다).
+  - 확인은 다음 둘 중 하나로 한다(11.2절 7단계, 11.3절).
+    - listener 부모의 실행 파일을 풀린 경로로 본다.
+    - 런처가 시작 전에 기록한 `sys.prefix` 참/거짓을 본다.
+  - listener 자신의 실행 파일로는 판정하지 않는다.
 - **NAS 이미지:** lock에 세 줄이 들어가므로 이미지를 다시 빌드하면 포함된다. `deploy/Dockerfile`은 바꾸지 않는다. 빌드는 NAS 반영 때 한다.
 - **메인 `.venv`와 8765:** 이번 F17 범위에서는 어느 쪽도 바뀌지 않는다. 8765를 새 코드로 올릴지와 그때의 가상환경은 별도 결정이다.
 
@@ -486,12 +500,12 @@
 | `requirements.txt`, `requirements.lock.txt`, `.gitignore` | 총괄 | `cryptography`와 고정 판 세 줄(8.2), `*.pem` |
 | `.claude/agents/*.md`, AGENTS 문서, 슬롯 지시 | 총괄 | "`%LOCALAPPDATA%\MaemaeMoa\` 아래는 열지 않는다"(7.1, F4). F17 시험은 시험용 가상환경으로 돌린다(8.3) |
 | 가상환경 `D:\project\maemae-moa-venvs\f17-test` | 총괄 | 8.3 |
-| 가상환경 `D:\project\maemae-moa-venvs\f17-runtime`, runtime `.venv` junction | 원장 | 8.3, 11.2 |
+| 가상환경 `D:\project\maemae-moa-venvs\f17-runtime` | 원장 | 8.3, 11.1. runtime `.venv` junction은 바꾸지 않는다(N1) |
 | `docs/api-contract.md` | 총괄 | F16 문장 수정 또는 F17 절(4.1절) |
 | `web/issues-github.js` | Frontend | 문구(9.5절), 미리보기의 게시자 표시(`author_kind`) |
 | `tests/` | Reviewer | F17 시험, F16 공통 수정 시험, FakeGitHub 확장(10절) |
 | TEMP `f16_ui_fixture.py` | Backend | 앱 방식 선택 추가(10.3) |
-| `.team/start_8780_f17.ps1`, `.team/run_8780_f17.py`, `.team/f17-demo-settings.json`(Git 밖) | 원장 | F17 전용 기동 스크립트(WMI)·런처·설정. f16 파일은 그대로 둔다(11절, F6) |
+| `.team/start_8780_f17.ps1`, `.team/run_8780_f17.py`, `.team/f17-demo-settings.json`(Git 밖) | 원장 | F17 전용 기동 스크립트(WMI, f17-runtime python 절대 경로)·런처(시작 전 확인·F17 로컬 검사)·설정. f16 파일은 그대로 둔다(11절, F6·N1·N5) |
 | `deploy/docker-compose.yml`(또는 덮어쓰기 파일), `deploy/nas.env.example`, `docs/nas-deploy.md` | NAS | 키 폴더 `:ro` 연결(NAS 반영 때) |
 | 운영 문서(반영 기록) | 원장 | 11절 순서와 결과 |
 
@@ -581,6 +595,8 @@
    - 중간 쪽이 100개보다 짧아도 `rel="next"`가 있으면 다음 쪽까지 본다. 다음 쪽의 표지를 찾아 연결하고, 생성 POST는 0이다.
    - next가 남은 채 10쪽에 닿으면 생성하지 않고 멈춘다.
    - `link`에서 `rel` 값을 읽을 수 없으면 `invalid_response`로 멈추고, 생성 POST는 0이다.
+   - next URL의 `page`가 N+1이 아니거나 없으면(커서 방식 등) `invalid_response`로 멈추고, 생성 POST는 0이다(N6).
+   - next URL의 경로가 `/repositories/{id}/issues` 꼴이어도 `page`만 맞으면 다음 쪽(`/repos/{owner}/{repo}/issues?…&page=N+1`)을 요청한다.
    - `link` 헤더가 없는 한 쪽짜리 목록은 끝이다.
 3. **생성 라벨(F3, 두 방식 모두)**
    - 생성 응답에 종류 라벨이 없으면 라벨 추가 POST가 1회 나가고, 그 뒤에 반영 완료가 된다.
@@ -648,11 +664,18 @@
      - 더한다: `MOA_GITHUB_APP_CLIENT_ID`, `MOA_GITHUB_APP_PRIVATE_KEY_FILE`(7.1의 키 경로).
      - 뺀다: `MOA_GITHUB_USE_GIT_CREDENTIALS`, `MOA_GITHUB_TOKEN`.
      - 값은 문서·로그에 적지 않는다.
-   - `.team/run_8780_f17.py`(런처): f16 런처처럼 상속된 `MOA_*`를 지우고 설정 파일 값만 넣는다. 시작 전에 아래를 참/거짓으로 확인하고, 하나라도 거짓이면 띄우지 않는다.
-     - 자격 증명 키가 앱 두 키뿐인지(5절 충돌 판정).
-     - `sys.prefix`가 f17-runtime인지.
-     - `cryptography` 판이 lock과 같은지.
-   - `.team/start_8780_f17.ps1`: runtime HEAD가 F17 병합 커밋이고 VERSION이 F17 판인지 고정으로 확인한 뒤, WMI로 런처를 띄운다.
+   - `.team/run_8780_f17.py`(런처): f16 런처처럼 상속된 `MOA_*`를 지우고 설정 파일 값만 넣는다. 같은 인터프리터 안에서 uvicorn을 부른다.
+     - 시작 전에 아래를 참/거짓으로 확인해 실행 기록에 남긴다(값 없이). 하나라도 거짓이면 띄우지 않는다.
+       - 자격 증명 키가 앱 두 키뿐인가(5절 충돌 판정).
+       - `sys.prefix`가 f17-runtime(풀린 경로)인가(N2).
+       - `cryptography` 판이 lock과 같은가.
+     - **서버와 같은 함수로 F17 로컬 검사를 한다(N5).** 네트워크는 쓰지 않는다. 두 가지를 참/거짓으로 본다.
+       - 자격 증명 방식이 `app`으로 정해지는가.
+       - 키 경로·권한 검사(7.2·7.3)를 통과하는가.
+       - 띄울 서버와 같은 프로세스·환경에서 보므로, probe(다른 프로세스)가 볼 수 없는 "띄운 서버의 설정"이 확인된다.
+   - `.team/start_8780_f17.ps1`:
+     - **python은 `D:\project\maemae-moa-venvs\f17-runtime\Scripts\python.exe` 절대 경로로 고정한다(N1).**
+     - runtime HEAD가 F17 병합 커밋이고 VERSION이 F17 판인지 고정으로 확인한 뒤, WMI로 런처를 띄운다.
 4. **사용자:** 6절의 GitHub 웹 설정을 하고, 키 파일을 키 폴더에 직접 둔다. Client ID를 전한다. 키 파일은 대화로 보내지 않는다.
 5. **원장:** f17-runtime 가상환경을 8.3대로 만든다. 8780을 멈추기 전에 한다.
 
@@ -666,6 +689,7 @@
      - 8765 PID와 실행 폴더.
      - 메인 폴더 HEAD, `app/`·`web/` 트리, 깨끗한지.
      - 8780 listener의 실행 폴더가 runtime인지.
+     - 8780 listener 부모(venv 런처)의 풀린 경로가 메인 `.venv\Scripts\python.exe`인지(반영 전 상태, N2).
 2. **probe(F6 라)**
    - **위치:** 8780 runtime이 아닌 별도 체크아웃에서 한다(예: F17 병합 커밋의 통합 worktree). runtime은 8780을 멈춘 뒤에야 F17로 바뀌기 때문이다.
    - **python:** f17-runtime.
@@ -680,33 +704,44 @@
 3. **8780만 중지한다.** F16 helper 방식대로 8765 listener와 그 부모 체인이 8780 트리 밖인지 먼저 확인한다.
 4. **백업(F6 나):**
    - 데이터 폴더를 백업하고 SHA로 대조한다.
-   - 기준표: 계정·세션·기기·사진·거래·제보·`github_links`의 행 수만 적는다.
+   - **기준표(N4):** F16 helper의 기준표 도구를 그대로 쓴다. 표마다 행 해시를 남기고, 파일 목록을 남긴다. 세션·기기의 `last_used_at`은 바뀌는 값이라 뺀다.
+     - 대상 표: 계정·세션·기기·사진·거래·제보·`github_links`.
+     - 값은 출력하지 않는다.
 5. **전환**(8780이 멈춰 있는 동안):
    - runtime을 F17 병합 커밋으로 바꾼다. 웹 파일을 디스크에서 바로 읽기 때문에 멈춘 동안 한다.
-   - runtime `.venv` junction을 f17-runtime으로 바꾼다(8.3의 4단계 방법).
+   - runtime `.venv` junction은 바꾸지 않는다(N1). python은 6단계 스크립트의 절대 경로가 정한다.
    - 스키마 변화는 없다.
-6. **시작:** `.team/start_8780_f17.ps1`로 띄운다(WMI). 런처의 시작 전 확인이 모두 참이어야 한다.
+6. **시작:** `.team/start_8780_f17.ps1`로 띄운다(WMI, f17-runtime python 절대 경로). 런처의 시작 전 확인과 F17 로컬 검사(N5)가 모두 참이어야 한다.
 7. **확인(F6 다, 로그인 없이)**
    - `/api/auth/status` 200.
    - 인증이 필요한 `/api/version` 401.
-   - 8780 listener의 실행 폴더가 runtime이고, python이 f17-runtime이다.
-   - 연동 자체는 2단계 probe(같은 코드·같은 설정)로 확인한 것으로 본다.
+   - 8780 listener의 실행 폴더가 runtime이다.
+   - **python 확인(N2):** 둘 중 하나로 본다. listener 자신의 실행 파일로는 보지 않는다.
+     - listener 부모(venv 런처)의 실행 파일이 풀린 경로로 `D:\project\maemae-moa-venvs\f17-runtime\Scripts\python.exe`인가.
+     - 런처가 시작 전에 기록한 `sys.prefix` 확인이 참인가.
+   - 런처 실행 기록의 F17 로컬 검사(방식 `app`, 키 검사 통과)가 참이다(N5). 띄운 서버와 같은 프로세스에서 본 값이다.
+   - 원격 연동(GitHub 쪽 설정)은 2단계 probe(같은 코드·같은 설정)로 확인한 것으로 본다.
    - 시험 제보나 실제 이슈는 만들지 않는다. 첫 실제 등록은 사용자가 자기 제보로 한다.
    - 로그인해서 확인해야 한다면 사용자가 보호 입력으로 값을 다시 줘야 한다. 기본값은 로그인하지 않는다.
 8. **보존 대조와 불변 확인:**
-   - 기준표의 행 수가 같다.
+   - 기준표의 표별 행 해시와 파일 목록이 같다(`last_used_at` 제외, N4).
    - 1단계의 불변 기준(8765 PID·실행 폴더, 메인 폴더 HEAD·트리·깨끗함, 메인 `.venv` freeze)이 같다.
 9. **기록:** 진행 기록에 값 없이 참/거짓만 남긴다.
 
 ### 11.3 롤백
 
 1. 8780을 중지한다.
-2. runtime `.venv` junction을 메인 `.venv`로 되돌리고 대상을 확인한다. 방법은 8.3과 같다(`cmd /c rmdir`, `New-Item -ItemType Junction`).
-3. runtime을 `0a6e93a`로 되돌린다.
-4. 기존 `.team/start_8780_f16.ps1`로 띄운다(WMI). f16 설정·런처는 그대로이고, python은 junction을 거쳐 메인 `.venv`다(반영 전과 같다).
-5. 확인: `/api/auth/status` 200, `/api/version` 401, 불변 항목이 같다.
+2. runtime을 `0a6e93a`로 되돌린다.
+3. 기존 `.team/start_8780_f16.ps1`로 띄운다(WMI).
+   - f16 설정·런처는 그대로다.
+   - python은 그 스크립트의 절대 경로인 메인 `.venv`다(반영 전과 같다, N1).
+   - junction은 반영 때 바꾸지 않았으므로 되돌릴 것이 없다.
+4. 확인:
+   - `/api/auth/status` 200, `/api/version` 401.
+   - listener 부모(venv 런처)의 풀린 경로가 메인 `.venv\Scripts\python.exe`다(N2).
+   - 불변 항목이 같다.
 - **데이터는 복원하지 않는다(R10).**
-  - 스키마가 같으므로 코드·설정·junction만 되돌린다. 4단계 백업은 재해 복구용이다.
+  - 스키마가 같으므로 코드와 기동 스크립트만 되돌린다. 4단계 백업은 재해 복구용이다.
   - 백업을 복원하면 앱 방식에서 생긴 `github_links` 행이 사라진다. 그 뒤 옛 방식으로 다시 등록하면, 봇이 쓴 표지가 "다른 작성자"가 되어 409로 멈춘다. 중복은 없지만 풀리지도 않는다.
 - **번호 없는 unknown이 0건이 아닐 때(R10):**
   - 앱 방식이 살아 있으면 롤백 전에 refresh로 번호를 찾는다.
@@ -758,7 +793,7 @@
   - 앱 이름을 바꿔도 봇 id가 같은지 모른다.
 - **`GET /app`의 `slug`:** 문서에 필드가 있다. 필수 표시가 있는지는 확인하지 못했다. 없으면 `invalid_response`로 멈춘다(생성 없음).
 - **발급 응답의 permissions:** 요청한 두 키만 돌려주는지 모른다. 설계는 다른 키가 있으면 `permission`으로 거절한다. 실제와 다르면 첫 probe가 거짓으로 알려 준다.
-- **`next` 링크와 `page` 매개변수:** 이슈 목록이 앞으로도 `page` 쪽 번호를 받는지. 지금 문서에 `page` 매개변수가 있다.
+- **`next` 링크와 `page` 매개변수:** 이슈 목록이 앞으로도 `page` 쪽 번호를 받는지. 지금 문서에 `page` 매개변수가 있다. 바뀌면 next URL의 `page` 대조(N6)가 멈춰 알려 준다(생성 없음).
 - **`GET /user`:** 설치 토큰으로 부를 때의 정확한 상태 코드를 모른다(커뮤니티 보고는 403). 공식 목록에 없다는 것만 확인했다.
 - **JWT 시계 오차:** 그때의 정확한 응답(401과 `Date` 헤더가 온다고 가정했다)을 모른다. `iat`가 미래일 때 거절하는지도 모른다.
 - **남의 이슈 수정:** Issues 쓰기 권한의 설치 토큰이 다른 사람이 쓴 이슈의 제목·본문·상태·라벨을 고칠 수 있는지는 권한표로만 봤다.
@@ -773,8 +808,12 @@
   - compose 형식 2.4에서 `secrets:`를 쓰지 않는다는 판단은 형식 규칙에 근거했고, DSM에서 확인하지 않았다.
 - **2차 한도:** 토큰 발급이 "콘텐츠 생성" 2차 한도에 들어가는지 모른다. 시간당 1회 안팎이라 영향이 없다고 본다.
 - **fine-grained 토큰:** 무기한 허용 인용(2.1)은 공식 문서 문장이다. 실제로 만들어 보지는 않았다.
-- **f16 스크립트:** f16 기동 스크립트가 python을 junction으로 부르는지 절대 경로로 부르는지(8.3). 원장이 helper를 준비할 때 확인한다.
-- **닫은 항목:** 지문 확인용 openssl(Git Bash의 OpenSSL 3.1.4, R9). 대상 저장소의 소유 형태(개인 계정, 총괄 확인).
+- **f17-runtime의 venv 런처:** 메인 `.venv`처럼 기반 python을 자식으로 띄우는지. 같은 기반 Python 3.12.3과 같은 `venv` 모듈이라 같다고 본다(원장). 다르면 11.2 7단계의 부모 경로 확인 대신 런처의 `sys.prefix` 기록으로 본다.
+- **Windows 설치:** `--only-binary=:all: -r lock` 설치가 실제로 되는지(설치 금지라 실행하지 않았다).
+- **닫은 항목:**
+  - 지문 확인용 openssl(Git Bash의 OpenSSL 3.1.4, R9).
+  - 대상 저장소의 소유 형태(개인 계정, 총괄 확인).
+  - f16 기동 스크립트의 python 호출 방식: 메인 `.venv` 절대 경로다(원장 확인, N1).
 
 ## 14. 출처 (2026-11-30 읽음)
 
