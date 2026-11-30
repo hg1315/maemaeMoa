@@ -50,6 +50,7 @@ import {
   showUploadScreen,
   uploadCounts,
 } from './upload.js';
+import { classifyMenuItem, openClassify } from './app-update.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -477,7 +478,7 @@ async function refreshChrome() {
   }
 }
 
-// ---------- + 기록: 캡처 올리기 / 거래 직접 입력 ----------
+// ---------- + 기록: 캡처 올리기 / (앱) 캡처 분류하기 / 거래 직접 입력 ----------
 
 function openRecordChooser() {
   const titleId = uid('dlg');
@@ -499,12 +500,21 @@ function openRecordChooser() {
     left > 0 ? `올리는 중인 사진 ${left}장이 있습니다.` : '올리면 날짜·종목·거래를 자동으로 읽습니다.',
   );
   const tradeBtn = choice('is-sub', 'pen', '거래 직접 입력', '캡처 없이 직접 적습니다.');
+  // 캡처 올리기 바로 아래(계약 F20 '웹 + 메뉴'): 앱 판에 따라 분류 화면 열기·새 앱 안내, 앱 밖이면 항목 없음.
+  // 창을 닫아 방문 기록을 되돌린 뒤 앱 전용 주소를 연다(거래 시트처럼 되돌리기가 이동을 지우지 않게).
+  const classifyItem = classifyMenuItem({
+    onOpen: async () => {
+      close();
+      await historySettled();
+      openClassify();
+    },
+  });
   const cancelBtn = h('button', { type: 'button', class: 'btn btn-block' }, '닫기');
   const dialog = h(
     'dialog',
     { class: 'dialog dialog-sheet chooser', 'aria-labelledby': titleId },
     h('h2', { class: 'dialog-title', id: titleId }, '무엇을 기록할까요?'),
-    h('div', { class: 'choice-list' }, uploadBtn, tradeBtn),
+    h('div', { class: 'choice-list' }, uploadBtn, classifyItem, tradeBtn),
     cancelBtn,
   );
   const close = openModal(dialog);
