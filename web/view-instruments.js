@@ -2,7 +2,7 @@
 // 목록에는 사진에 연결된 종목과 거래에만 있는 종목을 함께 보여 준다(같은 종목 판정은 대소문자·공백 무시).
 
 import { h } from './dom.js';
-import { getDashboard, getInstruments } from './state.js';
+import { getDashboard, getInstrumentMap, getInstruments } from './state.js';
 import { captureGrid } from './grid.js';
 import { icon } from './icons.js';
 import { reportButton } from './issues.js';
@@ -10,7 +10,22 @@ import { foldName, formatCount, formatWon, groupDigits, isNum } from './format.j
 import { formatDateWeekday, isValidYmd } from './dates.js';
 import { openTradeDialog, pnlNode, tradePager } from './trades.js';
 import { tradesHash } from './view-trades.js';
-import { preferredView, rememberMapSettings, rememberedMapSettings, renderMap, viewSwitch } from './view-map.js';
+import {
+  CATEGORIES,
+  categoryOf,
+  categorySwitch,
+  instrumentsHash,
+  preferredView,
+  rememberMapSettings,
+  rememberedMapSettings,
+  renderMap,
+  resolveCategory,
+  splitByCategory,
+  viewSwitch,
+} from './view-map.js';
+
+const CATEGORY_UNSUPPORTED_LIST = '이 서버는 개별주·ETF 구분을 아직 알려 주지 않아 전체 종목을 보여 줍니다.';
+const label = (key) => (CATEGORIES.find(([k]) => k === key) || [key, key])[1];
 
 export function instrumentHash(name) {
   return `#/instruments/${encodeURIComponent(name)}`;
@@ -36,12 +51,20 @@ export async function renderInstruments(container, route) {
     view = rememberedMapSettings().view || (await preferredView());
   }
   if (view === 'map') await renderMap(container, route);
-  else await renderList(container);
+  else await renderList(container, route);
 }
 
-/** 사진 종목과 거래 종목을 합친다. 정렬: 최근 날짜 내림차순(없으면 맨 뒤), 그다음 이름. */
-function mergeInstruments(photoItems, tradeRows) {
+/**
+ * 사진 종목과 거래 종목을 합친다. 정렬: 최근 날짜 내림차순(없으면 맨 뒤), 그다음 이름.
+ * 구분(F23)은 서버가 준 값만 쓴다: 사진 종목(/api/instruments)과 지도 종목(/api/instruments/map)의 category.
+ * 거래에만 있는 종목은 대시보드 응답에 구분이 없어 지도 종목에서 찾고, 어디에도 없으면 null(지어내지 않는다).
+ */
+function mergeInstruments(photoItems, tradeRows, mapItems = []) {
   const map = new Map();
+  const cats = new Map();
+  for (const item of [...mapItems, ...photoItems]) {
+    if (item && typeof item.name === 'string' && categoryOf(item)) cats.set(foldName(item.name), categoryOf(item));
+  }
   for (const item of photoItems) {
     if (!item || typeof item.name !== 'string') continue;
     map.set(foldName(item.name), {
@@ -59,6 +82,7 @@ function mergeInstruments(photoItems, tradeRows) {
     if (isValidYmd(row.last_date) && (!entry.latest || row.last_date > entry.latest)) entry.latest = row.last_date;
     map.set(key, entry);
   }
+  for (const [key, entry] of map) entry.category = cats.get(key) || null;
   return [...map.values()].sort((a, b) => {
     if (a.latest !== b.latest) {
       if (!a.latest) return 1;
@@ -69,7 +93,9 @@ function mergeInstruments(photoItems, tradeRows) {
   });
 }
 
-async function renderList(container) {
+async function renderList(container, route) {
+  // 구분(F23): 주소 → 기억 → 전체. 목록은 한 번 받은 종목을 화면에서 거르고, 전체는 개별주·ETF 두 묶음으로 나눈다.
+  const category = resolveCategory(route.params);
   const search = h('input', {
     type: 'search',
     class: 'input',
@@ -80,35 +106,59 @@ async function renderList(container) {
     enterkeyhint: 'search',
   });
   const status = h('p', { class: 'list-status', role: 'status' }, '불러오는 중…');
-  const listEl = h('ul', { class: 'row-list' });
+  const notice = h('p', { class: 'notice notice-soft', hidden: true });
+  const listCard = h('section', { class: 'card list-card' });
   const root = h(
     'section',
     { class: 'view' },
     h('header', { class: 'view-head' }, h('h1', { class: 'view-title' }, '종목'), h('p', { class: 'hint' }, '최근순')),
     viewSwitch('list'),
+    categorySwitch(category, (key) => instrumentsHash({ view: 'list', category: key })),
     h('label', { class: 'search-box', for: 'instrument-filter' }, icon('search', { size: 20 }), h('span', { class: 'visually-hidden' }, '종목 이름 검색'), search),
+    notice,
     status,
-    h('section', { class: 'card list-card' }, listEl),
+    listCard,
   );
   container.replaceChildren(root);
 
   let photoItems;
   let tradeRows = [];
+  let mapItems = [];
   try {
-    const [photos, dash] = await Promise.all([getInstruments(), getDashboard({}).catch(() => null)]);
+    const [photos, dash, imap] = await Promise.all([
+      getInstruments(),
+      getDashboard({}).catch(() => null),
+      // 거래에만 있는 종목의 구분을 찾는다(전체 기간·전체 구분, 종목 수로 보기를 정할 때와 같은 조회라 대개 이미 받아 둠).
+      getInstrumentMap({}).catch(() => null),
+    ]);
     photoItems = photos;
     if (dash && Array.isArray(dash.by_instrument)) tradeRows = dash.by_instrument;
+    if (imap && Array.isArray(imap.items)) mapItems = imap.items;
   } catch (err) {
     status.textContent = err.message;
     return;
   }
-  const items = mergeInstruments(photoItems, tradeRows);
+  const all = mergeInstruments(photoItems, tradeRows, mapItems);
 
-  if (!items.length) {
+  if (!all.length) {
     status.textContent = '';
-    listEl.replaceWith(
+    listCard.replaceWith(
       h('p', { class: 'empty' }, '아직 종목이 없습니다. 사진에 종목을 넣거나 거래를 입력하면 여기에 모입니다.'),
     );
+    search.disabled = true;
+    return;
+  }
+
+  // 구분이 하나도 없는 옛 서버 응답: 거를 수 없으니 전체를 한 목록으로 두고 알린다(묶음도 만들지 않는다).
+  const known = all.some((item) => item.category);
+  if (category !== 'all' && !known) {
+    notice.textContent = CATEGORY_UNSUPPORTED_LIST;
+    notice.hidden = false;
+  }
+  const items = category === 'all' || !known ? all : all.filter((item) => item.category === category);
+  if (!items.length) {
+    status.textContent = '';
+    listCard.replaceWith(h('p', { class: 'empty' }, `${label(category)} 종목이 없습니다.`));
     search.disabled = true;
     return;
   }
@@ -129,17 +179,34 @@ async function renderList(container) {
         h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
       ),
     );
-    return { el, key: foldName(item.name) };
+    return { el, key: foldName(item.name), category: item.category };
   });
-  listEl.replaceChildren(...rows.map((row) => row.el));
+
+  // 전체 보기는 개별주·ETF 묶음(머리글과 종목 수), 거른 보기·옛 서버는 한 목록.
+  const groups = category === 'all' ? splitByCategory(rows, (row) => row.category) : null;
+  const sections = (groups || [{ key: 'one', name: null, items: rows }]).map((group) => {
+    const count = h('span', { class: 'group-count' });
+    const list = h('ul', { class: 'row-list' }, group.items.map((row) => row.el));
+    const el = group.name
+      ? h('section', { class: 'group inst-group' }, h('h2', { class: 'group-title' }, `${group.name} `, count), list)
+      : list;
+    return { el, count, rows: group.items };
+  });
+  listCard.replaceChildren(...sections.map((section) => section.el));
 
   function applyFilter() {
     const needle = foldName(search.value);
     let shown = 0;
-    for (const row of rows) {
-      const match = !needle || row.key.includes(needle);
-      row.el.hidden = !match;
-      if (match) shown += 1;
+    for (const section of sections) {
+      let inSection = 0;
+      for (const row of section.rows) {
+        const match = !needle || row.key.includes(needle);
+        row.el.hidden = !match;
+        if (match) inSection += 1;
+      }
+      section.count.textContent = `${groupDigits(inSection)}개`;
+      if (section.el.tagName === 'SECTION') section.el.hidden = inSection === 0;
+      shown += inSection;
     }
     status.textContent = shown === 0 ? '일치하는 종목이 없습니다.' : '';
   }

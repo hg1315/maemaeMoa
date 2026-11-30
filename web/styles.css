@@ -2700,6 +2700,17 @@ details[open] > .filters-summary::after {
   margin-left: auto;
 }
 
+/* 종목 목록·지도 표의 개별주·ETF 묶음(F23) */
+.inst-group + .inst-group,
+.map-table-group + .map-table-group {
+  margin-top: var(--s3);
+}
+
+.inst-group > .group-title,
+.map-table-group > .group-title {
+  padding: var(--s2) var(--s1) 0;
+}
+
 .cond-line {
   display: flex;
   flex-wrap: wrap;
