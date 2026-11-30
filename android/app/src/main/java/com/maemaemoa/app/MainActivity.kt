@@ -94,9 +94,11 @@ class MainActivity : ComponentActivity() {
                 menu.add(0, MENU_UPLOAD, 0, R.string.open_settings)
                 menu.add(0, MENU_WEB_SETTINGS, 1, R.string.open_web_settings)
                 menu.add(0, MENU_REPORT, 2, R.string.open_report)
+                menu.add(0, MENU_CLASSIFY, 3, Texts.TITLE)
                 setOnMenuItemClickListener { item ->
                     when (item.itemId) {
                         MENU_UPLOAD -> startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+                        MENU_CLASSIFY -> startActivity(Intent(this@MainActivity, ClassifyActivity::class.java))
                         MENU_WEB_SETTINGS -> openInternal("#/settings")
                         MENU_REPORT -> openInternal("#/issues")
                         else -> return@setOnMenuItemClickListener false
@@ -183,6 +185,11 @@ class MainActivity : ComponentActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
+                // 웹 + 메뉴의 '캡처 분류하기'(F20): 앱 전용 주소를 이 WebView에서만 가로채 네이티브 분류 화면을 연다.
+                if (ClassifyActivity.isLink(url)) {
+                    startActivity(Intent(this@MainActivity, ClassifyActivity::class.java))
+                    return true
+                }
                 if (Links.sameOrigin(connection.origin, url)) return false
                 if (Links.openExternally(url)) {
                     try {
@@ -324,5 +331,6 @@ class MainActivity : ComponentActivity() {
         const val MENU_UPLOAD = 1
         const val MENU_WEB_SETTINGS = 2
         const val MENU_REPORT = 3
+        const val MENU_CLASSIFY = 4
     }
 }

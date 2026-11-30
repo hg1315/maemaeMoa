@@ -249,7 +249,7 @@ class MoaApiObserverTest {
 
 class UploadFailureNoteTest {
     private class OneShot(private val failure: Throwable?) : UploadServer {
-        override fun upload(fileName: String, mimeType: String, input: InputStream, origin: Map<String, String>?): UploadResult {
+        override fun upload(fileName: String, mimeType: String, input: InputStream, origin: Map<String, String>?, kind: String?): UploadResult {
             failure?.let { throw it }
             return UploadResult("a", false)
         }

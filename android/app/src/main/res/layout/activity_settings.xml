@@ -136,6 +136,13 @@
             style="@style/Moa.TextButton"
             android:text="@string/backlog" />
 
+        <!-- 캡처 분류하기(F20): 정리 방식과 안내 카드 둘. 내용은 ClassifySettings가 채운다. -->
+        <LinearLayout
+            android:id="@+id/classify_section"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
         <!-- 절전 -->
         <TextView
             style="@style/Moa.Section"

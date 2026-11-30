@@ -45,6 +45,17 @@ class MainScreenTest : RoboTestBase() {
     }
 
     @Test
+    fun classifyLinkOpensTheNativeScreenOnlyForTheExactAppLink() {
+        val (main, web) = open(server())
+        val client = shadowOf(web).webViewClient
+        assertTrue(client.shouldOverrideUrlLoading(web, request(ClassifyActivity.LINK)))
+        assertEquals(ClassifyActivity::class.java.name, shadowOf(main).nextStartedActivity.component?.className)
+        // 다른 앱 전용 주소는 열지 않는다(막기만 한다).
+        assertTrue(client.shouldOverrideUrlLoading(web, request("maemaemoa://somewhere")))
+        assertNull(shadowOf(main).nextStartedActivity)
+    }
+
+    @Test
     fun webViewIsLockedDown() {
         val (_, web) = open(server())
         val settings = web.settings

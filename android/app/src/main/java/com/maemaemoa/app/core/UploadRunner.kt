@@ -7,7 +7,8 @@ import java.time.ZoneId
 
 /** 서버 쪽(실제로는 [MoaApi]). */
 interface UploadServer {
-    fun upload(fileName: String, mimeType: String, input: InputStream, origin: Map<String, String>?): UploadResult
+    /** kind가 있으면 metadata {"kind": kind}로 함께 보낸다(F20 분류·공유로 고른 유형). */
+    fun upload(fileName: String, mimeType: String, input: InputStream, origin: Map<String, String>?, kind: String?): UploadResult
     fun analysisState(assetId: String): String?
     fun tradeCount(assetId: String): Int
 }
@@ -84,15 +85,18 @@ class UploadRunner(
         queue: UploadQueue, isStopped: () -> Boolean,
         currentSettings: (() -> UploadSettings)? = null,
         photoAccess: () -> PhotoAccess = { PhotoAccess.FULL },
+        /** 자동 올리기 항목을 지금 보내도 되는가(Wi-Fi 전용인데 데이터 통신이면 false). 사용자가 고른 올리기는 보지 않는다. */
+        autoAllowed: () -> Boolean = { true },
         save: () -> Unit,
     ): UploadReport {
         var report = UploadReport()
         val hadStalled = queue.stalledCount() > 0
         val tried = HashSet<Long>()
-        fun eligible(item: QueueItem): Boolean = photoAccess() == PhotoAccess.FULL &&
-            (currentSettings?.let { UploadPolicy.canUpload(item, it()) } ?: true)
+        fun eligible(item: QueueItem): Boolean = canSend(item, photoAccess(), currentSettings?.invoke(), autoAllowed())
         while (!isStopped()) {
-            if (photoAccess() != PhotoAccess.FULL) return report.copy(paused = true)
+            if (photoAccess() == PhotoAccess.NONE && queue.due(clock()).none { it.manual && it.source != null && it.mediaId !in tried }) {
+                return report.copy(paused = true)
+            }
             val item = queue.due(clock()).firstOrNull { it.mediaId !in tried } ?: break
             tried += item.mediaId
             if (!eligible(item)) {
@@ -108,7 +112,7 @@ class UploadRunner(
                     val candidate = ScreenshotCandidate(item.mediaId, item.displayName, item.relativePath,
                         item.dateAddedMillis, item.dateTakenMillis)
                     val uploadedOn = java.time.Instant.ofEpochMilli(clock()).atZone(ZoneId.of("Asia/Seoul")).toLocalDate()
-                    server.upload(item.displayName, gallery.mimeType(item), input, UploadPolicy.origin(candidate, zone, uploadedOn))
+                    server.upload(item.displayName, gallery.mimeType(item), input, UploadPolicy.origin(candidate, zone, uploadedOn), item.kind)
                 }
                 outcome = Outcome.DONE
                 assetId = result.assetId
@@ -197,4 +201,18 @@ class UploadRunner(
         return true
     }
 
+    companion object {
+        /**
+         * 이 항목을 지금 보내도 되는가.
+         * - 사용자가 분류·공유로 고른 올리기(kind 있음): 자동 올리기 설정·앱 선택·시각·Wi-Fi와 관계없다. 갤러리 원본은 사진 권한
+         *   (전체 또는 '선택한 사진만')이 있어야 열 수 있고, 앱 폴더 파일·앱 전용 사본은 권한 없이 연다.
+         * - 자동 올리기: 전체 사진 접근, 지금 보내도 되는 네트워크, 현재 정책([UploadPolicy.canUpload])을 모두 지켜야 한다.
+         */
+        fun canSend(item: QueueItem, access: PhotoAccess, settings: UploadSettings?, autoAllowed: Boolean): Boolean =
+            if (item.manual) {
+                item.source != null || access != PhotoAccess.NONE
+            } else {
+                access == PhotoAccess.FULL && autoAllowed && (settings?.let { UploadPolicy.canUpload(item, it) } ?: true)
+            }
+    }
 }

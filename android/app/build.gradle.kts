@@ -23,8 +23,8 @@ android {
         applicationId = "com.maemaemoa.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.11.0"
+        versionCode = 5
+        versionName = "0.14.0"
         buildConfigField("String", "DEFAULT_SERVER_URL", defaultServerLiteral)
     }
 
