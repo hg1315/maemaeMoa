@@ -266,7 +266,8 @@
 ## 8. 실제 반영 결과 (원장, 2026-11-30 02:37~02:44 UTC)
 
 - **실행 커밋(앱 runtime, 고정):** `0a6e93a`.
-  - app·web·tests·tools·VERSION이 UI 32/32 통과 `f6312b8`, 전체 Python 637 통과 코드와 같다.
+  - app·web·tests·tools·VERSION은 UI 32/32를 통과한 `f6312b8`과 모두 같다.
+  - 전체 Python 637을 통과한 `57f8224`와는 app·tests·tools·VERSION이 같다. web은 초점 보완 `5c12ca8`(`web/issues-github.js`)만 다르고, 그 보완은 UI v2 32/32로 확인됐다.
   - 실행 폴더는 `D:\project\maemae-moa-release-8780`(분리 체크아웃)이다.
   - 이후 문서 커밋은 실행 코드와 구별한다. runtime worktree는 `0a6e93a`에 그대로 둔다.
 - **helper 최종판:** `f16_deploy.py` `9eca288a…`(listener 보완), `gcm_probe.py` `a6b50bf0…`, `RUNBOOK.md` `f6ee6db9…`, `README.md` `0e0f5530…`.
