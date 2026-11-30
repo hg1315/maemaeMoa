@@ -1,14 +1,14 @@
-// 날짜별(#/calendar): 일·월·년 세 단계(F12).
-// - 일: 월 달력과 고른 날의 거래·캡처. 월: 한 해 12개월(3×4). 년: 10년(3×4, 마지막 두 칸은 비움).
-// - 칸의 초록은 사진 또는 거래가 한 건 이상 있는 기간이다(거래는 거래일, 사진은 기록일/업로드일).
-//   거래 보기의 사진 기준은 기록일, 사진 보기에서는 고른 기준을 월·년에도 이어 쓴다.
+// 날짜별(#/calendar): 일·월·년 세 단계(F12). 달력은 하나다(F19): 거래/사진·기록일/업로드일 전환이 없고 사진은 기록일 기준만 쓴다.
+// - 일: 월 달력과 고른 날의 거래(위)·캡처(아래). 월: 한 해 12개월(3×4). 년: 10년(3×4, 마지막 두 칸은 비움).
+// - 일 칸: 그날 실현손익 줄임값과 거래 수. 거래 없이 사진만 있는 날은 작은 점(접근성 이름에 '사진 N장').
+// - 칸의 초록은 사진(기록일) 또는 거래(거래일)가 한 건 이상 있는 기간이다.
+// - 예전 주소의 view=photos·basis=upload는 무시하고 같은 날짜·단계로 연다(주소에서 지운다).
 // - 아래 종합은 실제로 고른 날·달·해다(격자에 보이는 범위가 아니다). 값은 서버 응답 그대로다.
 // - 단계를 바꾸면 판이 선택 칸으로 줄어들거나(일→월→년) 고른 칸에서 판으로 커진다(년→월→일).
 // 데이터: 일 = /api/dashboard?from=&to=(by_date·totals)와 /api/calendar, 월·년 = /api/calendar/overview.
 
 import { h, uid } from './dom.js';
-import { api } from './api.js';
-import { getCalendar, getCalendarOverview, getDashboard, getStats, onDataChange } from './state.js';
+import { getCalendar, getCalendarOverview, getDashboard, onDataChange } from './state.js';
 import { captureGrid } from './grid.js';
 import { NONE, formatCompact, formatCount, formatPnl, formatWon, groupDigits, isNum } from './format.js';
 import {
@@ -42,10 +42,8 @@ import {
   yearOfMonth,
 } from './calendar-zoom.js';
 
-const BASIS_NOTE = {
-  record: '기록일 기준: 사진에 직접 연결한 날짜로 봅니다. 날짜가 여러 개인 사진은 각 날짜에 모두 나옵니다.',
-  upload: '업로드일 기준: 서버에 올린 날(한국 시간)로 봅니다. 기록 날짜와 다를 수 있습니다.',
-};
+// 달력의 사진은 기록일 기준 하나다(F19).
+const PHOTO_BASIS = 'record';
 
 const LEVELS = ['day', 'month', 'year'];
 
@@ -75,8 +73,8 @@ function overviewItems(data, unit, year = null) {
 export async function renderDates(container, route, ctx) {
   const today = todayYmd();
   const params = route.params;
-  let mode = params.get('view') === 'photos' ? 'photos' : 'trades';
-  let basis = params.get('basis') === 'upload' ? 'upload' : 'record';
+  // 예전 주소의 보기·기준 쿼리(view=photos, basis=upload). 값은 쓰지 않고 처음 그릴 때 주소에서만 지운다.
+  const legacyQuery = params.has('view') || params.has('basis');
   // 고른 날(일 보기의 선택)과 고른 달(월·년 보기의 선택). 해는 고른 달의 해다.
   let selected = inRangeDate(params.get('date')) ? params.get('date') : today;
   // 날짜 링크 없이 처음 연 기본 '오늘'이면 참. 이 날은 그 달의 기억을 덮지도, 달에 들어갈 때 가리지도 않는다(계약 F12).
@@ -98,23 +96,11 @@ export async function renderDates(container, route, ctx) {
   let sumToken = 0;
   const cells = new Map(); // 'YYYY-MM-DD' → {btn, line1, line2}
 
-  const photoBasis = () => (mode === 'photos' ? basis : 'record');
   const selYear = () => yearOfMonth(selMonth);
 
   // ----- 뼈대 -----
-  const tradesBtn = h('button', { type: 'button', class: 'seg-btn', onclick: () => setMode('trades') }, '거래');
-  const photosBtn = h('button', { type: 'button', class: 'seg-btn', onclick: () => setMode('photos') }, '사진');
-  const recordBtn = h('button', { type: 'button', class: 'seg-btn', onclick: () => setBasis('record') }, '기록일');
-  const uploadBtn = h('button', { type: 'button', class: 'seg-btn', onclick: () => setBasis('upload') }, '업로드일');
-  const basisRow = h(
-    'div',
-    { class: 'basis-row' },
-    h('div', { class: 'segmented', role: 'group', 'aria-label': '사진 날짜 기준' }, recordBtn, uploadBtn),
-  );
-  const note = h('p', { class: 'hint' });
-
   const monthTitle = h('button', { type: 'button', class: 'btn cal-title month-select-title', 'aria-live': 'polite', onclick: () =>
-    openMonthPicker({ month, basis: photoBasis(), onSelect: (value) => enterMonth(value) }),
+    openMonthPicker({ month, onSelect: (value) => enterMonth(value) }),
   });
   const prevMonthBtn = h('button', { type: 'button', class: 'btn btn-icon', 'aria-label': '이전 달', onclick: () => shiftMonth(-1) }, '‹');
   const nextMonthBtn = h('button', { type: 'button', class: 'btn btn-icon', 'aria-label': '다음 달', onclick: () => shiftMonth(1) }, '›');
@@ -201,14 +187,11 @@ export async function renderDates(container, route, ctx) {
   const levelButtons = LEVELS.map((value, i) =>
     h('button', { type: 'button', class: 'seg-btn', onclick: () => setUnit(value) }, ['일', '월', '년'][i]));
   const levelSwitch = h('div', { class: 'segmented segmented-fill calendar-levels', role: 'group', 'aria-label': '일·월·년 보기' }, levelButtons);
-  const modeSwitch = h('div', { class: 'segmented', role: 'group', 'aria-label': '달력 보기' }, tradesBtn, photosBtn);
   const root = h(
     'section',
     { class: 'view' },
-    h('div', { class: 'view-head' }, h('h1', { class: 'view-title' }, '달력'), modeSwitch),
+    h('div', { class: 'view-head' }, h('h1', { class: 'view-title' }, '달력')),
     levelSwitch,
-    basisRow,
-    note,
     stage.el,
     monthSum,
     day,
@@ -278,58 +261,21 @@ export async function renderDates(container, route, ctx) {
     if (unit !== 'day') query.set('unit', unit);
     if (unit === 'month' && viewYear !== selYear()) query.set('year', String(viewYear));
     if (unit === 'year' && viewDecade !== decadeOf(selYear())) query.set('decade', String(viewDecade));
-    if (mode === 'photos') query.set('view', 'photos');
-    if (mode === 'photos' && basis !== 'record') query.set('basis', basis);
     const qs = query.toString();
     ctx.replaceRoute(qs ? `#/calendar?${qs}` : '#/calendar');
   }
 
-  // ----- 보기·기준 -----
+  // ----- 단계별 보이기 -----
+  legend.textContent =
+    '초록 칸은 거래 또는 사진(기록일 기준)이 있는 날입니다. 칸의 금액은 그날 매도에 적힌 실현손익을 줄여 쓴 값입니다(+ 이익, - 손실). 거래 없이 사진만 있는 날은 점으로 표시합니다. 날을 누르면 정확한 값이 나옵니다.';
+  monthBoard.setLegend('초록 칸은 거래 또는 사진(기록일 기준)이 있는 달입니다. 테두리는 고른 달입니다.');
+  yearBoard.setLegend('초록 칸은 거래 또는 사진(기록일 기준)이 있는 해입니다. 테두리는 고른 해입니다.');
+
   function renderMode() {
-    tradesBtn.setAttribute('aria-pressed', String(mode === 'trades'));
-    photosBtn.setAttribute('aria-pressed', String(mode === 'photos'));
-    recordBtn.setAttribute('aria-pressed', String(basis === 'record'));
-    uploadBtn.setAttribute('aria-pressed', String(basis === 'upload'));
     for (const [i, btn] of levelButtons.entries()) btn.setAttribute('aria-pressed', String(LEVELS[i] === unit));
-    // 위쪽 전환·기준 줄은 단계와 상관없이 같게 두어 달력 자리가 움직이지 않게 한다.
-    basisRow.hidden = mode !== 'photos';
-    note.hidden = mode !== 'photos';
-    note.textContent = mode === 'photos' ? BASIS_NOTE[basis] : '';
-    monthSum.hidden = unit !== 'day' || mode !== 'trades';
+    monthSum.hidden = unit !== 'day';
     day.hidden = unit !== 'day';
     periodSum.hidden = unit === 'day';
-    const basisName = photoBasis() === 'upload' ? '업로드일' : '기록일';
-    legend.textContent =
-      mode === 'trades'
-        ? '초록 칸은 거래 또는 사진(기록일 기준)이 있는 날입니다. 칸의 금액은 그날 매도에 적힌 실현손익을 줄여 쓴 값입니다(+ 이익, - 손실). 날을 누르면 정확한 값이 나옵니다.'
-        : `초록 칸은 사진(${basisName} 기준) 또는 거래가 있는 날입니다. 칸의 숫자는 그날의 사진 수입니다.`;
-    calendar.classList.toggle('is-trades', mode === 'trades');
-    monthBoard.setBasis(photoBasis(), `초록 칸은 ${basisName} 기준 사진 또는 거래가 있는 달입니다. 테두리는 고른 달입니다.`);
-    yearBoard.setBasis(photoBasis(), `초록 칸은 ${basisName} 기준 사진 또는 거래가 있는 해입니다. 테두리는 고른 해입니다.`);
-  }
-
-  function setMode(next) {
-    if (mode === next) return;
-    mode = next;
-    renderMode();
-    syncRoute();
-    basisChanged();
-  }
-
-  function setBasis(next) {
-    if (basis === next) return;
-    basis = next;
-    renderMode();
-    syncRoute();
-    basisChanged();
-  }
-
-  /** 사진 기준이 바뀌면 일 판을 다시 칠하고(월·년 판은 같은 응답으로 다시 칠해졌다), 고를 날짜도 다시 찾는다. */
-  function basisChanged() {
-    if (unit !== 'day') return;
-    renderCalendar();
-    renderPhotos();
-    if (restoreState) resolveMonthDate(selMonth);
   }
 
   // ----- 단계 바꾸기(확대·축소) -----
@@ -405,11 +351,11 @@ export async function renderDates(container, route, ctx) {
     }
   }
 
-  /** 그 달의 사진(기준대로) 날짜와 거래일을 합친 가장 늦은 기록일. 조회 실패는 오류로 던진다. */
-  async function latestRecordDate(value, photoBasisValue) {
+  /** 그 달의 사진(기록일) 날짜와 거래일을 합친 가장 늦은 기록일. 조회 실패는 오류로 던진다. */
+  async function latestRecordDate(value) {
     const range = monthRange(value);
     const [days, dash] = await Promise.all([
-      getCalendar(value, photoBasisValue),
+      getCalendar(value, PHOTO_BASIS),
       getDashboard({ from: range.from, to: range.to, scope: 'all' }),
     ]);
     if (!dash || !Array.isArray(dash.by_date)) throw new Error('거래 기록 응답을 읽지 못했습니다.');
@@ -427,7 +373,7 @@ export async function renderDates(container, route, ctx) {
     restoreState = 'pending';
     paintRestore();
     try {
-      const latest = await latestRecordDate(value, photoBasis());
+      const latest = await latestRecordDate(value);
       if (token !== restoreToken || unit !== 'day' || selMonth !== value || !root.isConnected) return;
       restoreState = null;
       paintRestore();
@@ -561,7 +507,7 @@ export async function renderDates(container, route, ctx) {
       if (token !== sumToken || unit !== kind || !root.isConnected) return;
       const items = overviewItems(data, kind, kind === 'month' ? year : null);
       const row = items.find((item) => item.period === period) || emptyPeriod(period);
-      const empty = !(row.record_assets > 0 || row.uploaded_assets > 0 || row.trades > 0);
+      const empty = !(row.record_assets > 0 || row.trades > 0);
       sumBody.replaceChildren(
         ...[
           empty ? h('p', { class: 'hint' }, kind === 'month' ? '이 달에는 사진과 거래 기록이 없습니다.' : '이 해에는 사진과 거래 기록이 없습니다.') : null,
@@ -682,10 +628,9 @@ export async function renderDates(container, route, ctx) {
     calendarStatus.setAttribute('role', 'status');
     grid.setAttribute('aria-busy', 'true');
     calendar.classList.add('is-loading');
-    if (mode === 'trades') monthSum.replaceChildren(h('p', { class: 'list-status', role: 'status' }, '불러오는 중…'));
-    else monthSum.replaceChildren();
+    monthSum.replaceChildren(h('p', { class: 'list-status', role: 'status' }, '불러오는 중…'));
     const [photosRes, dashRes] = await Promise.allSettled([
-      getCalendar(value, photoBasis()),
+      getCalendar(value, PHOTO_BASIS),
       getDashboard({ from: range.from, to: range.to, scope: 'all' }),
     ]);
     if (token !== monthToken || !root.isConnected) return;
@@ -717,19 +662,18 @@ export async function renderDates(container, route, ctx) {
         extra.push(`거래 ${groupDigits(trades)}건`);
         if (pnl !== null) {
           extra.push(`실현손익 ${formatPnl(pnl).text}`);
-          if (mode === 'trades') {
-            const c = formatCompact(pnl);
-            cell.line1.textContent = c.text;
-            cell.line1.className = `cal-line cal-pnl num ${c.cls}`;
-            cell.btn.classList.toggle('day-plus', pnl > 0);
-            cell.btn.classList.toggle('day-minus', pnl < 0);
-          }
+          const c = formatCompact(pnl);
+          cell.line1.textContent = c.text;
+          cell.line1.className = `cal-line cal-pnl num ${c.cls}`;
+          cell.btn.classList.toggle('day-plus', pnl > 0);
+          cell.btn.classList.toggle('day-minus', pnl < 0);
         }
-        if (mode === 'trades') cell.line2.textContent = `${trades > 99 ? '99+' : trades}건`;
+        cell.line2.textContent = `${trades > 99 ? '99+' : trades}건`;
       }
       if (photos) {
-        extra.push(`사진 ${photos}장`);
-        if (mode === 'photos') cell.line2.textContent = photos > 99 ? '99+' : String(photos);
+        extra.push(`사진 ${groupDigits(photos)}장`);
+        // 거래 없이 사진만 있는 날: 거래 수 자리에 작은 점(뜻은 접근성 이름의 '사진 N장'). 거래가 있는 날은 거래 표시가 먼저다.
+        if (!row) cell.line2.replaceChildren(h('span', { class: 'cal-dot' }));
       }
       // 사진 또는 거래가 있으면 초록. 어느 한쪽을 못 읽었으면 '없음'이라 단정하지 않는다.
       const has = photos > 0 || Boolean(row);
@@ -747,9 +691,7 @@ export async function renderDates(container, route, ctx) {
         h('button', { type: 'button', class: 'btn btn-small', onclick: () => loadMonth() }, '다시 시도'),
       );
     }
-    if (mode !== 'trades') {
-      monthSum.replaceChildren();
-    } else if (tradesOk) {
+    if (tradesOk) {
       monthSum.replaceChildren(...monthSummary(data, byDate).filter(Boolean));
     } else {
       monthSum.replaceChildren(
@@ -926,61 +868,19 @@ export async function renderDates(container, route, ctx) {
     dayPager.load();
   }
 
-  /** 빈 날(사진): 안내와 함께 가장 최근 날짜로 가는 버튼을 붙인다. */
-  function emptyPhotos(token) {
-    const box = h(
-      'div',
-      { class: 'empty' },
-      h('p', null, photoBasis() === 'record' ? '이 날짜에 연결된 캡처가 없습니다.' : '이 날짜에 올린 캡처가 없습니다.'),
-    );
-    if (mode === 'photos') fillLatest(box, token);
-    return box;
-  }
-
-  async function fillLatest(box, token) {
-    try {
-      const stats = await getStats();
-      let latest = null;
-      if (basis === 'record') {
-        latest = stats.latest_date;
-      } else {
-        // 업로드 기준 정렬은 uploaded_at 내림차순이므로 첫 장이 가장 최근에 올린 사진이다.
-        const res = await api.listAssets({ date_basis: 'upload', limit: 1 });
-        const first = Array.isArray(res.items) ? res.items[0] : null;
-        latest = first ? first.upload_date : null;
-      }
-      if (token !== photoToken) return;
-      if (inRangeDate(latest) && latest !== selected) {
-        const label = basis === 'record' ? '최근 기록 날짜로 이동' : '최근 업로드 날짜로 이동';
-        box.append(
-          h('button', { type: 'button', class: 'btn btn-primary', onclick: () => goTo(latest) }, `${label} · ${formatDateLong(latest)}`),
-        );
-      } else if (!latest && stats.assets === 0) {
-        box.append(h('p', null, '아직 올린 사진이 없습니다. ‘+ 기록’으로 캡처를 올려 보세요.'));
-      } else if (!latest && basis === 'record') {
-        box.append(
-          h('p', null, '기록 날짜를 넣은 사진이 아직 없습니다.'),
-          h('a', { class: 'btn', href: '#/captures/c/state%3Aundated' }, '날짜 없는 캡처 보기'),
-        );
-      }
-    } catch {
-      // 최근 날짜를 알 수 없으면 버튼 없이 안내만 둔다.
-    }
-  }
-
+  /** 그날 사진(기록일 기준). 없으면 짧은 안내만 둔다(F19). */
   function renderPhotos() {
     photoToken += 1;
     const token = photoToken;
-    const currentBasis = photoBasis();
     photosCount.textContent = '불러오는 중…';
     const pager = captureGrid({
-      query: { date: selected, date_basis: currentBasis },
+      query: { date: selected, date_basis: PHOTO_BASIS },
       group: 'none',
       onFirst: (total) => {
-        if (token === photoToken) photosCount.textContent = `${groupDigits(total)}장${currentBasis === 'upload' ? ' · 업로드일 기준' : ''}`;
+        if (token === photoToken) photosCount.textContent = `${groupDigits(total)}장`;
       },
       onError: () => { if (token === photoToken) photosCount.textContent = '조회 실패'; },
-      renderEmpty: () => emptyPhotos(token),
+      renderEmpty: () => h('p', { class: 'hint' }, '이 날짜에 연결된 캡처가 없습니다.'),
     });
     photosList.replaceChildren(pager.el);
     return pager.load();
@@ -1015,6 +915,7 @@ export async function renderDates(container, route, ctx) {
 
   // ----- 처음 그리기 -----
   renderMode();
+  if (legacyQuery) syncRoute(); // 예전 view·basis 쿼리를 주소에서 지운다(날짜·단계는 그대로).
   if (unit === 'month') {
     paintMonthRange();
     stage.show(monthBoard.el);

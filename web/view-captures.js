@@ -21,6 +21,32 @@ const STATUS_OPTION = { needs_review: '확인 필요', confirmed: '확인됨', u
 const SIDE_FILTER_LABEL = { buy: '매수 (함께 있는 것 포함)', sell: '매도 (함께 있는 것 포함)', both: '매수·매도 함께', none: '해당 없음' };
 const STATE_TITLES = { needs_review: '확인 필요', undated: '날짜 없음' };
 const RECENT_SEARCH_KEY = 'moa-capture-recent-searches';
+// '전체'의 정렬(F19): 기록 날짜순(기본) | 올린 순(GET /api/assets?date_basis=upload). 이 기기에 기억하고 주소(sort)에도 싣는다.
+const SORTS = [
+  ['record', '기록 날짜순'],
+  ['upload', '올린 순'],
+];
+const SORT_KEYS = SORTS.map(([key]) => key);
+const SORT_KEY = 'moa-capture-sort';
+
+/** 이 기기에 기억한 정렬. 없거나 모르는 값·저장소 오류면 null. */
+function rememberedSort() {
+  try {
+    const value = localStorage.getItem(SORT_KEY);
+    return SORT_KEYS.includes(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberSort(value) {
+  if (!SORT_KEYS.includes(value)) return;
+  try {
+    localStorage.setItem(SORT_KEY, value);
+  } catch {
+    // 저장소를 못 써도 주소의 정렬로 그대로 동작한다.
+  }
+}
 let recentMemory = [];
 let recentStorageFailed = false;
 
@@ -68,13 +94,14 @@ export function collectionHash(id) {
   return `#/captures/c/${encodeURIComponent(id)}`;
 }
 
-/** 조건 → 주소. */
+/** 조건 → 주소. sort('record'|'upload')를 주면 주소에 싣는다(없으면 화면이 기억한 정렬로 연다). */
 export function capturesHash(values = {}) {
   const query = new URLSearchParams();
   for (const key of FILTER_KEYS) {
     const value = typeof values[key] === 'string' ? values[key].trim() : '';
     if (value) query.set(key, value);
   }
+  if (SORT_KEYS.includes(values.sort)) query.set('sort', values.sort);
   const qs = query.toString();
   return qs ? `#/captures?${qs}` : '#/captures';
 }
@@ -435,9 +462,25 @@ export async function renderCaptures(container, route, ctx) {
   return renderAll(container, route, ctx);
 }
 
+/** '기록 날짜순 | 올린 순' 전환. 링크라서 고르면 주소가 바뀌고, 그 주소의 정렬을 기억한다. */
+function sortSwitch(current, hashFor) {
+  return h(
+    'nav',
+    { class: 'segmented sort-switch', 'aria-label': '캡처 정렬' },
+    SORTS.map(([key, text]) => h('a', { class: 'seg-btn', href: hashFor(key), 'aria-current': key === current ? 'true' : null }, text)),
+  );
+}
+
 async function renderAll(container, route, ctx) {
   const f = readFilters(route.params);
   const filterCount = FILTER_KEYS.filter((key) => key !== 'q' && f[key]).length;
+  // 정렬: 주소 값이 있으면 그것을 쓰고 기억한다. 없으면 기억한 값(없으면 기록 날짜순)으로 열고 주소에 싣는다.
+  const askedSort = SORT_KEYS.includes(route.params.get('sort')) ? route.params.get('sort') : null;
+  const sort = askedSort || rememberedSort() || 'record';
+  if (askedSort) rememberSort(askedSort);
+  else if (sort !== 'record' && ctx.replaceRoute) ctx.replaceRoute(capturesHash({ ...f, sort }));
+  f.sort = sort;
+  const byUpload = sort === 'upload';
   let grid = null;
   const sel = selectionUi(() => grid);
 
@@ -459,8 +502,9 @@ async function renderAll(container, route, ctx) {
   const filterForm = h(
     'form',
     { class: 'filter-grid', novalidate: true },
-    labeled('시작일 (기록 날짜)', fromIn),
-    labeled('종료일 (기록 날짜)', toIn),
+    // 올린 순(date_basis=upload)에서는 서버가 기간을 올린 날짜로 거른다(계약 GET /api/assets). 이름도 그에 맞춘다.
+    labeled(byUpload ? '시작일 (올린 날짜)' : '시작일 (기록 날짜)', fromIn),
+    labeled(byUpload ? '종료일 (올린 날짜)' : '종료일 (기록 날짜)', toIn),
     labeled('종목', instIn),
     labeled('모음(태그)', tagIn),
     labeled('자료 유형', kindSel),
@@ -490,6 +534,7 @@ async function renderAll(container, route, ctx) {
         kind: kindSel.value,
         side: sideSel.value,
         status: statusSel.value,
+        sort,
       }),
     );
   });
@@ -505,7 +550,11 @@ async function renderAll(container, route, ctx) {
   const clearBtn = searching ? h('a', { class: 'btn btn-small', href: '#/captures' }, '조건 지우기') : null;
 
   grid = captureGrid({
-    query: { q: f.q, from: f.from, to: f.to, instrument: f.instrument, tag: f.tag, kind: f.kind, side: f.side, status: f.status },
+    query: {
+      q: f.q, from: f.from, to: f.to, instrument: f.instrument, tag: f.tag, kind: f.kind, side: f.side, status: f.status,
+      date_basis: byUpload ? 'upload' : undefined,
+    },
+    group: byUpload ? 'upload-month' : 'month',
     selection: sel.selection,
     onFirst: (total) => {
       if (typeof total === 'number') countLine.textContent = searching ? `찾은 캡처 ${groupDigits(total)}장` : `캡처 ${groupDigits(total)}장`;
@@ -523,6 +572,7 @@ async function renderAll(container, route, ctx) {
       h('header', { class: 'view-head' }, h('h1', { class: 'view-title' }, '캡처'), h('div', { class: 'head-actions' }, sel.startBtn)),
       recognizeCard(),
       h('div', { class: 'cap-tools' }, searchForm(f.q, (q) => ctx.go(capturesHash({ ...f, q }))), modeSwitch('all'), tidyChips(), filters),
+      sortSwitch(sort, (key) => capturesHash({ ...f, sort: key })),
       h('div', { class: 'cond-line' }, countLine, clearBtn),
       grid.el,
       sel.bar,
