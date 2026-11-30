@@ -773,3 +773,38 @@
 - 시험은 TEMP에 만든 가짜 키와 JWT를 검증하는 가짜 GitHub로만 한다. 저장소에 PEM을 넣지 않는다. 실제 GitHub에는 요청하지 않는다.
 - 실제 키는 저장소·worktree 밖 `%LOCALAPPDATA%\MaemaeMoa\github-app\`에 있다. **에이전트는 `%LOCALAPPDATA%\MaemaeMoa\` 아래를 열지도, 나열하지도, 읽지도 않는다.** 운영 확인은 경로·존재·ACL 참/거짓만 본다.
 - 목표 서버·웹 버전은 0.11.0이다. 8780 반영은 설계 11절 순서로 총괄이 별도 배정한다. 8765·NAS는 그대로 둔다.
+
+## F18 앱 업데이트 알림
+
+사용자 결정(2026-11-30): "서버에 업데이트 기능을 넣을 수 있나? 새로운 apk 나오면 받으라고" → "진행해, 0.11.0부터 진행하자". 새 APK가 나오면 서버가 앱 안에서 알리고, 같은 서버에서 APK를 내려받게 한다. 설치는 Android 설치 확인 화면에서 사용자가 직접 누른다(조용한 자동 설치는 하지 않는다). 외부 서비스로 요청하지 않는다.
+
+### 대상과 앱 버전
+
+- Android 앱 0.11.0부터 WebView 사용자 에이전트에 `MaemaeMoaAndroid/1`과 함께 `MaemaeMoaApp/<versionName>` 토큰이 있다(`docs/tasks/apk-0.11.0-release.md`). 이 토큰이 있는 앱에서만 알림을 보인다. 토큰이 없는 예전 앱(0.9.0 이하)과 일반 브라우저에는 알림·받기 단추를 보이지 않는다.
+- 버전 비교는 `major.minor.patch` 세 자리 숫자(ASCII)로 한다. 형식이 다르면 비교하지 않고 알리지 않는다. 최신 판이 앱 판보다 높을 때만 알린다.
+
+### 최신 APK 정보 (서버)
+
+- 서버 설정 `MOA_APK_DIR`(절대 경로)이 있을 때만 켠다. 없으면 기능이 꺼지고 다른 동작은 그대로다. 폴더는 Git 밖이다(8780은 메인 폴더의 Git 무시 `dist\`).
+- 그 폴더의 `latest.json`: `{"version_name": "0.11.0", "version_code": 4, "file": "maemae-moa-0.11.0-debug.apk", "sha256": "<64자 소문자 hex>", "size": <바이트>, "published_at": "<ISO 8601 UTC>"}`. 모르는 키는 무시한다. `file`은 경로 구분자·`..` 없는 파일 이름이고 `.apk`로 끝난다.
+- 서버는 파일이 그 폴더 안 일반 파일이고(`resolve` 뒤 포함 관계 확인), 크기가 `size`와 같고 200 MiB 이하이며, SHA-256이 `sha256`과 같을 때만 "있음"으로 본다. 해시는 파일 크기·수정 시각이 같으면 다시 계산하지 않는다. 어느 하나라도 어긋나면 "없음"으로 보고 서버 기록에 고정 문장 한 줄(경로·값 없이)만 남긴다.
+- 릴리스 때 원장이 APK 복사와 함께 `latest.json`을 임시 파일 → 교체로 쓴다. 서버는 요청 때 읽으므로 재시작이 필요 없다.
+
+### API (세션 인증, 기기 토큰에는 열지 않는다)
+
+- `GET /api/app/android` → `{"available": bool, "latest": {"version_name", "version_code", "size", "sha256", "published_at"} | null}`. 꺼져 있거나 "없음"이면 `available:false`, `latest:null`. 경로·폴더는 내지 않는다.
+- `GET /api/app/android/apk` → 있을 때 APK 본문. `Content-Type: application/vnd.android.package-archive`, `Content-Disposition: attachment; filename="<file>"`, `Content-Length`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. 없으면 404 `{"detail": "받을 수 있는 앱 파일이 없습니다."}`. 클라이언트가 파일 이름·판을 고를 수 없다.
+- 기존 Host/Origin 검증과 오류 형식을 따른다.
+
+### 화면
+
+- 앱 안(토큰 있음)에서 `latest`가 앱 판보다 높으면 홈 위쪽에 알림 띠: "새 앱 <판>이 나왔습니다." + **받기** + **나중에**.
+  - **받기**는 같은 출처 `/api/app/android/apk` 링크다. 앱의 내려받기(DownloadManager, 세션 쿠키 포함)로 저장되고, 안내 문장 "내려받기가 끝나면 알림을 눌러 설치하세요. 처음 한 번은 '이 출처 허용'을 켜야 할 수 있습니다."를 보인다.
+  - **나중에**는 그 판을 이 기기에 기억해(브라우저 저장소, 실패해도 동작) 같은 판으로는 띠를 다시 띄우지 않는다. 더 높은 판이 나오면 다시 띄운다.
+- 설정 화면에 "앱 버전 <앱 판>" 줄을 두고, 새 판이 있으면 "최신 <판> · 받기"를 함께 보인다(나중에와 무관하게 늘 보인다). 앱 밖 브라우저에서는 이 줄을 보이지 않는다.
+- 오프라인·조회 실패면 띠를 보이지 않고 기존 화면은 그대로다.
+
+### 시험·운영
+
+- 시험은 TEMP의 가짜 APK 파일과 `latest.json`으로 한다(실제 APK를 저장소에 넣지 않는다). 크기·해시 불일치, 폴더 밖 파일, 경로 구분자, 형식이 다른 판, 꺼짐, 인증 없음·기기 토큰을 확인한다.
+- 목표 서버·웹 버전 0.12.0, 서비스 워커 캐시 `moa-shell-v26`. 8780 반영 때 설정에 `MOA_APK_DIR`를 더한다. 8765·NAS는 그대로 둔다.
