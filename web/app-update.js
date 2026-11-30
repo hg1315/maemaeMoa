@@ -72,16 +72,21 @@ function fetchLatest() {
   return pending;
 }
 
+/** 서버 최신 APK 판([x, y, z]) 또는 null. 앱 밖·예전 앱·오프라인이면 서버에 묻지도 않는다. 실패도 null. */
+function serverLatest() {
+  if (!appVersion()) return Promise.resolve(null);
+  if (globalThis.navigator && globalThis.navigator.onLine === false) return Promise.resolve(null);
+  return fetchLatest();
+}
+
 /**
  * 알릴 새 판이 있는가. → {app, latest}([x, y, z] 둘) 또는 null.
  * 앱 밖·예전 앱·오프라인이면 서버에 묻지도 않는다.
  */
 export async function checkUpdate() {
   const app = appVersion();
-  if (!app) return null;
-  if (globalThis.navigator && globalThis.navigator.onLine === false) return null;
-  const latest = await fetchLatest();
-  if (!latest || compareVersions(latest, app) <= 0) return null;
+  const latest = await serverLatest();
+  if (!app || !latest || compareVersions(latest, app) <= 0) return null;
   return { app, latest };
 }
 
@@ -223,8 +228,9 @@ function menuParts(title, sub) {
 /**
  * `+` 메뉴 항목(캡처 올리기 바로 아래). 보일 것이 없으면 null.
  * - 'open': 누르면 onOpen()(메뉴를 닫고 openClassify를 부르는 쪽은 app.js).
- * - 'update': 누를 수 없는 같은 모양의 칸에 '새 앱(0.14.0 이상)이 필요합니다.'. F18 조회에서 지금 앱보다 높고
- *   0.14.0 이상인 APK가 있을 때만 받기(같은 /api/app/android/apk)와, 누른 뒤 설치 안내를 보인다.
+ * - 'update': 누를 수 없는 같은 모양의 칸에 '새 앱(0.14.0 이상)이 필요합니다.'. F18 조회의 서버 최신 APK 판이
+ *   0.14.0 이상일 때만 받기(같은 /api/app/android/apk)와, 누른 뒤 설치 안내를 보인다. 그보다 낮거나 없으면 안내만
+ *   (받아도 분류하기를 쓸 수 없다). F18 띠의 '나중에'와 무관하게 이 받기는 남는다(계약 a22e41d).
  */
 export function classifyMenuItem({ onOpen } = {}) {
   const access = classifyAccess();
@@ -244,9 +250,9 @@ export function classifyMenuItem({ onOpen } = {}) {
     ...menuParts('캡처 분류하기', `새 앱(${versionText(CLASSIFY_MIN)} 이상)이 필요합니다.`),
     actions,
   );
-  checkUpdate()
-    .then((found) => {
-      if (!found || compareVersions(found.latest, CLASSIFY_MIN) < 0) return;
+  serverLatest()
+    .then((latest) => {
+      if (!latest || compareVersions(latest, CLASSIFY_MIN) < 0) return;
       actions.replaceChildren(downloadLink('받기', hint), hint);
       actions.hidden = false;
     })
