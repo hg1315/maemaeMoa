@@ -1,9 +1,9 @@
 // F20 웹 '+' 메뉴의 앱 판 조건 UI 점검(Claude 검증, 준비만 — 총괄 UI 슬롯에서 돈다).
-// 기준: 계약 F20(main 975d47d) '들어가는 곳'과 '구현 확정'의 웹 '+' 메뉴 줄, F18 '대상과 앱 버전'·'해석 확정'(앱 판별·판 형식).
-//   "MaemaeMoaApp/ 판이 0.14.0 이상이면 '캡처 분류하기'(→ maemaemoa://classify), 0.11.0 이상 0.14.0 미만이면 같은 자리에
-//    '새 앱(0.14.0 이상)이 필요합니다'와 F18 받기(서버에 더 높은 APK가 있을 때만 받기 단추), 토큰 없는 예전 앱·일반 브라우저는 메뉴 항목 없음."
-//   "웹 '+' 메뉴의 '캡처 올리기' 바로 아래" / "서버에 새 경로를 만들지 않는다".
-//   해석(총괄 확인 필요): 판 형식이 깨진 토큰(0.14, 0.14.0-beta, 전각 숫자)은 F18 해석 확정("토큰이 없거나 앱 판 형식이 깨졌으면")을 따라 앱이 아닌 것으로 본다.
+// 기준: 계약 F20(main a22e41d) '들어가는 곳'(859행)과 '구현 확정'의 웹 '+' 메뉴 줄(910행), F18 '대상과 앱 버전'·'해석 확정'(앱 판별).
+//   910 "MaemaeMoaApp/ 판이 0.14.0 이상이면 '캡처 분류하기'(→ maemaemoa://classify), 0.11.0 이상 0.14.0 미만이면 같은 자리에
+//        '새 앱(0.14.0 이상)이 필요합니다'와 F18 받기(서버 최신 APK 판이 0.14.0 이상일 때만 받기 단추. 그보다 낮으면 안내만).
+//        F18 띠의 '나중에'와 무관하게 이 받기는 남는다. 앱 판 형식이 깨진 토큰은 메뉴 항목 없음, 토큰 없는 예전 앱·일반 브라우저는 메뉴 항목 없음."
+//   859 "웹 '+' 메뉴의 '캡처 올리기' 바로 아래" / "서버에 새 경로를 만들지 않는다".
 // 구현 내부(클래스·변수·저장소 키)를 보지 않고 공개 DOM·글자·링크 주소·내비게이션 요청만 본다. 사용자 에이전트는 CDP로 흉내 낸다.
 // 실행: $env:MOA_TEST_ROOT='<후보>'; $env:MOA_TEST_PYTHON='<python>'; node tests/check_f20_menu_ui.mjs
 //   임시 MOA_DATA_DIR·MOA_APK_DIR(지어낸 APK 바이트와 latest.json, F18 형식)로 127.0.0.1:8776(MOA_F20_UI_PORT, 8771~8779) 서버와
@@ -46,7 +46,7 @@ const dataDir = mkdtempSync(join(tmpdir(), 'moa-f20menu-data-'));
 const apkDir = mkdtempSync(join(tmpdir(), 'moa-f20menu-apk-'));
 const profile = mkdtempSync(join(tmpdir(), 'moa-f20menu-edge-'));
 const output = mkdtempSync(join(tmpdir(), 'moa-f20menu-results-'));
-const report = { spec: '계약 F20(main 975d47d) 웹 + 메뉴 + F18 판 규칙', base: BASE, root: ROOT, checks: [], console: [], expected_launch: [],
+const report = { spec: '계약 F20 910행(main a22e41d) 웹 + 메뉴 + F18 판 규칙', base: BASE, root: ROOT, checks: [], console: [], expected_launch: [],
   foreign_console: [], external: [], navigations: [], notes: [], output };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(action, message, timeout = 10000) {
@@ -210,9 +210,9 @@ function expectNotice(s, label, withDownload) {
   assert.equal(s.after, 'notice', `${label}: '${UPLOAD}' 바로 다음 자리에 안내가 없음(다음: ${s.afterText})`);
   assert(s.noticeBelow, `${label}: 안내가 '${UPLOAD}' 아래에 있지 않음`);
   if (withDownload) {
-    assert(s.download, `${label}: 서버에 더 높은 APK(${current?.version_name})가 있는데 받기가 없음`);
+    assert(s.download, `${label}: 서버 최신 APK(${current?.version_name})가 0.14.0 이상인데 받기가 없음`);
     assert.equal(s.download.href, `${BASE}/api/app/android/apk`, `${label}: 받기가 같은 출처 /api/app/android/apk가 아님`);
-  } else assert.equal(s.download, null, `${label}: 서버에 더 높은 APK가 없는데 받기가 있음`);
+  } else assert.equal(s.download, null, `${label}: 서버 최신 APK가 없거나 0.14.0 미만(${current?.version_name ?? '없음'})인데 받기가 있음`);
 }
 
 try {
@@ -277,7 +277,7 @@ try {
     await check(`${label}: '+' 메뉴에 '${UPLOAD}'만, 분류하기·새 앱 안내 없음`, async () => { expectNone(await scenario(ua), label); });
   }
   for (const v of ['0.14', '0.14.0-beta', '０.14.0']) {
-    await check(`[해석: F18 판 형식] 판 형식이 깨진 앱(${v}): 분류하기·새 앱 안내 없음`, async () => { expectNone(await scenario(UA.app(v)), `앱 ${v}`); });
+    await check(`판 형식이 깨진 앱 토큰(${v}): 분류하기·새 앱 안내 없음(910행)`, async () => { expectNone(await scenario(UA.app(v)), `앱 ${v}`); });
   }
 
   // ---- 0.14.0 이상: 캡처 분류하기 ----
@@ -308,7 +308,7 @@ try {
     assert.equal(await cdp.eval('location.href'), before, '분류하기를 누른 뒤 웹 주소가 바뀜');
   });
 
-  // ---- 0.11.0 이상 0.14.0 미만: 새 앱 안내 + 받기(서버에 더 높은 APK가 있을 때만) ----
+  // ---- 0.11.0 이상 0.14.0 미만: 새 앱 안내 + 받기(서버 최신 APK 판이 0.14.0 이상일 때만, '나중에'와 무관) ----
   for (const v of ['0.11.0', '0.12.1', '0.13.0', '0.13.9']) {
     await check(`앱 ${v}, 서버 최신 0.14.0: '${UPLOAD}' 바로 아래 '${NOTICE}' + 받기(같은 출처 APK), 분류하기 없음`, async () => {
       const s = await scenario(UA.app(v));
@@ -322,7 +322,7 @@ try {
     const got = await cdp.eval(`fetch(${JSON.stringify(s.download.href)}).then(async r=>{const b=new Uint8Array(await r.arrayBuffer());const h=await crypto.subtle.digest('SHA-256',b);return {status:r.status,size:b.length,sha:[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join('')}})`);
     assert.deepEqual(got, { status: 200, size: current.size, sha: current.sha256 }, '받기 바이트가 최신 APK와 다름');
   });
-  await check("앱 0.13.0: 홈 띠에서 '나중에'를 눌러도 메뉴의 받기는 남음(받기 조건은 '서버에 더 높은 APK'뿐)", async () => {
+  await check("앱 0.13.0: 홈 띠에서 '나중에'를 눌러도 메뉴의 받기는 남음(910행: '나중에'와 무관)", async () => {
     await as(UA.app('0.13.0')); await openHome();
     const closed = await cdp.eval(`(()=>{const b=[...document.querySelectorAll('a,button')].find(x=>x.textContent.trim()==='나중에'&&x.getBoundingClientRect().width>0);if(!b)return false;b.click();return true})()`);
     report.notes.push(`나중에 누름: ${closed}`);
@@ -330,10 +330,16 @@ try {
     await settle();
     expectNotice(await openMenu(), '나중에 뒤', true);
   });
-  await check('앱 0.12.1, 서버 최신 0.13.0(앱보다 높지만 0.14.0 미만): 새 앱 안내 + 받기(계약 글자대로)', async () => {
-    release('0.13.0', 4);
-    expectNotice(await scenario(UA.app('0.12.1')), '앱 0.12.1·서버 0.13.0', true);
+  await check('앱 0.13.0, 서버 최신 0.15.0(0.14.0 이상): 새 앱 안내 + 받기', async () => {
+    release('0.15.0', 6);
+    expectNotice(await scenario(UA.app('0.13.0')), '앱 0.13.0·서버 0.15.0', true);
   });
+  for (const v of ['0.11.0', '0.12.1']) {
+    await check(`앱 ${v}, 서버 최신 0.13.0(앱보다 높지만 0.14.0 미만): 새 앱 안내만, 받기 없음(910행: 받아도 분류하기를 쓸 수 없음)`, async () => {
+      release('0.13.0', 4);
+      expectNotice(await scenario(UA.app(v)), `앱 ${v}·서버 0.13.0`, false);
+    });
+  }
   await check('앱 0.13.0, 서버 최신 0.13.0(같은 판): 새 앱 안내, 받기 없음', async () => {
     expectNotice(await scenario(UA.app('0.13.0')), '앱 0.13.0·서버 0.13.0', false);
   });
