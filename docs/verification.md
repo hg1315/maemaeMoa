@@ -208,6 +208,7 @@
   - `11676f2`에서 123/126이었다(계약이 정하지 않은 값 3건). 계약 `49df35c` 판정으로 시험을 조정했다(`aa72e53`).
 - 프런트 CDP 모의 smoke 40/40은 서버 통합 검증으로 보지 않는다.
 - 실행 커밋 `0a6e93a`의 app·web·tests·tools·VERSION은 UI 통과 커밋 `f6312b8`과 같다(원장 확인). 차이는 검증 보고 문서뿐이다.
+- Python 637을 통과한 `57f8224`와는 app·tests·tools·VERSION이 같다. web은 초점 보완 `5c12ca8`(`web/issues-github.js`)만 다르고, 이것은 UI v2 32/32로 확인했다.
 - 상세: `docs/reviews/f16-github.md`(검증), `docs/reviews/f16-github-ops.md`(원장 교차 검토·운영 helper·반영 기록).
 
 ## 8780 격리 반영 (원장 실행·확인, 2026-11-30 02:37~02:44 UTC)
