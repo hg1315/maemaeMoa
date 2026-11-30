@@ -153,7 +153,7 @@ export function updateBand() {
         '나중에',
       );
       band.replaceChildren(
-        h('p', { class: 'update-text' }, `새 앱 ${label}이 나왔습니다.`),
+        h('p', { class: 'update-text' }, `새 앱 ${label} 버전이 나왔습니다.`),
         h('div', { class: 'update-actions' }, downloadLink('받기', hint), later),
         hint,
       );
