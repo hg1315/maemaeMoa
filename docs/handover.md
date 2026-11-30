@@ -1,6 +1,6 @@
 # 인수인계
 
-- 기준: 2026-11-30, 8780 0.12.1 반영 뒤. Android APK는 0.11.0이 최신이다. Codex가 맡았던 일을 대응 Claude 담당 4명에게 인계한 뒤의 상태다([Claude 팀 인계 지시서](tasks/claude-team-handoff.md), main `16efb69`).
+- 기준: 2026-11-30, 8780 0.13.0 반영 뒤. Android APK는 0.11.0이 최신이다. Codex가 맡았던 일을 대응 Claude 담당 4명에게 인계한 뒤의 상태다([Claude 팀 인계 지시서](tasks/claude-team-handoff.md), main `16efb69`).
   - 최근 완료·반영 결과는 [검증 기록](verification.md)의 F11 절, 이전 통합 결과는 F10 절을 함께 본다.
   - 현재 배정은 인계 지시서와 최신 계약을 따른다. 인계 전 F12/F13 배정은 [F12/F13 팀 지시서](tasks/F12-F13-team.md)에 있다.
   - 경로는 모두 저장소 루트 기준이다.
@@ -17,6 +17,14 @@
 - **F10 기능**: 사진 메타데이터 기본 날짜와 사용자 수정 보호, 전체 인식 칩에서 거래 입력·수정, 기존 종목 선택 버튼, 일·월·년 종합과 기록 있는 달의 초록 음영, 최근 검색어 5개, 날짜 입력 너비를 통합했다. `종목`·`모음` 명칭은 유지한다.
 - **F11 서버**: 소스 VERSION 0.8.1, 구현 `9f398f1`·독립 테스트 `f1c5acf`를 main에 반영했다. 저장 OCR 1건을 읽기 전용 재대조해 목표 TIGER·KODEX200 검출을 확인했으며 기존 사진·거래·종목은 수정하지 않았다. 전체 사진 재인식이나 기존 기록의 복구 완료를 뜻하지 않는다.
 - **데모 8780**: Git 밖 SQLite 백업 후 기존 `.demo/data-auto`와 계정·기기·세션·설정을 유지해 가상환경 Python으로 숨김 재시작했다. `/`·인증 상태 200, 초기 설정 불필요를 확인했다. 인증이 필요한 `/api/version`은 401이므로 응답 버전은 미확인이다. 승인된 환경 설정은 Git 밖 `.team/f11-demo-settings.json`, 백업과 기동 로그는 `backups/f11-0.8.1-20261129T124349Z/`에 있다. 향후 기동도 전역 Python 대신 `.venv/Scripts/python.exe`를 사용한다.
+- **8780 0.13.0 반영 완료(2026-11-30 13:42~13:43 UTC, 원장 실행·확인)**:
+  - 무엇: 웹만 바뀌었다. F19(달력 하나로·캡처 올린 순)와 종목 지도 설정 기억이다. 서비스 워커 `moa-shell-v29`. `app/`과 lock은 0.12.1(`37732cc`)과 같다.
+  - 실행 커밋(앱 runtime): `dfd5c86`(main). 반영 전 근거(총괄·검증 담당 보고, 원장은 다시 돌리지 않음): 웹 관련 Python 통과, 독립 UI F19 18/18·지도 15/15·밀기 25/25·회귀 통과(`docs/reviews/0.13.0.md`).
+  - 0.12.1과 같은 helper·순서: 8780만 중지 → 백업(파일 4개, SHA-256 같음, `.team/f130-backup-path.txt`) → 행 해시 기준표(판 4, 표 21개) → runtime을 `dfd5c86`으로 분리 체크아웃 → `.team/start_8780_f17.ps1`(WMI). 설정은 그대로다(`MOA_APK_DIR` 포함). 8780은 1분 안쪽 멈췄다.
+  - 메모리: 시작 전 Gradle이 돌아 여유 물리 메모리가 254 MB였다. 다시 봤을 때 2,164 MB였고, 중지 직전에는 711 MB(커밋 여유 3,274 MB)였다. 헤드리스·전체 시험은 돌리지 않았다.
+  - 기동 스크립트는 `dfd5c86`·0.13.0을 고정 확인한다. 고치기 전 사본은 `.team/start_8780_f17_37732cc.ps1`(`37732cc`·0.12.1)이고, 설정 사본 `.team/f17-demo-settings_37732cc.json`은 지금 설정과 같다.
+  - 확인(로그인 없이, 모두 참): `/api/auth/status` 200, `/api/version` 401, `/sw.js` `moa-shell-v29`, 런처 시작 전 확인 6개, listener 부모가 f17-runtime python, 기존 표 21개 행·파일 보존(`github_links` 1행 포함), 8765·메인 폴더·메인 `.venv` freeze·사본 불변, F18 조회 참(available, 0.11.0, `dist\latest.json`과 크기·SHA 일치, 경고 없음), 다른 셸에서도 같은 PID로 살아 있음, 이번 시작 뒤 서버 기록 오류 0줄.
+  - **확인 못 함:** 로그인한 화면의 F19 달력·캡처 탭과 지도 설정 기억(UI는 검증 담당이 후보에서 확인), 실기기.
 - **8780 0.12.1 반영 완료(2026-11-30 13:09~13:10 UTC, 원장 실행·확인)**:
   - 무엇: 웹 세 가지 — 달력 오늘 표시의 두 자리 날짜, 거래 목록 줄 캡처 썸네일 없음, 최근 거래 5건. 서비스 워커 `moa-shell-v28`. `app/`과 lock은 0.12.0(`2277ae7`)과 같다.
   - 실행 커밋(앱 runtime): `37732cc`(main). 반영 전 근거(총괄·검증 담당 보고, 원장은 다시 돌리지 않음): 웹 관련 Python 147개 통과, 독립 UI 13/13·13/13·22/22(`docs/reviews/0.12.1.md`).
@@ -318,14 +326,15 @@ F10/F11의 기존 검증·배포 결과와 누적 이력은 보존한다. 아래
 
 - **위치**: `.demo/`는 Git 밖이다(메인 저장소에만 있다).
 - **포트**: 데모 서버는 **8780**(데이터 `.demo/data-auto`)이고, 실제 사용 서버는 **8765**다. 둘 다 총괄·사용자의 것이라 담당은 건드리지 않는다.
-- **8780 실행 폴더(F16부터):** `D:\project\maemae-moa-release-8780`(영구 runtime worktree). 지금은 `37732cc` 분리 체크아웃(0.12.1)이다(0.12.0은 `2277ae7`, 0.11.1은 `4768140`, F17 0.11.0은 `f746984`).
+- **8780 실행 폴더(F16부터):** `D:\project\maemae-moa-release-8780`(영구 runtime worktree). 지금은 `dfd5c86` 분리 체크아웃(0.13.0)이다(0.12.1은 `37732cc`, 0.12.0은 `2277ae7`, 0.11.1은 `4768140`, F17 0.11.0은 `f746984`).
   - 데이터: 메인 폴더의 `.demo/data-auto`(설정의 절대 경로).
   - **python(F17부터):** `D:\project\maemae-moa-venvs\f17-runtime\Scripts\python.exe`. 기동 스크립트의 절대 경로가 정한다. runtime의 `.venv` junction(메인 `.venv`)은 8780 python과 무관하다.
   - 설정 `.team/f17-demo-settings.json`(F16 설정에서 GCM 키를 빼고 앱 두 키를 더함, 0.12.0부터 `MOA_APK_DIR`=메인 폴더 `dist`), 핀 `.team/f17-deploy-pin.json`(uvicorn 인수), 실행 기록 `.team/f17-demo-runtime.json`, 런처 시작 전 확인 `.team/f17-launch-check.json`, 로그 `.team/f17-server.stdout.log`·`.stderr.log`.
   - **다시 띄우기:** `powershell -NoProfile -ExecutionPolicy Bypass -File D:\project\maemae-moa-claude\.team\start_8780_f17.ps1`.
-    - 스크립트는 8780이 비어 있는지, f17-runtime python이 있는지, runtime이 `37732cc`·깨끗한지·VERSION 0.12.1인지 먼저 본다. 그다음 WMI로 런처 `.team/run_8780_f17.py`를 띄운다. 런처는 판과 무관하다.
+    - 스크립트는 8780이 비어 있는지, f17-runtime python이 있는지, runtime이 `dfd5c86`·깨끗한지·VERSION 0.13.0인지 먼저 본다. 그다음 WMI로 런처 `.team/run_8780_f17.py`를 띄운다. 런처는 판과 무관하다.
     - 런처는 상속된 `MOA_*`·추적 변수를 지우고 설정 값만 넣는다. 시작 전 확인(앱 두 키뿐, `sys.prefix`, cryptography 판, F17 로컬 검사)을 `.team/f17-launch-check.json`에 참/거짓으로 남기고, 하나라도 거짓이면 띄우지 않는다.
     - 멈출 때는 8780 listener의 부모(f17-runtime venv 런처)에만 `taskkill /T /F`를 건다. 그 전에 8765가 그 트리 밖인지 본다.
+  - **0.12.1로 되돌리기:** 8780 중지 → `git -C D:\project\maemae-moa-release-8780 checkout --detach 37732cc` → `powershell -NoProfile -ExecutionPolicy Bypass -File D:\project\maemae-moa-claude\.team\start_8780_f17_37732cc.ps1`. 설정은 같다(`MOA_APK_DIR` 포함). 데이터는 복원하지 않는다.
   - **0.12.0으로 되돌리기:** 8780 중지 → `git -C D:\project\maemae-moa-release-8780 checkout --detach 2277ae7` → `powershell -NoProfile -ExecutionPolicy Bypass -File D:\project\maemae-moa-claude\.team\start_8780_f17_2277ae7.ps1`. 설정은 같다(`MOA_APK_DIR` 포함). 데이터는 복원하지 않는다.
   - **0.11.1로 되돌리기:** 8780 중지 → `git -C D:\project\maemae-moa-release-8780 checkout --detach 4768140` → `.team\f17-demo-settings_4768140.json`을 `.team\f17-demo-settings.json`으로 복사(`MOA_APK_DIR` 없는 설정) → `powershell -NoProfile -ExecutionPolicy Bypass -File D:\project\maemae-moa-claude\.team\start_8780_f17_4768140.ps1`. 같은 런처·f17-runtime을 쓰고, 데이터는 복원하지 않는다.
   - **0.11.0(F17)으로 되돌리기:** 위와 같이 설정을 되돌린 뒤 `git -C D:\project\maemae-moa-release-8780 checkout --detach f746984` → `powershell -NoProfile -ExecutionPolicy Bypass -File D:\project\maemae-moa-claude\.team\start_8780_f17_f746984.ps1`. 데이터는 복원하지 않는다.
@@ -347,7 +356,7 @@ F10/F11의 기존 검증·배포 결과와 누적 이력은 보존한다. 아래
 | 자동 인식 | Tesseract 5.4.0(Windows 기본 설치 위치), 인식 데이터 `.tools/tessdata`(kor·eng, Git 밖). NAS 설계는 fast 데이터·스레드 1 |
 | 화면 점검 | Node 24.14.1, 헤드리스 Edge(`tools/check_ui.mjs`, `tools/render_page.mjs`) |
 | 갤럭시 앱 | JDK `%USERPROFILE%\.jdks\jbr-21.0.11`, Android SDK `%LOCALAPPDATA%\Android\Sdk`(플랫폼 35, 빌드 도구 34·36), Gradle 8.9 래퍼, AGP 8.7.3, Kotlin 2.1.0, Robolectric 4.14.1(안드로이드 15 이미지는 `%USERPROFILE%\.m2`) |
-| 포트 | 8765 사용자용(메인 폴더에서 0.9.0), 8780 데모(runtime worktree에서 0.12.1, F17부터 f17-runtime 가상환경). 담당의 시험 서버는 임시 데이터 폴더로 8771~8775 등 다른 포트(시험 서버는 `MOA_DATA_DIR`) |
+| 포트 | 8765 사용자용(메인 폴더에서 0.9.0), 8780 데모(runtime worktree에서 0.13.0, F17부터 f17-runtime 가상환경). 담당의 시험 서버는 임시 데이터 폴더로 8771~8775 등 다른 포트(시험 서버는 `MOA_DATA_DIR`) |
 | NAS(설계만) | Synology DS220+, RAM 2GB, DSM 7.1.1. 외부 접속은 Tailscale을 추천했다(`docs/nas-deploy.md`) |
 
 ## 9. 저장소 이름이 바뀔 때
