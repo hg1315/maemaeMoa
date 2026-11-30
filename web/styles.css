@@ -3954,6 +3954,68 @@ body:not(.is-sub-screen) .content .view-head {
   text-align: center;
 }
 
+/* 앱 업데이트 알림(계약 F18): 홈 위쪽 띠, 앱 안에서 새 판이 있을 때만 보인다 */
+.update-band {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.update-text {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.update-actions .btn-quiet {
+  color: var(--accent);
+}
+
+.update-hint {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.update-hint:empty {
+  display: none;
+}
+
+/* 설정 맨 아래 '앱 버전 <판>'(앱 안에서만), 새 판이 있으면 '최신 <판> · 받기' */
+.app-version {
+  display: grid;
+  justify-items: center;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+.app-version-line {
+  font-family: var(--font-num);
+}
+
+.app-version-latest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+}
+
+.app-version-latest .update-hint {
+  flex-basis: 100%;
+}
+
 /* 제보 시트 */
 .issue-body-input {
   min-height: 132px;
