@@ -27,8 +27,9 @@
   상대 경로 키는 계약이 어느 쪽인지 정하지 않아 author_kind를 보지 않는다.
 - F17-A5: 첫 생성 작성자 자기 확인(R5)의 고정 문장은 정해지지 않아 "일치·불일치 실행의 서버 기록이 서로 다르고, 같은 프로세스의
   두 번째 생성에는 되풀이되지 않으며, id·토큰이 없다"만 본다. 서버 기록은 Python logging으로 남는다고 본다.
-- F17-A6: 잠금 뒤 남은 1분 확인은 스레드 순서에 따라 경로가 둘이다(묶음을 새로 받아 등록 / 보내지 않고 failed).
-  어느 쪽이든 "남은 시간 1분 미만 토큰으로 보낸 요청 0, unknown 0"을 본다.
+- F17-A6: 잠금 뒤 남은 1분 확인은 "묶음을 쥔 채 다른 흐름의 잠금을 기다리는" 흐름을 붙잡기 두 번으로 만들어 본다.
+  그 흐름이 sending(전송 권한)이 되면 묶음을 이미 얻은 것으로 본다(계약: 묶음은 _claim 전). 스레드 순서 때문에 못 만들면
+  다시 시도한다(최대 3번). 남은 시간은 요청이 가짜에 들어온 순간(붙잡기 전)으로 잰다.
 - F17-A7: 한도 신호는 GitHub 문서대로 403의 x-ratelimit-remaining: 0, 429(retry-after)다(설계 9.4 "403·429 + 한도 신호").
 - 설계 3절의 "처음만"(GET /app은 프로세스에서 처음, 설치 조회는 캐시 없을 때, 봇 조회는 slug마다 처음)을 계약이 흐름으로 지정해 본다.
 """
@@ -192,6 +193,7 @@ class FakeGitHubApp(FakeGitHub):
         self.create_author = None   # 설치 토큰으로 만든 이슈의 작성자를 바꾼다(R5 불일치)
         self.send_date = True
         self.revoke_on = None       # (method, 정규식): 그 요청에 쓴 설치 토큰을 GitHub에서 폐기한 것처럼 401
+        self._current = threading.local()    # 지금 처리 중인 요청(스레드마다)
 
     # ---- 시험이 쓰는 조회 ----
     def writes(self):
@@ -221,10 +223,19 @@ class FakeGitHubApp(FakeGitHub):
             headers.setdefault("date", self.timeline.date())
         return super()._json(status, payload, headers)
 
+    def _on_enter(self, call, headers):
+        """보낸 시점(가짜에 들어온 순간, 붙잡기 전)의 GitHub 시각과 설치 토큰 남은 시간. 판정은 모두 이 시각으로 한다
+        (붙잡힌 동안 시험이 시계를 당겨도 '보낸 때의 남은 시간'이 바뀌지 않게. 1회차 오판 정정)."""
+        call["github_at"] = self.timeline.github
+        info = self.tokens.get(bearer(headers))
+        if info is not None:
+            call["remaining"] = info["expires"] - call["github_at"]
+
     def _authorized(self, headers):
         info = self.tokens.get(bearer(headers))
         if info is not None:
-            return not info["revoked"] and info["expires"] > self.timeline.github
+            call = getattr(self._current, "call", None) or {}
+            return not info["revoked"] and info["expires"] > call.get("github_at", self.timeline.github)
         return super()._authorized(headers)
 
     def _author_for(self, headers):
@@ -233,6 +244,7 @@ class FakeGitHubApp(FakeGitHub):
         return None
 
     def _route(self, call, headers):
+        self._current.call = call
         method, path = call["method"], call["path"]
         credential = bearer(headers)
         if APP_PATH.fullmatch(path):
@@ -241,7 +253,7 @@ class FakeGitHubApp(FakeGitHub):
             return self._json(401, {"message": "A JSON web token could not be decoded"})
         info = self.tokens.get(credential)
         if info is not None:
-            call["remaining"] = info["expires"] - self.timeline.github
+            call.setdefault("remaining", info["expires"] - call.get("github_at", self.timeline.github))
             if info["revoked"] or call["remaining"] <= 0:
                 return self._json(401, {"message": "Bad credentials"})
             if self.revoke_on and self.revoke_on[0] == method and re.fullmatch(self.revoke_on[1], path):
@@ -260,7 +272,7 @@ class FakeGitHubApp(FakeGitHub):
                 return self._json(200, payload)
         return super()._route(call, headers)
 
-    def verify_jwt(self, token):
+    def verify_jwt(self, token, at=None):
         self.jwts.append(token)
         try:
             head, body, signature = token.split(".")
@@ -270,7 +282,7 @@ class FakeGitHubApp(FakeGitHub):
             self.public_key.verify(b64url_decode(signature), f"{head}.{body}".encode("ascii"), padding.PKCS1v15(), hashes.SHA256())
         except (ValueError, TypeError, InvalidSignature):
             return None
-        now, iat, exp = self.timeline.github, claims.get("iat"), claims.get("exp")
+        now, iat, exp = self.timeline.github if at is None else at, claims.get("iat"), claims.get("exp")
         if type(iat) is not int or type(exp) is not int or claims.get("iss") != self.client_id:
             return None
         if iat > now or exp <= now or exp - iat > 600:
@@ -281,7 +293,7 @@ class FakeGitHubApp(FakeGitHub):
         method, path = call["method"], call["path"]
         if credential in self.tokens or credential == self.token:     # 설치 토큰·개인 토큰을 앱 경로에
             return self._json(401, {"message": "A JSON web token could not be decoded"})
-        claims = self.verify_jwt(credential)
+        claims = self.verify_jwt(credential, call.get("github_at"))
         if claims is None:
             return self._json(401, {"message": "'Issued at' claim ('iat') must be an Integer representing a time in the past."})
         call["claims"] = claims
@@ -581,40 +593,81 @@ class AppLockTests(AppCase):
         self.assertEqual(len(self.github.creates()), 2)
 
     def test_a_token_with_under_a_minute_left_is_never_sent(self):
-        """잠금을 기다리는 동안 남은 시간이 1분 미만이 되면 보내지 않고 failed(unknown 아님). F17-A6."""
-        first, second = self.new_issue(title="잠금 잡은 등록"), self.new_issue(title="잠금 기다린 등록")
-        h1 = self.preview_ok(first["id"], "제목", "요약")["preview_hash"]
-        h2 = self.preview_ok(second["id"], "제목", "요약")["preview_hash"]
-        issued = len(self.github.issued)
-        entered, release = self.github.hold("POST", rf"/repos/{REPO_NAME}/issues")
-        results = {}
-        a = threading.Thread(target=lambda: results.setdefault("a", self.publish(first["id"], "제목", "요약", h1,
-                                                                                client=self.fresh())), daemon=True)
-        b = threading.Thread(target=lambda: results.setdefault("b", self.publish(second["id"], "제목", "요약", h2,
-                                                                                client=self.fresh())), daemon=True)
-        a.start()
-        try:
-            self.assertTrue(entered.wait(20), "시험 전제: 첫 등록이 생성 POST까지 가서 잠금을 잡고 있음")
-            b.start()
-            time.sleep(1.0)                           # b가 묶음을 받고 잠금을 기다릴 시간
-            self.timeline.advance(3600 - 30)          # 묶음의 남은 시간 30초
-        finally:
-            release.set()
-            a.join(30)
-            b.join(30)
-        self.assertFalse(a.is_alive() or b.is_alive(), "끝나지 않았습니다")
-        self.assertEqual(results["a"].status_code, OK, results["a"].text[:300])
-        mine = [c for c in self.github.creates() if f":{second['id']} -->" in c["body"].decode("utf-8", "replace")]
-        state = self.status(second["id"])
-        self.assertNotEqual(state["state"], "unknown", "보내지 않은 요청은 unknown이 아니다")
-        if results["b"].status_code == OK:
-            self.assertGreater(len(self.github.issued), issued, "남은 시간이 모자란 묶음 대신 새로 발급해 보냈어야 한다")
-            self.assertEqual(len(mine), 1)
+        """잠금을 기다리는 동안 남은 시간이 1분 미만이 되면 보내지 않고 failed(unknown 아님).
+
+        이 경로를 실제로 만든다(계약 F17: 묶음은 _claim 전에 얻고, _network 잠금은 그 단계 안에서 잡았다 놓는다).
+        1) A의 생성 POST를 붙잡아 A가 잠금을 쥐게 하고, 그동안 B·C 등록을 시작해 잠금 앞에 세운다.
+        2) 시계를 49분 당긴다(묶음 남은 11분: 새 흐름이 다시 쓸 수 있다). 다음 생성 POST 하나를 붙잡을 문을 건 뒤 A를 푼다.
+        3) B·C 가운데 먼저 생성까지 간 쪽(X)이 붙잡혀 잠금을 쥔다. 다른 쪽(Y)이 sending(전송 권한을 잡았다 = 묶음을 이미 얻었다)이면
+           Y는 남은 11분짜리 묶음을 쥔 채 X의 잠금을 기다리는 중이다.
+        4) 시계를 10분 30초 더 당겨(남은 30초) X를 푼다. Y는 잠금을 잡은 뒤 남은 시간이 1분 미만이므로 보내지 않고 failed다.
+        Y가 3)에서 아직 묶음 단계(잠금 대기)에 있으면 그 시도는 버리고 다시 만든다(최대 3번). 남은 시간은 요청이 가짜에 들어온
+        순간(붙잡기 전)으로 잰다(1회차 시험 오판 정정: 붙잡힌 A의 요청을 시계를 당긴 뒤에 재서 30초로 적었다).
+        """
+        create = rf"/repos/{REPO_NAME}/issues"
+        tried = []
+        for attempt in range(3):
+            issues = [self.new_issue(title=f"잠금 경로 {attempt}-{n}") for n in range(3)]
+            hashes = [self.preview_ok(issue["id"], "제목", "요약")["preview_hash"] for issue in issues]
+            results, errors, threads = {}, {}, {}
+
+            def start(index):
+                def work():
+                    try:
+                        results[index] = self.publish(issues[index]["id"], "제목", "요약", hashes[index], client=self.fresh())
+                    except BaseException as error:     # noqa: BLE001 - 스레드의 실패를 본 스레드로 옮긴다
+                        errors[index] = error
+                threads[index] = threading.Thread(target=work, daemon=True)
+                threads[index].start()
+
+            first_gate = self.github.hold_once("POST", create)
+            second_gate = None
+            reached = False
+            try:
+                start(0)
+                self.assertTrue(first_gate["entered"].wait(20), "시험 전제: A가 생성 POST에서 잠금을 쥐고 있음")
+                start(1)
+                start(2)
+                time.sleep(1.0)                                  # B·C가 잠금 앞에 설 시간
+                self.timeline.advance(49 * 60)                   # 묶음 남은 11분
+                second_gate = self.github.hold_once("POST", create)
+                first_gate["release"].set()
+                self.assertTrue(second_gate["entered"].wait(20), "시험 전제: B·C 중 하나가 생성 POST에서 잠금을 쥠")
+                held = int(re.findall(r":(\d+) -->", second_gate["call"]["body"].decode("utf-8", "replace"))[0])
+                waiter = next(index for index in (1, 2) if issues[index]["id"] != held)
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and not reached:
+                    reached = self.status(issues[waiter]["id"])["state"] == "sending"
+                    if not reached:
+                        time.sleep(0.05)
+                if reached:
+                    self.timeline.advance(10 * 60 + 30)          # 묶음 남은 30초
+            finally:
+                first_gate["release"].set()
+                if second_gate:
+                    second_gate["release"].set()
+                for thread in threads.values():
+                    thread.join(30)
+            self.assertFalse([i for i, t in threads.items() if t.is_alive()], "끝나지 않았습니다(교착)")
+            if errors:
+                raise next(iter(errors.values()))
+            tried.append(reached)
+            for index, issue in enumerate(issues):
+                self.assertNotEqual(self.status(issue["id"])["state"], "unknown", f"{index}: 보내지 않은 요청은 unknown이 아니다")
+            if not reached:
+                continue
+            held_index = 3 - waiter
+            for index in (0, held_index):
+                self.assertEqual(results[index].status_code, OK, results[index].text[:300])
+            response = results[waiter]
+            self.assertIn(response.status_code, (409, 502, 503, 504), f"잠금 뒤 1분 미만인데 보냈습니다: {response.text[:300]}")
+            self.assert_error_shape(response, "남은 시간 1분 미만")
+            self.assertEqual(self.status(issues[waiter]["id"])["state"], "failed", "잠금 뒤 1분 미만이면 보내지 않고 failed")
+            mine = [c for c in self.github.creates() if f":{issues[waiter]['id']} -->" in c["body"].decode("utf-8", "replace")]
+            self.assertEqual(mine, [], "남은 시간 1분 미만에 생성을 보냈습니다")
+            break
         else:
-            self.assertIn(results["b"].status_code, (409, 502, 503, 504), results["b"].text[:300])
-            self.assert_error_shape(results["b"], "남은 시간 1분 미만")
-            self.assertEqual(state["state"], "failed", "잠금 뒤 1분 미만이면 보내지 않고 failed")
-            self.assertEqual(mine, [], "남은 시간 1분 미만 토큰으로 생성했습니다")
+            self.fail(f"시험 전제: 묶음을 쥐고 잠금을 기다리는 흐름을 3번 모두 만들지 못했습니다 {tried}")
         for call in self.github.calls:
             if "remaining" in call:
                 self.assertGreaterEqual(call["remaining"], 60, f"{call['method']} {call['path']}: 남은 시간 1분 미만 토큰으로 보냈습니다")

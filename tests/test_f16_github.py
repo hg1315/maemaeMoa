@@ -150,6 +150,7 @@ class FakeGitHub:
         self.calls = []           # {"method", "url", "origin", "path", "query", "headers", "body", "json"}
         self.faults = []          # {"method", "path"(정규식), "action", "times", ...}
         self.gate = None          # (method, 정규식, 들어옴 Event, 풀기 Event)
+        self.once_gates = []      # hold_once: 맞는 요청 하나씩만 붙잡는 문
         self.lock = threading.Lock()
         # F17 "F16 공통 수정" 시험용 조절 손잡이(기본값은 F16 때와 같은 동작).
         self.page_size = None     # 정수면 per_page와 무관하게 그 길이로 쪽을 자른다(중간 쪽이 짧은 GitHub, B1)
@@ -176,9 +177,21 @@ class FakeGitHub:
         self.faults.append({"method": method, "path": re.compile(path), "action": action, "times": times, **options})
 
     def hold(self, method, path):
+        """맞는 요청을 풀 때까지 모두 붙잡는다."""
         entered, release = threading.Event(), threading.Event()
         self.gate = (method, re.compile(path), entered, release)
         return entered, release
+
+    def hold_once(self, method, path):
+        """맞는 다음 요청 하나만 붙잡는다. 붙잡힌 요청은 gate["call"]에 남는다."""
+        gate = {"method": method, "path": re.compile(path), "entered": threading.Event(), "release": threading.Event(),
+                "used": False, "call": None}
+        with self.lock:
+            self.once_gates.append(gate)
+        return gate
+
+    def _on_enter(self, call, headers):
+        """요청이 가짜에 들어온 순간(붙잡기 전)의 기록. F17 가짜가 그때의 토큰 남은 시간을 적는다."""
 
     # ---- 조회 ----
     def writes(self):
@@ -206,6 +219,16 @@ class FakeGitHub:
             self.calls.append(call)
         if origin != API:
             return 404, {"content-type": "application/json"}, b'{"message":"Not Found"}'
+        self._on_enter(call, headers)          # 보낸 시점의 상태는 붙잡기 전에 적는다
+        once = None
+        with self.lock:
+            for gate in self.once_gates:
+                if not gate["used"] and gate["method"] == call["method"] and gate["path"].fullmatch(call["path"]):
+                    gate["used"], gate["call"], once = True, call, gate
+                    break
+        if once:
+            once["entered"].set()
+            once["release"].wait(30)
         if self.gate and self.gate[0] == call["method"] and self.gate[1].fullmatch(call["path"]):
             self.gate[2].set()
             self.gate[3].wait(30)
