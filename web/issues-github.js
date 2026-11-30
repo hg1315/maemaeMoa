@@ -297,7 +297,7 @@ export function githubCard(initialIssue, { onBusyChange } = {}) {
     const actions = [];
     if (s === 'unpublished' || (s === 'failed' && !num)) {
       actions.push(h('button', { type: 'button', class: 'btn btn-primary', disabled: !canWrite, onclick: () => openSheet() },
-        icon('external', { size: 18 }), s === 'failed' ? '다시 등록' : 'GitHub에 등록'));
+        icon('external', { size: 18 }), s === 'failed' ? '다시 등록' : '등록'));
     }
     if ((s === 'published' || s === 'failed') && num) {
       actions.push(
@@ -443,16 +443,17 @@ function openGithubSheet({ issue, status, integration, onPublished, onUncertain 
   let asking = false;
   const titleId = uid('dlg');
 
-  const heading = h('h2', { class: 'dialog-title', id: titleId, tabindex: '-1' }, existing ? `GitHub #${existing} 공개 요약 변경` : 'GitHub에 등록');
+  // 새 등록 시트의 제목은 단추와 같은 '등록'이다. GitHub에 공개된다는 것은 바로 아래 저장소·공개 범위 안내가 보여 준다.
+  const heading = h('h2', { class: 'dialog-title', id: titleId, tabindex: '-1' }, existing ? `GitHub #${existing} 공개 요약 변경` : '등록');
   const repo = (integration && integration.repository) || (status && status.repository) || '';
   // 쓰기 전에도 누구 이름으로 올라가는지 알린다(개인 계정이면 계정 이름이 공개된다). 옛 서버처럼 값이 없으면 줄을 두지 않는다.
   const author = authorText(authorKindOf(integration));
   const scope = h(
     'div',
     { class: 'notice gh-scope' },
-    h('p', null, repo ? `${repo} · ${visibilityText(integration && integration.visibility)}` : visibilityText(integration && integration.visibility)),
+    h('p', null, `GitHub ${repo ? `${repo} · ` : '· '}${visibilityText(integration && integration.visibility)}`),
     author ? h('p', null, `게시자: ${author}`) : null,
-    h('p', null, '여기에 쓴 공개 제목과 요약만 올라갑니다. 금융·계정 정보 없이 기술적인 설명만 적어 주세요.'),
+    h('p', null, '여기에 쓴 공개 제목과 요약만 GitHub에 올라갑니다. 금융·계정 정보 없이 기술적인 설명만 적어 주세요.'),
   );
 
   const titleIn = h('input', { type: 'text', class: 'input', id: uid('i'), maxlength: TITLE_MAX, autocomplete: 'off', enterkeyhint: 'next', value: startTitle });
@@ -561,7 +562,7 @@ function openGithubSheet({ issue, status, integration, onPublished, onUncertain 
     step = next;
     writeForm.hidden = step !== 'write';
     confirmForm.hidden = step !== 'confirm';
-    heading.textContent = step === 'confirm' ? '게시 전 확인' : existing ? `GitHub #${existing} 공개 요약 변경` : 'GitHub에 등록';
+    heading.textContent = step === 'confirm' ? '게시 전 확인' : existing ? `GitHub #${existing} 공개 요약 변경` : '등록';
     heading.focus();
   }
 
