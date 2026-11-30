@@ -1,21 +1,32 @@
-"""매매모아 이슈 도구: 앱이 받은 버그 제보·요청을 개발 쪽에서 읽고 Git으로 추적한다.
+"""매매모아 이슈 도구: 앱이 받은 버그 제보·요청을 개발 쪽에서 읽고 로컬에서 추적한다.
 
 서버를 거치지 않고 데이터 폴더의 DB를 직접 연다(로그인 비밀번호가 필요 없다). 표준 라이브러리만 쓴다.
+이 도구는 GitHub에 아무것도 보내지 않는다(공개 요약 등록은 앱 화면의 F16 기능이다).
 
     python tools/issues.py list [--status active] [--kind bug]
     python tools/issues.py show 12
-    python tools/issues.py sync [--out issues]
-    python tools/issues.py start 12
-    python tools/issues.py close 12 --fixed-in 1a2b3c4 --note "달력 다음 달 버튼 고침"
-    python tools/issues.py reopen 12
+    python tools/issues.py --data <데이터 폴더> sync [--out <로컬 폴더>]
+    python tools/issues.py --data <데이터 폴더> start 12
+    python tools/issues.py --data <데이터 폴더> close 12 --fixed-in 1a2b3c4 [--note "달력 다음 달 버튼 고침"]
+    python tools/issues.py --data <데이터 폴더> reopen 12
 
-데이터 폴더: --data → MOA_DATA_DIR → 저장소의 data/.
-- list·show·sync는 DB를 읽기 전용으로 연다.
+데이터 폴더:
+- list·show: --data → MOA_DATA_DIR → 저장소의 data/. DB를 읽기 전용으로 연다.
+- sync·start·close·reopen: 명시한 --data 또는 비어 있지 않은 MOA_DATA_DIR가 있어야 한다. 없으면 실제 자료를
+  추측해 고르지 않고 종료 코드 2로 거절한다.
 - start·close·reopen은 짧은 트랜잭션으로 고친다(busy timeout 15초). 서버가 켜져 있어도 된다.
-- sync는 이슈 하나에 issues/0012-bug.md 하나를 만들거나 고친다. 내용이 같으면 파일을 다시 쓰지 않는다.
-  첨부 이미지는 옮기지 않고 장수만 적는다(캡처에 금융 정보가 있을 수 있다).
-  DB에 없는 번호의 파일은 지우지 않고 알리기만 한다(다른 데이터 폴더로 돌려도 저장소 파일이 사라지지 않게).
-커밋 메시지에서 이슈를 가리킬 때는 (#12)를 쓴다.
+- close에서 --note를 빼면 기존 처리 내용을 그대로 둔다. --note ""처럼 빈 문자열을 명시하면 처리 내용을 비운다.
+
+sync:
+- 이슈 하나에 0012-bug.md 하나를 만들거나 고친다. 기본 출력은 저장소의 Git 밖 .team/issues/다.
+  저장소 안에서는 Git이 무시하는 .team/ 또는 종전 issues/ 아래만 허용하고, 그 밖의 저장소 안 경로는 종료 코드 2로
+  거절한다(원문이 공개 저장소에 커밋되지 않게). 저장소 밖 경로는 명시하면 허용한다.
+- 임시 파일에 쓴 뒤 교체한다(중간에 잘린 파일을 남기지 않는다). 내용이 같으면 파일을 다시 쓰지 않는다.
+- 첨부 이미지는 옮기지 않고 장수만 적는다(캡처에 금융 정보가 있을 수 있다).
+- DB에 없는 번호의 파일은 지우지 않고 알리기만 한다(다른 데이터 폴더로 돌려도 기존 파일이 사라지지 않게).
+- 이 출력은 GitHub 공개 게시물이 아니다.
+
+커밋에서 로컬 제보는 (앱 제보 12), 실제 GitHub 번호는 (#34)로 구별한다.
 """
 
 from __future__ import annotations
@@ -26,11 +37,15 @@ import os
 import re
 import sqlite3
 import sys
+import tempfile
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+DEFAULT_OUT = REPO / ".team" / "issues"
+# 저장소 안에서 sync 출력을 허용하는 맨 위 폴더(둘 다 .gitignore에 있다).
+REPO_OUT_ROOTS = (".team", "issues")
 DATABASE_NAME = "moa.sqlite3"
 STATUSES = ("open", "in_progress", "done", "wontfix")
 KINDS = ("bug", "request")
@@ -43,15 +58,44 @@ _FILE = re.compile(r"(?P<id>[0-9]{4,})-(?P<kind>bug|request)\.md")
 
 
 class Failure(Exception):
-    """사용자에게 보여 줄 한 줄 오류."""
+    """사용자에게 보여 줄 한 줄 오류. code는 종료 코드다."""
+
+    code = 1
 
 
-def data_dir(argument: str | None) -> Path:
-    raw = argument or os.environ.get("MOA_DATA_DIR", "").strip()
+class UsageFailure(Failure):
+    """명령을 그대로 실행하면 안 되는 입력(데이터 폴더를 정하지 않음, 허용하지 않는 출력 경로)."""
+
+    code = 2
+
+
+def data_dir(argument: str | None, *, required: bool = False) -> Path:
+    """데이터 폴더. required면 명시한 --data나 비어 있지 않은 MOA_DATA_DIR만 받는다(저장소 data/로 넘어가지 않는다)."""
+    raw = (argument or "").strip() or os.environ.get("MOA_DATA_DIR", "").strip()
     if not raw:
+        if required:
+            raise UsageFailure("데이터 폴더를 정해 주세요: --data <폴더> 또는 MOA_DATA_DIR. 실제 자료를 추측해 고르지 않습니다.")
         return REPO / "data"
     path = Path(raw).expanduser()
     return path if path.is_absolute() else REPO / path
+
+
+def output_dir(argument: str | None) -> Path:
+    """sync 출력 폴더. 저장소 안이면 .team/ 또는 issues/ 아래만, 저장소 밖은 명시한 경로를 그대로 받는다."""
+    if argument is None or not argument.strip():
+        return DEFAULT_OUT
+    path = Path(argument.strip()).expanduser()
+    resolved = (path if path.is_absolute() else REPO / path).resolve()
+    try:
+        relative = resolved.relative_to(REPO.resolve())
+    except ValueError:
+        return resolved
+    allowed = {os.path.normcase(name) for name in REPO_OUT_ROOTS}
+    if not relative.parts or os.path.normcase(relative.parts[0]) not in allowed:
+        raise UsageFailure(
+            "저장소 안에서는 .team/ 또는 issues/ 아래에만 내보낼 수 있습니다(원문이 공개 저장소에 커밋되지 않게)."
+        )
+    return resolved
 
 
 def database_path(folder: Path) -> Path:
@@ -173,10 +217,26 @@ def render(row: sqlite3.Row, attachments: int) -> str:
     return "\n".join(lines)
 
 
+def _write_atomic(target: Path, content: str) -> None:
+    """같은 폴더의 임시 파일에 다 쓴 뒤 바꿔 넣는다. 실패하면 임시 파일을 지우고 기존 파일은 그대로 둔다."""
+    handle = tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", newline="\n", dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False
+    )
+    temporary = Path(handle.name)
+    try:
+        with handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def command_sync(args: argparse.Namespace) -> None:
-    out = Path(args.out)
-    out = out if out.is_absolute() else REPO / out
-    with closing(open_read_only(data_dir(args.data))) as connection:
+    out = output_dir(args.out)
+    with closing(open_read_only(data_dir(args.data, required=True))) as connection:
         rows = connection.execute("SELECT * FROM issues ORDER BY id").fetchall()
         attachments = _attachment_counts(connection)
     out.mkdir(parents=True, exist_ok=True)
@@ -190,20 +250,19 @@ def command_sync(args: argparse.Namespace) -> None:
     for row in rows:
         target = out / f"{row['id']:04d}-{row['kind']}.md"
         content = render(row, attachments.get(row["id"], 0))
+        if target.is_file() and target.read_text(encoding="utf-8") == content:
+            unchanged += 1
+        else:
+            if target.is_file():
+                updated += 1
+            else:
+                created += 1
+            _write_atomic(target, content)
         for old in existing.get(row["id"], []):
-            if old.name != target.name:
-                # 종류가 바뀌면 파일 이름이 바뀐다(git이 이름 바꾸기로 본다).
+            if old.name != target.name and old.is_file():
+                # 종류가 바뀌면 파일 이름이 바뀐다. 새 파일을 다 쓴 뒤에 옛 이름을 지운다.
                 old.unlink()
                 renamed += 1
-        if target.is_file():
-            if target.read_text(encoding="utf-8") == content:
-                unchanged += 1
-                continue
-            updated += 1
-        else:
-            created += 1
-        with open(target, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(content)
     orphans = sorted(set(existing) - {row["id"] for row in rows})
     print(f"{out}: 새 파일 {created}, 고침 {updated}, 그대로 {unchanged}, 이름 바꿈 {renamed}")
     if orphans:
@@ -214,7 +273,7 @@ def command_sync(args: argparse.Namespace) -> None:
 
 
 def _set_status(args: argparse.Namespace, status: str, **extra: object) -> None:
-    with closing(open_for_write(data_dir(args.data))) as connection:
+    with closing(open_for_write(data_dir(args.data, required=True))) as connection:
         connection.execute("BEGIN IMMEDIATE")
         try:
             row = _issue(connection, args.id)
@@ -244,12 +303,15 @@ def command_reopen(args: argparse.Namespace) -> None:
 
 def command_close(args: argparse.Namespace) -> None:
     fixed_in = args.fixed_in.strip()
-    note = args.note
     if not fixed_in or len(fixed_in) > FIXED_IN_MAX:
         raise Failure(f"--fixed-in은 1~{FIXED_IN_MAX}자로 적어 주세요(고친 커밋 해시나 버전).")
-    if len(note) > RESOLUTION_MAX:
-        raise Failure(f"--note는 {RESOLUTION_MAX}자까지입니다.")
-    _set_status(args, "done", fixed_in=fixed_in, resolution=note)
+    extra: dict[str, object] = {"fixed_in": fixed_in}
+    # --note를 빼면(None) 기존 처리 내용을 그대로 둔다. 빈 문자열을 명시하면 비운다.
+    if args.note is not None:
+        if len(args.note) > RESOLUTION_MAX:
+            raise Failure(f"--note는 {RESOLUTION_MAX}자까지입니다.")
+        extra["resolution"] = args.note
+    _set_status(args, "done", **extra)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -270,8 +332,10 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("id", type=int)
     show.set_defaults(handler=command_show)
 
-    sync = commands.add_parser("sync", parents=[common], help="이슈를 issues/ 폴더의 Markdown 파일로 옮기기")
-    sync.add_argument("--out", default="issues", help="저장소 기준 폴더(기본 issues)")
+    sync = commands.add_parser("sync", parents=[common], help="이슈를 로컬 폴더의 Markdown 파일로 옮기기(GitHub에 보내지 않음)")
+    sync.add_argument(
+        "--out", default=None, help="출력 폴더(기본: 저장소의 Git 밖 .team/issues/. 저장소 안은 .team/ 또는 issues/ 아래만)"
+    )
     sync.set_defaults(handler=command_sync)
 
     for name, handler, text in (("start", command_start, "처리 중으로"), ("reopen", command_reopen, "다시 열기")):
@@ -282,7 +346,7 @@ def build_parser() -> argparse.ArgumentParser:
     close = commands.add_parser("close", parents=[common], help="처리됨으로 닫기")
     close.add_argument("id", type=int)
     close.add_argument("--fixed-in", required=True, help="고친 커밋 해시나 버전(40자 이하)")
-    close.add_argument("--note", default="", help="처리 내용(2000자 이하)")
+    close.add_argument("--note", default=None, help="처리 내용(2000자 이하). 빼면 기존 처리 내용을 유지, 빈 문자열이면 비움")
     close.set_defaults(handler=command_close)
     return parser
 
@@ -295,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
         args.handler(args)
     except Failure as error:
         print(f"오류: {error}", file=sys.stderr)
-        return 1
+        return error.code
     except sqlite3.OperationalError as error:
         print(f"오류: DB를 열거나 고치지 못했습니다({error}).", file=sys.stderr)
         return 1
