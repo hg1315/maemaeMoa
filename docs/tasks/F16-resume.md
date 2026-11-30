@@ -60,3 +60,11 @@
 - TEMP 정리에 대비해 위 프로그램·안내 4개만 Git 밖에 복사했고 SHA-256 일치를 확인했다. 보존 위치는 `.team/f16-resume-archive-path.txt`가 가리킨다. 자격 증명 입력 JSON이나 실제 앱 데이터는 이 보존본에 넣지 않았다.
 - 프런트 독립 검토의 필수 보완: 재개 뒤 사용자 쓰기가 있으면 rollback 중지; taskkill/T 전에 8765 전체 부모 체인 보호; 정확한 `.demo/data-auto` pin과 `data/` 명시 거절. 그 밖에 probe noProxy·askpass 제거·백업 경로 문구를 맞춘다. 수정은 일부 시작됐으므로 최종 소스로 재검토해야 한다.
 - 보호 자격 증명 입력의 생성/존재 여부는 보장하지 않는다. 재개 시 값 출력 없이 확인하고, 사용 후 삭제한다. 실제 사용자 이름·비밀번호를 명령행·문서·로그로 옮기지 않는다.
+
+## 배포 완료 (2026-11-30, 원장 실행)
+
+- 8780만 F16 0.10.0으로 반영했다. 실행 커밋은 `0a6e93a`, 실행 폴더는 `D:\project\maemae-moa-release-8780`(영구 runtime worktree)이다.
+- 원격 main은 `0a6e93a`로 올렸다(명시 refspec, 강제 없음). 그 뒤 문서 커밋만 더했다.
+- 위 "남은 순서" 1~5는 끝났다. 6(소스·검증/배포 문서의 GitHub 반영)은 이 문서 통합으로 마감한다.
+- 8765·NAS·메인 폴더(0.9, 로컬 main `feac98f`)는 그대로다. 메인 폴더에서 `git pull` 등을 하지 않는 이유는 `docs/handover.md` 1절에 있다.
+- 실제 결과: `docs/verification.md` F16 절, `docs/reviews/f16-github-ops.md` 8절.
