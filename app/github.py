@@ -350,10 +350,13 @@ def git_credentials() -> str | None:
     git = shutil.which("git")
     if git is None:
         return None
-    env = dict(os.environ)
+    # 추적·자세한 로그가 켜진 환경이면 자격 증명이 추적 파일에 남을 수 있으므로 자식 환경에서 지운다.
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.upper().startswith(("GIT_TRACE", "GCM_TRACE")) and name.upper() not in {"GIT_CURL_VERBOSE", "GIT_ASKPASS", "SSH_ASKPASS"}
+    }
     env.update({"GCM_INTERACTIVE": "never", "GIT_TERMINAL_PROMPT": "0", "GCM_GUI_PROMPT": "false"})
-    for name in ("GIT_ASKPASS", "SSH_ASKPASS"):
-        env.pop(name, None)
     try:
         result = subprocess.run(
             [git, "-c", "core.askPass=", "credential", "fill"],
@@ -410,10 +413,11 @@ class GitHubService:
         credentials: Credentials | None = None,
         write_interval: float = DEFAULT_WRITE_INTERVAL,
     ) -> None:
-        self.enabled = config.env_flag(config.ENV_GITHUB_ENABLED)
+        # 계약: MOA_GITHUB_ENABLED=1, MOA_GITHUB_USE_GIT_CREDENTIALS=1일 때만 켠다(true·yes 같은 다른 값은 꺼짐).
+        self.enabled = config.env_text(config.ENV_GITHUB_ENABLED) == "1"
         self.repository = parse_repository(config.env_text(config.ENV_GITHUB_REPOSITORY))
         self._env_token = _clean_token(config.env_text(config.ENV_GITHUB_TOKEN))
-        self._use_git = config.env_flag(config.ENV_GITHUB_USE_GIT_CREDENTIALS)
+        self._use_git = config.env_text(config.ENV_GITHUB_USE_GIT_CREDENTIALS) == "1"
         self._transport: Transport = transport or https_transport
         self._credentials: Credentials = credentials or git_credentials
         self._write_interval = max(0.0, float(write_interval))
