@@ -746,7 +746,7 @@
 - 비밀 대상에 더한다: 개인 키 내용과 지문, JWT, 설치 토큰, 설치 id, 봇 id, 키 파일 경로. UI·DB·백업·로그·커밋·오류 응답·예외 문구·`repr`에 넣지 않는다. 키 읽기·서명 예외는 모두 `authentication`으로 바꾸고 원래 문구를 버린다.
 - 앱 방식 흐름(설계 3절): JWT(RS256, `iss`=Client ID, `iat`=지금-60초, `exp`=지금+5분) → `GET /app`(slug) → `GET /repos/{owner}/{repo}/installation`(설치 id) → `POST /app/installations/{id}/access_tokens` 본문 `{"repositories":["<이름 부분>"],"permissions":{"issues":"write","metadata":"read"}}` → 응답의 permissions가 정확히 그 둘이고 repositories가 대상 하나(`full_name` 대소문자 무시 일치)인지 확인 → `GET /users/{slug}%5Bbot%5D`(설치 토큰)로 봇 id(`login`==slug+`[bot]`, `type`==`Bot`).
   - JWT는 앱 경로에만, 설치 토큰은 저장소·사용자 경로에만 보낸다. 출처 고정·redirect 불허·`github_transport` 시험 경계는 F16과 같다.
-  - 토큰·봇 id·유효 시각을 한 묶음으로 메모리에만 캐시한다. 남은 시간 10분 이상만 다시 쓴다. 유효 시간은 응답 `Date`와 `expires_at`의 차로 계산한다. JWT 401이고 `Date`가 30초 넘게 어긋나면 한 번만 보정해 다시 만든다. 401·403(한도 아님)·404·422 실패 뒤 60초는 발급하지 않는다. 설치 토큰 401이면 묶음을 버린다.
+  - 토큰·봇 id·유효 시각을 한 묶음으로 메모리에만 캐시한다. 남은 시간 10분 이상만 다시 쓴다. 유효 시간은 응답 `Date`와 `expires_at`의 차로 계산한다. JWT 401이고 `Date`가 30초 넘게 어긋나면 한 번만 보정해 다시 만든다. 401·403(한도 아님)·404·422 실패 뒤, 그리고 토큰을 받은 뒤의 실패(응답 permissions·repositories 불일치, 봇 조회 실패·응답 이상) 뒤 60초는 발급하지 않는다(원장 코드 검토 C1). 설치 토큰 401이면 묶음을 버린다.
   - 묶음은 **전송 권한(`_claim`)을 잡기 전에** 얻는다. `_network` 잠금은 그 단계 안에서 잡았다 놓고, 흐름이 잠금을 잡은 뒤에는 발급하지 않는다. 잠금 뒤 남은 시간이 1분 미만이면 보내지 않고 `failed`다. 묶음 얻기 단계의 실패는 이슈를 보내기 전이므로 링크를 바꾸지 않고 **unknown이 되지 않는다**.
   - 발급 단계 오류는 새 코드를 만들지 않고 기존 코드에 대응한다(설계 9.4): 설정·키 문제·JWT 401 → `authentication`, 미설치 404·일시 중지 403·422·권한/저장소 불일치 → `permission`, 한도 → `rate_limit`, 연결·시간 초과 → `unreachable`/`timeout`, 5xx·3xx → `upstream`, 응답 모양 이상 → `invalid_response`.
 
