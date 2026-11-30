@@ -201,8 +201,8 @@ class FakeGitHubApp(FakeGitHub):
         """저장소 쓰기만(토큰 발급 POST는 자격 증명 확인이다, 계약 F17 'API')."""
         return [c for c in super().writes() if not APP_PATH.fullmatch(c["path"])]
 
-    def app_calls(self, method=None, path=None):
-        return [c for c in self.calls if APP_PATH.fullmatch(c["path"]) and (method is None or c["method"] == method)
+    def app_calls(self, method=None, path=None, since=0):
+        return [c for c in self.calls[since:] if APP_PATH.fullmatch(c["path"]) and (method is None or c["method"] == method)
                 and (path is None or re.fullmatch(path, c["path"]))]
 
     def bot_calls(self):
@@ -1115,11 +1115,12 @@ class AppAfterTokenCooldownTests(AppCase):
                 self.github.reset()
                 self.restart()                                     # 빈 묶음 캐시·쉬기 없음
                 arrange()
+                mark = len(self.github.calls)                      # 가짜의 호출 기록은 경우를 넘어 쌓이므로 이 경우부터 센다
                 first = self.integration()
                 self.assertFalse(first["available"], label)
                 if reason:
                     self.assertEqual(first["reason"], reason, label)
-                issuing = len(self.github.app_calls("POST", ACCESS_PATH))
+                issuing = len(self.github.app_calls("POST", ACCESS_PATH, since=mark))
                 self.assertEqual(issuing, 1, f"시험 전제: {label}은 토큰을 받은 뒤의 실패")
                 for step in (0, 30, 29):                           # +0초, +30초, +59초
                     self.timeline.advance(step)
@@ -1130,10 +1131,10 @@ class AppAfterTokenCooldownTests(AppCase):
                 self.attempt_publish(issue["id"], (502, 503, 504), f"{label}: 쉬는 동안 등록")
                 self.assertEqual(self.status(issue["id"]), before, f"{label}: 링크를 바꾸지 않는다")
                 self.assertEqual(self.github.creates(), [], f"{label}: 이슈를 보내지 않는다")
-                self.assertEqual(len(self.github.app_calls("POST", ACCESS_PATH)), issuing, f"{label}: 60초 안에 다시 발급했습니다")
+                self.assertEqual(len(self.github.app_calls("POST", ACCESS_PATH, since=mark)), issuing, f"{label}: 60초 안에 다시 발급했습니다")
                 self.timeline.advance(2)                           # +61초
                 self.integration()
-                self.assertGreater(len(self.github.app_calls("POST", ACCESS_PATH)), issuing, f"{label}: 61초 뒤에는 다시 발급한다")
+                self.assertGreater(len(self.github.app_calls("POST", ACCESS_PATH, since=mark)), issuing, f"{label}: 61초 뒤에는 다시 발급한다")
 
 
 class AppIssuanceErrorTests(AppCase):
