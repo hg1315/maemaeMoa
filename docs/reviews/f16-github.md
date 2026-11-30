@@ -95,8 +95,19 @@
 
 backend는 세 건 모두 의도한 동작이라고 확인했다. 앱 소스는 바꾸지 않았다.
 
-- 로그(Git 밖): `%TEMP%\claude\1bf4d0744359d6f1\816331e6-06b2-4dd7-ae3c-17135b6bd0dc\scratchpad\f16run\`의 `focused-53e4f1c.log`, `focused-11676f2.log`, `focused-57f8224.log`.
-- 로그에는 합성 값만 있고, 토큰 흔적(`ghp_`)은 0이다.
+### 4.1 전체 Python (총괄 배정 단독 슬롯)
+
+- 후보를 `57f8224`로 동결했다. 실행 전후 모두 작업 트리가 깨끗했고 추적되지 않는 파일도 0이었다.
+- 환경: `MOA_*`·`GITHUB_*`·`GH_*`를 모두 지웠다. `MOA_OCR`은 테스트 도구가 정하게 두었다(인식 시험은 시험마다 `auto`로 켠다).
+- 명령: 후보 루트에서 `.venv\Scripts\python.exe -u -m unittest discover -s tests -v`.
+- 결과: **637개 실행, `OK`. 실패·오류·건너뜀 0.** 31개 모듈 가운데 F16이 54개다. 306.0초(프로세스 전체 307초).
+- 로그에 `skipped`가 든 줄이 6개 있지만, 모두 시험 이름이나 설명 속 낱말이다(`test_new_assets_are_skipped`, `skipped_rows` 등). 건너뜀 결과 표시는 0이다.
+
+로그(Git 밖)는 모두 `%TEMP%\claude\1bf4d0744359d6f1\816331e6-06b2-4dd7-ae3c-17135b6bd0dc\scratchpad\f16run\`에 있다.
+
+- 파일: `focused-53e4f1c.log`, `focused-11676f2.log`, `focused-57f8224.log`, `full-57f8224.log`.
+- 로그에는 합성 값만 있고 토큰 흔적(`ghp_`)은 0이다.
+- 시험용 임시 서버가 찍은 일회용 첫 계정 설정 코드가 남아 있다. 임시 폴더와 함께 사라진 서버의 값이라 다시 쓸 수 없다.
 
 ## 5. 확인하지 못한 것
 
