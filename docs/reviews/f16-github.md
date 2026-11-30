@@ -109,10 +109,80 @@ backend는 세 건 모두 의도한 동작이라고 확인했다. 앱 소스는 
 - 로그에는 합성 값만 있고 토큰 흔적(`ghp_`)은 0이다.
 - 시험용 임시 서버가 찍은 일회용 첫 계정 설정 코드가 남아 있다. 임시 폴더와 함께 사라진 서버의 값이라 다시 쓸 수 없다.
 
+### 4.2 실제 F16 API + 가짜 GitHub UI 행복 경로 (총괄 배정 단독 headless 슬롯)
+
+- **준비물:** 프런트의 driver `f16happy.mjs`와 공용 CDP 도구 `cdp-kit.mjs`, backend의 launcher `f16_ui_fixture.py`.
+  - 인계 문서의 SHA-256과 세 파일이 모두 일치했고, 실행 직전에 다시 확인했다. 실행 전에 세 파일과 launcher README를 끝까지 읽었다.
+  - 바꾼 파일은 없다.
+- **트리와 환경:** 후보 `b28b198`. `57f8224`와는 문서 2개만 다르고 app·web·tests·tools·VERSION 차이는 0이다. `MOA_*`·`GITHUB_*`·`GH_*`를 지우고 돌렸다.
+- **서버와 브라우저:**
+  - 서버는 127.0.0.1:8772에 빈 TEMP 데이터로 띄웠다. 토큰은 launcher 프로세스 안에서만 새로 만든다.
+  - 헤드리스 Edge는 디버깅 포트 9372, 새 프로필로 띄웠다.
+  - F16 응답은 CDP로 만들지 않는다(fulfill 0). 서버 밖 출처는 막는다. web에는 외부 출처 참조가 없다.
+- **결과: 27/27 통과**(67초).
+  - 연동 ready(공개 저장소).
+  - 빈 공개 입력에서 서버 미리보기를 받고, 진짜 `preview_hash`와 `confirm:true`로 게시했다. 두 번 눌러도 요청은 1건이었다.
+  - published #1, GitHub 주소, `GitHub #1` 링크와 알림.
+  - 원격 확인(open).
+  - 로컬 `done` 뒤 상태 반영: closed/completed, `needs_sync` 해소, 요청 본문은 `{confirm:true}`.
+  - 공개 요약 변경이 같은 #1에 반영됐다.
+  - 생성 POST 1회. 원문 sentinel 미전송. 외부 출처 요청 0. 콘솔 오류 0.
+- **독립 대조**(가짜 GitHub 기록 12개: GET /user 3, 저장소 GET 4, 목록 1, 생성 POST 1, 번호 GET 1, PATCH 2):
+  - 쓰기는 3번이고 모두 #1이다. 생성 POST 1번, 상태 반영 PATCH 1번, 요약 변경 PATCH 1번.
+  - 상태 반영 PATCH의 키는 `state`·`state_reason`뿐이다.
+  - 요약 변경 PATCH는 같은 #1에 고친 요약과 표지를 실었다.
+  - `stats.json`은 creates 1, `sentinel_sent: false`, `non_api_origin` 0이다.
+- **누출 검사:** 가짜 기록, 통계, results.json, 콘솔 출력 모두 `ghp_`·Bearer·authorization·가짜 계정 0건이다.
+  - sentinel은 results.json 검사 1(로컬에서 합성 제보를 만든 응답)에만 있다. GitHub 쪽과 화면의 F16 POST에는 없다.
+- **정리:**
+  - 끝난 뒤 8772·9372를 듣는 곳 0, 이 실행의 Edge 0, launcher Python 0.
+  - TEMP의 `moa-*`는 실행 전과 같다(새로 남은 것도, 지운 것도 없음).
+  - driver가 합성 자료 폴더를 지웠고, 이 실행의 Edge 프로필과 빈 downloads는 내가 지웠다.
+- **보존(Git 밖):** `%TEMP%\claude\1bf4d0744359d6f1\816331e6-06b2-4dd7-ae3c-17135b6bd0dc\scratchpad\f16ui\run1-022210\`
+  - results.json, fake-github.jsonl, stats.json, shots `h1-preview.png`·`h2-published.png`. 원본과 해시가 같다.
+  - 콘솔 출력은 같은 폴더 위의 `run1-console.log`다. 원본 결과는 프런트 scratchpad의 `run-f16happy-022210`에 있다.
+- **초점:** 27개 검사에는 초점 단정이 없다. `h2-published.png`에서 등록 뒤 GitHub 링크에 초점 테두리가 보이지만, 단정하지 않았으므로 1회차만으로는 미검증이다. 4.3에서 확인했다.
+
+### 4.3 초점 보강 driver v2: 2·3회차 (총괄 배정 단독 headless 슬롯)
+
+- **driver v2:** 프런트의 `f16happy.mjs`(SHA-256 `3ead7c2e…`)다. cdp-kit·launcher는 1회차와 같다. 2·3회차 모두 같은 해시로 돌렸다.
+- **v1→v2 diff 검토:** 1줄이 빠지고 37줄이 더해졌다.
+  - 빠진 1줄은 등록 단계의 `return`이다. 같은 값에 시트 안 초점 여부만 더해 돌려준다.
+  - 기존 검사 줄은 하나도 빠지거나 바뀌지 않았다. 더한 것은 초점 검사 5개와, 누르기 전에 그 단추에 `focus()`를 하는 줄이다.
+  - 새 검사:
+    - ① 등록 시트가 열리면 초점이 시트 안.
+    - ② 게시 뒤 GitHub 링크.
+    - ③ 공개 요약 변경 뒤 GitHub 링크.
+    - ④a 원격 확인 뒤, ④b 상태 반영 뒤: 누른 단추가 카드에 남아 있으면 정확히 그 단추, 없어졌으면 카드 안. 어느 경우든 body는 안 된다.
+
+| 회차 | 후보 HEAD | `web/issues-github.js` | 결과 |
+|---|---|---|---|
+| 2 | `b28b198` | `fc725fd`와 같은 블롭 `34d54ae2`(5c12ca8 없음) | **30/32**. ④a·④b 실패. 두 경우 모두 누른 단추가 다시 그린 카드에 남아 있는데 초점이 `a.gh-link`에 있었다. 나머지 30개는 통과. |
+| 3 | `f6312b8` | `5c12ca8`과 같은 블롭 `38d3b2dd` | **32/32 통과**. ④a는 `원격 상태 확인`, ④b는 `GitHub에 상태 반영` 단추에 초점이 있다. |
+
+- **찾은 결함(앱, 프런트 소유):** 공개된 카드에서 요청 중 단추가 잠기면 초점을 GitHub 링크로 옮겼다. 그러면 끝난 뒤 다시 그릴 때 링크를 새 목표로 읽어, 누른 단추로 돌아오지 못했다.
+  - 1차 모의 smoke는 링크가 없는 상태에서만 이 경로를 지나 통과했다.
+  - 수정은 프런트 `5c12ca8`의 한 줄이다. 잠긴 동안에는 카드 제목에만 둔다.
+  - 총괄이 이 수정을 승인했고, 원장이 후보에 `--no-ff`로 병합했다.
+  - 기대값은 바꾸지 않았다.
+- **`b28b198`→`f6312b8` 차이:** `web/issues-github.js`(+3/−1, `5c12ca8` 그대로)와 `docs/tasks/F16-resume.md`뿐이다.
+  - app·tests·tools·VERSION 차이는 0이다. 그래서 4.1의 전체 Python 637개 결과는 이 HEAD의 서버·시험·도구에 그대로 해당한다.
+  - `node --check web/issues-github.js`를 통과했다.
+- **2·3회차 공통:**
+  - 가짜 호출 12개, 생성 POST 1회, 쓰기 3번 모두 #1. 상태 반영 PATCH의 키는 `state`·`state_reason`뿐이다.
+  - `stats.json`은 creates 1, `sentinel_sent: false`, `non_api_origin` 0이다. 외부 출처 요청 0, 콘솔 오류 0.
+  - 기록·통계·results·콘솔에 `ghp_`·Bearer·authorization·가짜 계정 0건. sentinel은 results 검사 1(로컬 합성 제보 생성 응답)에만 있다.
+  - 실행 전후 후보 트리가 깨끗했다. 끝난 뒤 8772·9372·Edge·launcher 남음 0, TEMP `moa-*`는 실행 전과 같다. 이 실행의 Edge 프로필만 지웠다.
+- **보존(Git 밖):** `%TEMP%\claude\1bf4d0744359d6f1\816331e6-06b2-4dd7-ae3c-17135b6bd0dc\scratchpad\f16ui\`
+  - 폴더 `run2-022611\`, `run3-022858\`(results.json, fake-github.jsonl, stats.json, shots 2장).
+  - 콘솔 출력 `run2-console.log`, `run3-console.log`.
+
 ## 5. 확인하지 못한 것
 
 - 실제 GitHub의 동작: 응답 모양, 404로 권한을 숨기는 것, 레이트 리밋 헤더. 가짜는 공식 문서의 모양을 따랐을 뿐이다.
 - 실제 Git Credential Manager 호출과 자식 환경. 시험은 함수 주입만 본다. `GIT_ASKPASS` 제거는 backend가 `8ef9fa4`에 있다고 보고했고, 이 시험으로는 확인하지 않았다.
 - 실제 프로세스 종료와 재시작. 시험은 같은 데이터 폴더로 새 앱을 만드는 것으로 흉내 낸다(A6).
 - 다른 작성자 표지나 알려진 번호 실패 뒤의 state, 계정 확인(`GET /user`) 자체의 실패 사유, 표지 조회 상한. 모두 계약에 정해지지 않았다.
-- 실제 F16 API와 가짜 GitHub를 거치는 UI 통합, 운영 마이그레이션, 실제 연결 GET. 별도 슬롯이다.
+- UI의 키보드만으로 하는 전체 조작. 초점 검사는 driver가 단추에 `focus()`를 한 뒤 스크립트로 누른 것이다. 실제 Tab·Enter 입력은 아니다.
+- UI의 동시 요청, 응답 유실 뒤 복구, 실제 휴대폰 터치, 화면 읽기 프로그램.
+- 운영 마이그레이션, 8780 반영, 실제 GitHub 연결 GET. 실제 GitHub 이슈 생성은 하지 않았다.
