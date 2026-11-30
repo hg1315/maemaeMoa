@@ -57,6 +57,11 @@ class MainScreenTest : RoboTestBase() {
         assertEquals("원격 디버깅 꺼짐", false, RecordingShadowWebView.debugging)
         assertFalse(CookieManager.getInstance().acceptThirdPartyCookies(web))
         assertTrue(settings.userAgentString.contains("MaemaeMoaAndroid/1"))
+        // 0.11.0: 기존 표식 바로 뒤에 공백으로 구분한 앱 버전 토큰(웹 판별식 (?:^|\s)MaemaeMoaAndroid/1(?=\s|$)이 그대로 맞는다).
+        val ua = settings.userAgentString
+        assertTrue(ua, ua.endsWith(" MaemaeMoaAndroid/1 MaemaeMoaApp/${BuildConfig.VERSION_NAME}"))
+        assertTrue(ua, Regex("""(?:^|\s)MaemaeMoaAndroid/1(?=\s|$)""").containsMatchIn(ua))
+        assertEquals(ua, 1, Regex("""MaemaeMoaAndroid/""").findAll(ua).count())
     }
 
     @Test fun nativeMenuKeepsUploadSettingsAndKnownWebDestinations() {
