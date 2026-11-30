@@ -12,6 +12,7 @@ from .analysis import Analyzer, Recognizer
 from .auth import AuthService
 from .database import DATABASE_NAME, Database
 from .devices import DeviceStore
+from .github import DEFAULT_WRITE_INTERVAL, Credentials, GitHubService, Transport
 from .issues import IssueStore
 from .ocr import EngineStatus
 from .security import LoginLimiter
@@ -27,6 +28,9 @@ class Runtime:
         data_dir: str | os.PathLike[str] | None = None,
         recognizer: Recognizer | None = None,
         sync_analysis: bool = False,
+        github_transport: Transport | None = None,
+        github_credentials: Credentials | None = None,
+        github_write_interval: float = DEFAULT_WRITE_INTERVAL,
     ) -> None:
         self._explicit_dir = Path(data_dir).expanduser().absolute() if data_dir is not None else None
         # 환경 변수는 앱을 만들 때와 요청을 처리할 때 어느 쪽에 설정되어 있어도 인정한다.
@@ -47,6 +51,8 @@ class Runtime:
         # 앱 버전과 커밋은 서버를 시작할 때 한 번 읽는다(파일만 읽고 아무것도 만들지 않는다).
         self.app_version = version.read_version()
         self.app_commit = version.find_commit()
+        # GitHub 연동 설정(MOA_GITHUB_*)은 앱을 만들 때 한 번 읽는다. DB는 ensure_ready에서 넘긴다(계약 F16).
+        self.github = GitHubService(github_transport, github_credentials, github_write_interval)
         self.data_dir: Path
         self.database: Database
         self.auth: AuthService
@@ -110,6 +116,9 @@ class Runtime:
             self.analyzer = analyzer
             self.issues = IssueStore(database, root, self.app_version, self.app_commit)
             self.devices = DeviceStore(database)
+            self.github.bind(database)
+            # 지난 실행에서 끝나지 않은 GitHub 전송(sending)은 결과를 모르므로 unknown으로 둔다.
+            self.github.recover()
             # 재시작 전에 대기 중이던 사진을 다시 처리한다(동기 모드면 여기서 끝낸다).
             analyzer.recover()
             if not self.auth.has_owner():
