@@ -576,8 +576,9 @@ class LinkLoopTests(F18Case):
 
 
 class SameSizeChangeTests(F18Case):
-    """해시를 한 번 계산해 둔(있음) 뒤 APK를 같은 크기의 다른 바이트로 바꾸고 수정 시각을 원래 값으로 맞춘다. 서버는 "없음"이어야 하고
-    (새 바이트로 판정하면 latest.json의 sha256과 다르므로), 어떤 경우에도 알린 sha256과 다른 바이트를 내주면 안 된다."""
+    """해시를 한 번 계산해 둔(있음) 뒤 APK를 같은 크기의 다른 바이트로 바꾸고 수정 시각을 원래 값으로 맞춘다. 어떤 경우에도 알린 sha256과
+    다른 바이트를 내주면 안 된다. 시각 보존 os.replace(파일 id가 바뀜)는 "없음"이다. 제자리 덮어쓰기(파일 id 그대로)는 총괄 결정대로
+    조회는 잠시 옛 정보여도 되고 내려받기는 404다."""
 
     def changed_bytes(self):
         data = b"FAKE-APK-SWAPPED-" + secrets.token_bytes(len(self.apk_bytes) - 17)
@@ -593,6 +594,8 @@ class SameSizeChangeTests(F18Case):
         self.assert_absent(label)
 
     def test_overwrite_in_place_with_restored_mtime(self):
+        """총괄 결정(C1 a): 크기·수정 시각·파일 id가 모두 그대로라 조회는 캐시로 잠시 옛 정보("있음")여도 된다. 내려받기는 매번 연 파일로
+        해시를 다시 확인해 다르면 404이고, 알린 sha256과 다른 바이트를 절대 내주지 않는다."""
         self.assert_available(self.meta, "처음(해시 계산)")
         self.assertEqual(self.download().content, self.apk_bytes)
         path = self.apk_dir / self.meta["file"]
@@ -601,7 +604,17 @@ class SameSizeChangeTests(F18Case):
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
         after = path.stat()
         self.assertEqual((after.st_size, after.st_mtime_ns), (before.st_size, before.st_mtime_ns), "시험 전제: 같은 크기·같은 수정 시각")
-        self.assert_never_serves_other_bytes("같은 자리 덮어쓰기 + 수정 시각 되돌림")
+        label = "같은 자리 덮어쓰기 + 수정 시각 되돌림"
+        body = self.info()
+        if body["available"]:                       # 잠시 옛 정보: latest.json 그대로의 값만 허용
+            self.assertEqual(body["latest"], {key: self.meta[key] for key in LATEST_KEYS}, f"{label}: 조회가 옛 정보 말고 다른 값을 알림")
+        response = self.download()
+        if response.status_code == OK:
+            self.assertEqual(hashlib.sha256(response.content).hexdigest(), self.meta["sha256"],
+                             f"{label}: 알린 sha256과 다른 바이트를 내줬습니다")
+        self.assertEqual(response.status_code, 404, f"{label}: 내려받기는 매번 다시 확인해 다르면 404")
+        self.assert_error_shape(response, label)
+        self.assertEqual(response.json()["detail"], NO_APK, label)
 
     def test_replace_preserving_mtime(self):
         self.assert_available(self.meta, "처음(해시 계산)")
