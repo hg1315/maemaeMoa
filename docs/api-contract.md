@@ -708,6 +708,7 @@
 - `GET /api/issues/{id}/github` → `{state, repository, number, url, remote_state, remote_state_reason, title, summary, needs_sync, error_code, synced_at}`. 없는 링크는 unpublished, 번호·URL·원격 상태·시각은 null, 공개 입력은 빈 문자열이다. 기존 링크에는 승인한 공개 입력을 돌려준다. 조회만으로 외부 쓰기를 하지 않는다.
 - `remote_state`는 `open|closed|null`, `desired_state`는 `open|closed`다. 닫힌 이유는 `completed|not_planned|null`이다. `error_code`는 null 또는 `disabled|unconfigured|authentication|permission|rate_limit|not_found|gone|validation|unreachable|timeout|issues_disabled|repository_changed|unknown|invalid_response|upstream` 중 하나이며 외부 응답 원문이 아니다. sending 중 거절된 다른 요청이 진행 중인 원래 전송의 상태를 덮지 않는다.
 - `POST /api/issues/{id}/github/preview` 입력 `{title, summary}` → `{repository, visibility, title, body, preview_hash, desired_state, desired_state_reason}`. 보낼 본문과 상태를 미리 만든다. 숨은 대응 표지를 제외한 공개 내용과 버전 정보가 화면의 미리보기와 같아야 한다. 원문·첨부는 넣지 않는다. GitHub 쓰기와 공개 입력 저장을 하지 않는다.
+- 미리보기는 로컬 준비 기능이다. 연동이 활성화되고 대상 표기가 유효하면 자격 증명이 없거나 원격 확인이 실패해도 200으로 본문을 준비할 수 있으며 visibility는 null이다. 이 경우 자격 증명 없는 외부 요청은 보내지 않는다. 실제 publish·sync는 자격 증명이 없으면 503이고 외부 쓰기와 전송 권한 획득을 하지 않는다. 설정 비활성·잘못된 대상은 미리보기에서도 503이다.
 - `POST /api/issues/{id}/github/publish` 입력 `{title, summary, preview_hash, confirm:true}` → 위 GitHub 상태 객체. 서버가 현재 저장소·제보 종류/상태·공개 입력으로 미리보기 해시를 다시 대조한다. 확인 누락/false는 422, 바뀐 미리보기는 409이며 외부 쓰기를 하지 않는다. 새 등록 또는 기존 링크의 공개 입력·상태 반영을 수행한다.
 - `POST /api/issues/{id}/github/refresh` 입력 `{}` → 상태 객체. 알려진 번호의 원격 상태를 GET으로 확인한다. unknown이면 표지로 대조해 링크를 복구한다. 번호가 없는 unpublished를 새로 만들지는 않는다.
 - `POST /api/issues/{id}/github/sync` 입력 `{confirm:true}` → 상태 객체. 이미 연결된 이슈에 현재 로컬 종류·상태만 반영한다. 공개 내용·원문을 새로 보내지 않는다. 미등록·설정 저장소 불일치는 409다.
@@ -721,6 +722,8 @@
 - 생성 직후 결과를 기록하기 전에 응답이 끊기거나 5xx·시간 초과·프로세스 종료가 나면 unknown으로 보존한다. 같은 생성 요청을 맹목적으로 다시 POST하지 않는다. refresh로 표지가 발견되면 원격 번호를 연결한다. 찾지 못해도 unknown을 유지하고 자동 재생성하지 않는다.
 - 재시작 때 끝나지 않은 sending은 안전한 unknown으로 전환한다. 알려진 링크의 PATCH 재시도는 같은 번호로만 한다. 등록은 성공하고 후속 상태 반영만 실패한 경우에도 번호를 보존한다.
 - 401·403·429·404·410·422는 안전한 한국어 사유로 알린다. 권한/제한/삭제/입력 오류를 무한 재시도하지 않는다. 알려진 번호가 사라졌어도 대신 새 이슈를 만들지 않는다.
+- 저장소·목록·신규 생성 경로의 404는 `permission`(대상이 없거나 접근할 수 없음), 410은 `issues_disabled`로 분류한다. 이미 알고 있는 이슈 번호 경로의 404·410은 각각 `not_found`·`gone`이다. GitHub는 접근 권한 부족을 404로 숨길 수 있고, 이슈 기능이 꺼진 저장소의 생성은 410이다([오류 진단](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#404-not-found-for-an-existing-resource), [이슈 생성](https://docs.github.com/en/rest/issues/issues#create-an-issue)).
+- 잘못된 입력·설정·자격 증명·동시 요청처럼 외부 쓰기 권한 획득 전 거절한 경우는 기존 링크 상태를 바꾸지 않는다. 전송을 시작한 뒤의 실패·미확인은 해당 전송의 상태로 남긴다.
 
 ### 화면과 검증
 
