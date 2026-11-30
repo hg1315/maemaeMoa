@@ -29,6 +29,8 @@ ENV_GITHUB_USE_GIT_CREDENTIALS = "MOA_GITHUB_USE_GIT_CREDENTIALS"
 # 키 파일 경로도 비밀 대상이라 로그·응답·DB에 쓰지 않는다.
 ENV_GITHUB_APP_CLIENT_ID = "MOA_GITHUB_APP_CLIENT_ID"
 ENV_GITHUB_APP_PRIVATE_KEY_FILE = "MOA_GITHUB_APP_PRIVATE_KEY_FILE"
+# 앱 업데이트 알림(계약 F18). latest.json과 APK가 있는 Git 밖 폴더의 절대 경로. 없으면 기능이 꺼진다. 앱을 만들 때 한 번 읽는다.
+ENV_APK_DIR = "MOA_APK_DIR"
 
 DEFAULT_OCR_LANG = "kor+eng"
 OCR_MAX_EDGE = 2600

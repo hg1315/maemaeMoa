@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import config, ledger, ocr, version
 from .analysis import Analyzer, Recognizer
+from .app_update import AndroidReleases
 from .auth import AuthService
 from .database import DATABASE_NAME, Database
 from .devices import DeviceStore
@@ -57,6 +58,8 @@ class Runtime:
         self.github = GitHubService(
             github_transport, github_credentials, github_write_interval, clock=github_clock, data_dir=self._root
         )
+        # 앱 업데이트 알림(계약 F18): MOA_APK_DIR는 앱을 만들 때 한 번 읽는다. latest.json은 요청 때마다 읽는다.
+        self.android = AndroidReleases(config.env_text(config.ENV_APK_DIR))
         self.data_dir: Path
         self.database: Database
         self.auth: AuthService
