@@ -42,6 +42,7 @@ from .metadata import (
     parse_month,
 )
 from .runtime import Runtime
+from .suggest import category_of, parse_category
 from .uploads import remove_file
 
 _NOT_FOUND = "사진을 찾을 수 없습니다."
@@ -416,9 +417,16 @@ def create_app(
     # ── 모아 보기 ────────────────────────────────────────────────────
 
     @app.get("/api/instruments")
-    def list_instruments() -> JSONResponse:
+    def list_instruments(request: Request) -> JSONResponse:
+        # F23: 종목마다 구분(stock|etf)을 붙이고 category로 거른다(없으면 전체, 모르는 값 422).
+        wanted = parse_category(request.query_params)
         with runtime.database.read() as connection:
-            return JSONResponse({"items": library.list_instruments(connection)})
+            items = library.list_instruments(connection)
+        for item in items:
+            item["category"] = category_of(item["name"])
+        if wanted is not None:
+            items = [item for item in items if item["category"] == wanted]
+        return JSONResponse({"items": items})
 
     @app.get("/api/tags")
     def list_tags() -> JSONResponse:
