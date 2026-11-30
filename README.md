@@ -15,7 +15,7 @@
 - **CSV 내보내기·가져오기**, 전체 백업 zip, 비밀번호 변경.
 - **홈 화면 설치(PWA)**와 밝게·어둡게 테마.
 
-검증 결과와 아직 확인하지 못한 것은 [docs/verification.md](docs/verification.md). 현재 버전과 실제 반영 상태는 [docs/handover.md](docs/handover.md) 1절에 있다. 서버 0.9.0은 2026-11-30 8780에 반영됐고, 갤럭시 앱 0.9.0(versionCode 3)은 같은 날 [GitHub v0.9.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.9.0)로 배포했다.
+검증 결과와 아직 확인하지 못한 것은 [docs/verification.md](docs/verification.md). 현재 버전과 실제 반영 상태는 [docs/handover.md](docs/handover.md) 1절에 있다. 데모 8780은 2026-11-30 서버 0.10.0(F16: 공개 기술 요약을 GitHub Issues에 수동 등록)으로 반영됐고(별도 실행 폴더), 사용자 서버 8765는 0.9.0 그대로다. 갤럭시 앱 0.9.0(versionCode 3)은 같은 날 [GitHub v0.9.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.9.0)로 배포했다.
 
 ## 팀
 

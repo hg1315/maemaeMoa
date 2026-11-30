@@ -1,6 +1,6 @@
 # 인수인계
 
-- 기준: 2026-11-30, 0.9.0 반영 뒤. Codex가 맡았던 일을 대응 Claude 담당 4명에게 인계한 뒤의 상태다([Claude 팀 인계 지시서](tasks/claude-team-handoff.md), main `16efb69`).
+- 기준: 2026-11-30, F16(0.10.0) 8780 반영 뒤. Codex가 맡았던 일을 대응 Claude 담당 4명에게 인계한 뒤의 상태다([Claude 팀 인계 지시서](tasks/claude-team-handoff.md), main `16efb69`).
   - 최근 완료·반영 결과는 [검증 기록](verification.md)의 F11 절, 이전 통합 결과는 F10 절을 함께 본다.
   - 현재 배정은 인계 지시서와 최신 계약을 따른다. 인계 전 F12/F13 배정은 [F12/F13 팀 지시서](tasks/F12-F13-team.md)에 있다.
   - 경로는 모두 저장소 루트 기준이다.
@@ -17,6 +17,34 @@
 - **F10 기능**: 사진 메타데이터 기본 날짜와 사용자 수정 보호, 전체 인식 칩에서 거래 입력·수정, 기존 종목 선택 버튼, 일·월·년 종합과 기록 있는 달의 초록 음영, 최근 검색어 5개, 날짜 입력 너비를 통합했다. `종목`·`모음` 명칭은 유지한다.
 - **F11 서버**: 소스 VERSION 0.8.1, 구현 `9f398f1`·독립 테스트 `f1c5acf`를 main에 반영했다. 저장 OCR 1건을 읽기 전용 재대조해 목표 TIGER·KODEX200 검출을 확인했으며 기존 사진·거래·종목은 수정하지 않았다. 전체 사진 재인식이나 기존 기록의 복구 완료를 뜻하지 않는다.
 - **데모 8780**: Git 밖 SQLite 백업 후 기존 `.demo/data-auto`와 계정·기기·세션·설정을 유지해 가상환경 Python으로 숨김 재시작했다. `/`·인증 상태 200, 초기 설정 불필요를 확인했다. 인증이 필요한 `/api/version`은 401이므로 응답 버전은 미확인이다. 승인된 환경 설정은 Git 밖 `.team/f11-demo-settings.json`, 백업과 기동 로그는 `backups/f11-0.8.1-20261129T124349Z/`에 있다. 향후 기동도 전역 Python 대신 `.venv/Scripts/python.exe`를 사용한다.
+- **F16 GitHub Issues 연동 0.10.0 배포 완료(8780만, 2026-11-30)**:
+  - 무엇: 사용자가 앱에서 따로 쓰고 미리 확인한 공개 제목·기술 요약만 고정 저장소의 GitHub Issues에 수동 등록한다(계약 F16). 원문·처리 메모·첨부·context·계정은 보내지 않는다.
+  - 실행 커밋(앱 runtime): `0a6e93a`(격리 통합 후보 `work/integration-f16-github-20261130`).
+    - 서버·웹 0.10.0, 서비스 워커 `moa-shell-v24`, 스키마 4(`moa_instance`·`github_links` 추가).
+    - 원격 main을 이 커밋으로 올렸다(명시 refspec, 강제 없음). 그 뒤에는 문서 커밋만 더했다.
+  - 반영 전 근거:
+    - 검증 담당 보고: 집중 128개, 전체 Python 637개, 실제 API+가짜 GitHub UI 27/27과 초점 포함 v2 32/32가 통과했다. 실패·오류·건너뜀 0.
+    - 원장 백엔드 교차 검토: 차단 없음(C1 작성자 검증 반영).
+    - 운영 helper 독립 재검토(Claude 프런트): 차단 0.
+  - 실반영(원장 실행·확인, 2026-11-30 02:37~02:44 UTC):
+    - **8780 실행 폴더를 옮겼다:** 별도 영구 runtime worktree `D:\project\maemae-moa-release-8780`(분리 체크아웃 `0a6e93a`, `.venv`·`.tools\tessdata` junction). 8765가 메인 폴더의 `web/`·`app/`을 읽기 때문이다.
+    - **순서:**
+      1. 8780만 중지
+      2. 데이터 폴더 전체 백업(SHA-256 원본과 같음, 위치는 Git 밖 `.team/f16-backup-path.txt`)
+      3. 기준표 작성
+      4. 설정 `.team/f16-demo-settings.json` 작성: 기존 설정 + `MOA_GITHUB_ENABLED=1`·`MOA_GITHUB_REPOSITORY`·`MOA_GITHUB_USE_GIT_CREDENTIALS=1`. 토큰 값은 없다.
+      5. runtime에서 숨김 시작(스키마 3→4)
+    - **데이터 확인:** 판 4, 외래키 정상. 기존 사용자·세션·기기·사진·거래·제보·첨부와 파일이 모두 보존됐다. `moa_instance` 1행, `github_links` 0행.
+    - **HTTP 확인:** 로그인 200·신원 일치 → `/api/version` 0.10.0 → `/api/integrations/github`(enabled·available·ready·고정 저장소·public) → 그 세션만 로그아웃. 확인 세션·시험 제보 잔재 0.
+    - **바뀌지 않은 것:** 8765 PID, 8765 실행 폴더(메인 폴더), 메인 폴더 HEAD·`app/`·`web/` 트리가 반영 전후 같았다. NAS는 접근하지 않았다.
+    - **만들지 않은 것:** 실제 GitHub 이슈와 앱 시험 제보는 만들지 않았다. 검증용 보호 입력은 사용 직후 지웠다.
+    - **도중 한 번 멈췄다:** 8780 중지 뒤 helper의 포트 확인 조회가 빈 결과를 실패로 판정했다(PowerShell 종료 코드). 조회만 고쳐 독립 재검토(차단 0)를 받고 백업 단계부터 이어갔다. 8780은 약 5분(02:39~02:43 UTC) 멈췄다.
+  - **메인 폴더(`D:\project\maemae-moa-claude`)는 0.9로 고정한다.** 8765가 여기서 돈다.
+    - 로컬 `main`은 `feac98f`에 일부러 남아 원격 main보다 뒤다.
+    - 메인 폴더에서 `git pull`·`git merge`·`git switch`·`git checkout`·`git reset`을 하지 않는다. `git fetch`는 해도 된다.
+    - main 갱신은 메인 폴더 밖에서 하고, `git push origin <커밋>:refs/heads/main`(강제 없음)으로 올린다.
+  - 8765는 11/18에 띄운 서버 코드에 최신 main 웹(v23)이 섞여 있다(백엔드 조사). 이번에 바꾸지 않았다. 8765를 0.10으로 올리는 일은 별도 사용자 결정이다(사용자 자료 백업·8765 재시작·스키마 3→4).
+  - **확인 못 함:** 실제 GitHub 쓰기(이슈 등록)는 사용자가 앱에서 처음 누를 때 일어난다. 실기기 화면도 확인하지 않았다.
 - **0.9.0 배포 완료(8780, 2026-11-30)**: 검증한 0.9.0 소스 전체가 main(`8e39e28`)에 통합됐고 8780에 반영됐다(총괄 보고). `VERSION` 0.9.0, 서비스 워커 `moa-shell-v21`.
   - 반영 전 근거(**확인됨**, 검증 담당):
     - 전체 Python 583개 통과(`5b80dcf`, `55b9e4d`). `ee8ea46`의 `app/`은 이 후보와 차이가 0줄이다.
@@ -234,6 +262,10 @@ F10/F11의 기존 검증·배포 결과와 누적 이력은 보존한다. 아래
 
 - **위치**: `.demo/`는 Git 밖이다(메인 저장소에만 있다).
 - **포트**: 데모 서버는 **8780**(데이터 `.demo/data-auto`)이고, 실제 사용 서버는 **8765**다. 둘 다 총괄·사용자의 것이라 담당은 건드리지 않는다.
+- **8780 실행 폴더(F16부터):** `D:\project\maemae-moa-release-8780`(영구 runtime worktree, `0a6e93a` 분리 체크아웃).
+  - 데이터: 메인 폴더의 `.demo/data-auto`(설정의 절대 경로).
+  - 설정 `.team/f16-demo-settings.json`, 실행 기록 `.team/f16-demo-runtime.json`, 로그 `.team/f16-server.stdout.log`·`.stderr.log`.
+  - 되돌릴 때는 백업(`.team/f16-backup-path.txt`)으로 데이터를 복원하고, 메인 폴더(0.9)에서 기존 설정 `.team/f11-demo-settings.json`으로 띄운다.
 - **파일**:
   - `seed_auto.py`: 실제 캡처 15장을 빈 데모에 올려 자동 인식으로 채우고 정답표와 대조한다.
   - `seed_trades.py`, `open_demo.mjs`(데모를 브라우저로 열기), `shoot_views.mjs`(화면 스크린샷).
@@ -250,7 +282,7 @@ F10/F11의 기존 검증·배포 결과와 누적 이력은 보존한다. 아래
 | 자동 인식 | Tesseract 5.4.0(Windows 기본 설치 위치), 인식 데이터 `.tools/tessdata`(kor·eng, Git 밖). NAS 설계는 fast 데이터·스레드 1 |
 | 화면 점검 | Node 24.14.1, 헤드리스 Edge(`tools/check_ui.mjs`, `tools/render_page.mjs`) |
 | 갤럭시 앱 | JDK `%USERPROFILE%\.jdks\jbr-21.0.11`, Android SDK `%LOCALAPPDATA%\Android\Sdk`(플랫폼 35, 빌드 도구 34·36), Gradle 8.9 래퍼, AGP 8.7.3, Kotlin 2.1.0, Robolectric 4.14.1(안드로이드 15 이미지는 `%USERPROFILE%\.m2`) |
-| 포트 | 8765 사용자용, 8780 데모. 담당의 시험 서버는 임시 데이터 폴더로 8771~8775 등 다른 포트(시험 서버는 `MOA_DATA_DIR`) |
+| 포트 | 8765 사용자용(메인 폴더에서 0.9.0), 8780 데모(F16부터 runtime worktree에서 0.10.0). 담당의 시험 서버는 임시 데이터 폴더로 8771~8775 등 다른 포트(시험 서버는 `MOA_DATA_DIR`) |
 | NAS(설계만) | Synology DS220+, RAM 2GB, DSM 7.1.1. 외부 접속은 Tailscale을 추천했다(`docs/nas-deploy.md`) |
 
 ## 9. 저장소 이름이 바뀔 때

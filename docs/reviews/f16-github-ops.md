@@ -262,3 +262,22 @@
 1. 전체 Python과 실제 API UI 통합이 모두 통과해야 한다.
 2. 반영 슬롯이 오면 3.3절 순서대로 한다: helper `preflight` → `probe` → 8780만 중지 → 백업 → 기준표 → 0.10.0 main 전환(서버가 멈춘 동안) → 설정 → 재시작(스키마 3→4) → `verify` → 보호 입력 삭제.
 3. 8765·NAS는 건드리지 않는다. 실제 GitHub 이슈와 시험 제보는 만들지 않는다.
+
+## 8. 실제 반영 결과 (원장, 2026-11-30 02:37~02:44 UTC)
+
+- **실행 커밋(앱 runtime, 고정):** `0a6e93a`.
+  - app·web·tests·tools·VERSION이 UI 32/32 통과 `f6312b8`, 전체 Python 637 통과 코드와 같다.
+  - 실행 폴더는 `D:\project\maemae-moa-release-8780`(분리 체크아웃)이다.
+  - 이후 문서 커밋은 실행 코드와 구별한다. runtime worktree는 `0a6e93a`에 그대로 둔다.
+- **helper 최종판:** `f16_deploy.py` `9eca288a…`(listener 보완), `gcm_probe.py` `a6b50bf0…`, `RUNBOOK.md` `f6ee6db9…`, `README.md` `0e0f5530…`.
+  - Git 밖 보존: `.team/f16-resume-archive-path.txt`가 가리키는 폴더의 `final-isolation-listener\`.
+  - 진행 기록(값 없음): 원장 TEMP `f16-deploy\PROGRESS.md`.
+- **단계 결과:**
+  - preflight·probe·switch가 모두 참이었다.
+  - stop: 중지는 성공했지만 포트 확인에서 STOP이 났다(빈 결과를 실패로 판정). 조회만 고치고 독립 재검토 차단 0을 받은 뒤 이어갔다.
+  - backup(SHA 일치) → baseline(판 3) → settings → start(runtime, 스키마 3→4) → verify가 모두 참이었다.
+  - 보호 입력은 verify 직후 지웠다. 원격 main은 `0f5a00b..0a6e93a`로 올렸다(명시 refspec, 강제 없음).
+- **불변 확인:** 8765 PID·실행 폴더, 메인 폴더 HEAD(`feac98f`)·`app/`·`web/` 트리·깨끗함, NAS 미접근.
+  - 중지 뒤 "8765 PID 불변"은 helper 단계가 STOP으로 건너뛰었다. 대신 원장이 읽기 전용 함수로 확인했다(핀과 같은 PID 1건, 실행 폴더는 메인 폴더).
+- **잔재:** 실제 GitHub 이슈와 앱 시험 제보는 만들지 않았다. 확인 세션은 로그아웃으로 닫았다(잔재 0). 원장 임시 확인 폴더는 지웠다.
+- **8780 중단:** 02:39~02:43 UTC, 약 5분.
