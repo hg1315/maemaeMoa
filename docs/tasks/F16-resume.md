@@ -47,5 +47,6 @@
 - 검증 scratchpad: `%TEMP%/claude/1bf4d0744359d6f1/816331e6-06b2-4dd7-ae3c-17135b6bd0dc/scratchpad/f16run/`. `focused-11676f2.log`와 첫 실행 로그를 보존했다(로그를 Git에 넣지 않는다).
 - 프런트 scratchpad: `%TEMP%/claude/81513a626b45f044/30dcb3cc-9344-45fa-8da1-54266f8c019f/scratchpad/`. `f16-frontend-smoke-report.md`, `f16-deploy-review.md`, `f16ui.mjs`, 모의 실행 PNG/결과를 보존했다.
 - 운영 scratchpad: `%TEMP%/claude/4d202a075bb9759a/84d59a38-f79b-4ac7-9b4d-8a5a00768a56/scratchpad/f16-deploy/`. `f16_deploy.py`, `gcm_probe.py`, README, 별도 보호 입력 준비 도구가 있다. 운영 실행은 하지 않았다. 실제 계정 값·토큰·입력 파일 내용을 보고서에 쓰지 않는다.
+- TEMP 정리에 대비해 위 프로그램·안내 4개만 Git 밖에 복사했고 SHA-256 일치를 확인했다. 보존 위치는 `.team/f16-resume-archive-path.txt`가 가리킨다. 자격 증명 입력 JSON이나 실제 앱 데이터는 이 보존본에 넣지 않았다.
 - 프런트 독립 검토의 필수 보완: 재개 뒤 사용자 쓰기가 있으면 rollback 중지; taskkill/T 전에 8765 전체 부모 체인 보호; 정확한 `.demo/data-auto` pin과 `data/` 명시 거절. 그 밖에 probe noProxy·askpass 제거·백업 경로 문구를 맞춘다. 수정은 일부 시작됐으므로 최종 소스로 재검토해야 한다.
 - 보호 자격 증명 입력의 생성/존재 여부는 보장하지 않는다. 재개 시 값 출력 없이 확인하고, 사용 후 삭제한다. 실제 사용자 이름·비밀번호를 명령행·문서·로그로 옮기지 않는다.
