@@ -163,7 +163,8 @@ class MainActivity : ComponentActivity() {
     private fun configureWebView() {
         WebView.setWebContentsDebuggingEnabled(false)
         web.settings.apply {
-            userAgentString = userAgentString + " MaemaeMoaAndroid/1"
+            // 기존 표식 MaemaeMoaAndroid/1(웹의 앱 판별)은 그대로 두고, 그 뒤에 설치된 앱 버전 토큰을 더한다(업데이트 알림 준비).
+            userAgentString = userAgentString + " MaemaeMoaAndroid/1 MaemaeMoaApp/" + BuildConfig.VERSION_NAME
             // 웹앱이 자바스크립트로 동작한다. 연결한 서버의 출처만 열고, 앱 쪽 기능을 자바스크립트에 내주지 않는다(addJavascriptInterface 없음).
             javaScriptEnabled = true
             domStorageEnabled = true
