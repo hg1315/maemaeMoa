@@ -361,7 +361,7 @@ function installCard() {
 function reportCard() {
   return card(
     '버그 제보·기능 요청',
-    h('p', { class: 'hint' }, '쓰다가 이상한 것을 보거나 있었으면 하는 기능이 있으면 알려 주세요. 이 서버에만 저장됩니다.'),
+    h('p', { class: 'hint' }, '쓰다가 이상한 것을 보거나 있었으면 하는 기능이 있으면 알려 주세요. 제보 원문과 스크린샷은 이 서버에 저장되고, 제보 화면에서 따로 쓴 공개 요약만 직접 GitHub에 올릴 수 있습니다.'),
     h(
       'div',
       { class: 'settings-actions' },
