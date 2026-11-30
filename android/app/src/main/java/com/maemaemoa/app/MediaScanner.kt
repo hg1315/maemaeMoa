@@ -16,6 +16,9 @@ import com.maemaemoa.app.core.QueueItem
 import com.maemaemoa.app.core.ScanPosition
 import com.maemaemoa.app.core.ScreenshotCandidate
 import com.maemaemoa.app.core.Gallery
+import com.maemaemoa.app.core.Shot
+import java.io.File
+import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.InputStream
 
@@ -69,6 +72,46 @@ object MediaScanner {
     fun recentScreenshots(context: Context, limit: Int): List<ScreenshotCandidate> =
         query(context, "${pathColumn()} LIKE ?", arrayOf("%Screenshots%"), "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC", limit)
 
+    /**
+     * 분류하기(F20)의 셈: 경로에 Screenshots가 든 이미지 전부(크기·수정 시각 포함). 스크린샷 폴더·이미지 확인과 이미 분류·올린 것
+     * 빼기는 [com.maemaemoa.app.core.ClassifyRules]가 한다. 휴지통·작성 중 파일은 MediaStore가 기본으로 뺀다.
+     */
+    fun allScreenshots(context: Context): List<Shot> {
+        val scoped = Build.VERSION.SDK_INT >= 29
+        val pathColumn = pathColumn()
+        val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_ADDED,
+            MediaStore.Images.ImageColumns.DATE_TAKEN, pathColumn, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED)
+        val root = if (scoped) "" else legacyRoot()
+        val result = ArrayList<Shot>()
+        try {
+            context.contentResolver.query(IMAGES, projection, "$pathColumn LIKE ?", arrayOf("%Screenshots%"),
+                "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC")?.use { cursor ->
+                val id = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val name = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                val added = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+                val taken = cursor.getColumnIndex(MediaStore.Images.ImageColumns.DATE_TAKEN)
+                val path = cursor.getColumnIndexOrThrow(pathColumn)
+                val size = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val modified = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                while (cursor.moveToNext()) {
+                    val rawPath = cursor.getString(path) ?: ""
+                    result += Shot(
+                        mediaId = cursor.getLong(id),
+                        displayName = cursor.getString(name) ?: "",
+                        relativePath = if (scoped) rawPath else MediaPaths.relativeFromAbsolute(rawPath, root),
+                        dateAddedMillis = cursor.getLong(added) * 1000,
+                        dateTakenMillis = if (taken >= 0 && !cursor.isNull(taken)) cursor.getLong(taken) else null,
+                        size = if (size >= 0 && !cursor.isNull(size)) cursor.getLong(size) else -1,
+                        modifiedSeconds = if (modified >= 0 && !cursor.isNull(modified)) cursor.getLong(modified) else -1,
+                    )
+                }
+            }
+        } catch (_: SecurityException) {
+            result.clear()
+        }
+        return result
+    }
+
     private fun pathColumn(): String = if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH else LEGACY_DATA
 
     private fun query(context: Context, selection: String, args: Array<String>, order: String, limit: Int): List<ScreenshotCandidate> {
@@ -111,12 +154,60 @@ object MediaScanner {
             }
 }
 
-/** 기기의 이미지 저장소를 [Gallery]로 보여 준다(감지 작업과 설정 화면이 같이 쓴다). */
+/**
+ * 기기의 이미지 저장소를 [Gallery]로 보여 준다(감지 작업과 설정 화면이 같이 쓴다).
+ * 분류·공유로 고른 올리기(F20)는 출처에 따라 앱 폴더 파일(files:<id>)이나 앱 전용 사본(local:<이름>)을 연다.
+ */
 class DeviceGallery(private val context: Context) : Gallery {
     override fun screenshotsAfter(after: ScanPosition, limit: Int): List<ScreenshotCandidate> = MediaScanner.screenshotsAfter(context, after, limit)
 
-    override fun open(item: QueueItem): InputStream =
-        context.contentResolver.openInputStream(MediaScanner.contentUri(item.mediaId)) ?: throw FileNotFoundException()
+    override fun open(item: QueueItem): InputStream {
+        val source = item.source
+        return when {
+            source == null -> context.contentResolver.openInputStream(MediaScanner.contentUri(item.mediaId)) ?: throw FileNotFoundException()
+            source.startsWith("files:") -> {
+                val id = source.removePrefix("files:").toLongOrNull() ?: throw FileNotFoundException()
+                context.contentResolver.openInputStream(PhoneFolders.fileUri(id)) ?: throw FileNotFoundException()
+            }
+            source.startsWith("local:") -> FileInputStream(localFile(context, source.removePrefix("local:")) ?: throw FileNotFoundException())
+            else -> throw FileNotFoundException()
+        }
+    }
 
-    override fun mimeType(item: QueueItem): String = MediaScanner.mimeType(context, item.mediaId, item.displayName)
+    override fun mimeType(item: QueueItem): String {
+        val source = item.source
+        return when {
+            source == null -> MediaScanner.mimeType(context, item.mediaId, item.displayName)
+            source.startsWith("files:") ->
+                source.removePrefix("files:").toLongOrNull()?.let { context.contentResolver.getType(PhoneFolders.fileUri(it)) } ?: guess(item.displayName)
+            else -> guess(source)
+        }
+    }
+
+    private fun guess(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        else -> "image/jpeg"
+    }
+
+    companion object {
+        const val LOCAL_DIR = "classify-uploads"
+
+        /** 앱 전용 사본. 이름은 앱이 만든 것만(경로 구분자·점으로 시작 거절). */
+        fun localFile(context: Context, name: String): File? {
+            if (name.isEmpty() || name.startsWith(".") || '/' in name || '\\' in name) return null
+            return File(File(context.filesDir, LOCAL_DIR), name)
+        }
+
+        /**
+         * 대기열에 남지 않은 앱 전용 사본을 지운다(올리기가 끝난 것). 막 만들어 아직 대기열에 넣기 전인 사본을 지우지 않게
+         * 한 시간이 지난 것만 지운다.
+         */
+        fun cleanLocal(context: Context, queue: com.maemaemoa.app.core.UploadQueue, nowMillis: Long = System.currentTimeMillis()) {
+            val keep = queue.all().mapNotNull { it.source?.takeIf { s -> s.startsWith("local:") }?.removePrefix("local:") }.toSet()
+            File(context.filesDir, LOCAL_DIR).listFiles()?.forEach {
+                if (it.name !in keep && nowMillis - it.lastModified() > 60 * 60 * 1000L) it.delete()
+            }
+        }
+    }
 }

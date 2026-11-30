@@ -18,7 +18,14 @@ data class QueueItem(
     /** 사용자가 "지난 스샷도 올리기"로 시각 제한만 명시적으로 해제했다. */
     val includeOlder: Boolean = false,
     val dateTakenMillis: Long? = null,
+    /** 사용자가 분류·공유로 고른 올리기 유형(서버 kind). 있으면 자동 올리기 설정과 관계없이 보낸다(F20). */
+    val kind: String? = null,
+    /** 파일을 여는 곳: null=갤러리(MediaStore 이미지), files:<id>=앱 폴더 파일, local:<이름>=앱 전용 사본. */
+    val source: String? = null,
 ) {
+    /** 사용자가 직접 고른 올리기(F20). */
+    val manual: Boolean get() = kind != null
+
     enum class State {
         /** 아직 올리지 않았다(실패했으면 nextAttemptAt 뒤에 다시). 네트워크·서버 문제로는 버리지 않는다. */
         WAITING,
@@ -46,6 +53,23 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
         if (hasSeen(candidate.mediaId)) return false
         items[candidate.mediaId] = QueueItem(candidate.mediaId, candidate.displayName, candidate.relativePath,
             candidate.dateAddedMillis, includeOlder = includeOlder, dateTakenMillis = candidate.dateTakenMillis)
+        return true
+    }
+
+    /**
+     * 분류·공유로 고른 올리기를 넣는다. 이미 처리한(올린) 사진이면 넣지 않는다. 자동 올리기로 기다리던 같은 사진이면
+     * 고른 유형으로 바꿔 바로 보낼 수 있게 한다. 새로 넣거나 바꿨으면 true.
+     */
+    fun addManual(upload: ManualUpload, nowMillis: Long): Boolean {
+        if (upload.mediaId in seen) return false
+        val existing = items[upload.mediaId]
+        if (existing != null) {
+            if (existing.state != QueueItem.State.WAITING) return false
+            items[upload.mediaId] = existing.copy(kind = upload.kind.server, source = upload.source ?: existing.source, nextAttemptAtMillis = nowMillis)
+            return true
+        }
+        items[upload.mediaId] = QueueItem(upload.mediaId, upload.displayName, upload.relativePath, upload.dateAddedMillis,
+            nextAttemptAtMillis = nowMillis, dateTakenMillis = upload.dateTakenMillis, kind = upload.kind.server, source = upload.source)
         return true
     }
 
@@ -128,6 +152,8 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
                     "asset_id" to it.assetId, "uploaded" to it.uploadedAtMillis, "warned" to it.warned,
                     "include_older" to it.includeOlder,
                     "taken" to it.dateTakenMillis,
+                    "kind" to it.kind,
+                    "source" to it.source,
                 )
             },
             "seen" to seen.toList(),
@@ -157,6 +183,8 @@ class UploadQueue(items: List<QueueItem> = emptyList(), seen: Set<Long> = emptyS
                         warned = item["warned"] == true,
                         includeOlder = item["include_older"] == true,
                         dateTakenMillis = item.long("taken"),
+                        kind = UploadKind.of(item.string("kind"))?.server,
+                        source = item.string("source")?.takeIf { it.startsWith("files:") || it.startsWith("local:") },
                     )
                 }
                 val seen = root.list("seen").mapNotNull { (it as? Number)?.toLong() }.toSet()

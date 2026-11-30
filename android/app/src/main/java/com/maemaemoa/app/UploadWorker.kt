@@ -47,6 +47,17 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
         val save = { settings.saveQueue(queue) }
         val upload = settings.uploadSettings(connection)
 
+        // 분류·공유로 고른 올리기(F20)를 대기열에 합친다. 사진 권한과 관계없이(앱 폴더 파일·앱 전용 사본은 권한 없이 연다).
+        val manual = settings.takePendingManual()
+        if (manual.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            manual.forEach { queue.addManual(it, now) }
+            save()
+        }
+        // 분류 직후 실행은 Wi-Fi 설정과 관계없이 돈다. 그때 Wi-Fi 전용인 자동 올리기는 데이터 통신이면 보내지 않는다.
+        val classifyRun = inputData.getBoolean(Scheduler.KEY_CLASSIFY, false)
+        val autoAllowed = { !(classifyRun && settings.wifiOnly && metered(context)) }
+
         if (MediaScanner.access(context) == PhotoAccess.FULL) {
             val scanned = runner.scanWithStats(queue, upload, settings.scannedUntilSeconds)
             settings.scannedUntilSeconds = scanned.scannedUntilSeconds
@@ -63,7 +74,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
         }
 
         val report = runner.uploadDue(queue, { isStopped || settings.disconnected }, save = save,
-            currentSettings = { settings.uploadSettings(connection) }, photoAccess = { MediaScanner.access(context) })
+            currentSettings = { settings.uploadSettings(connection) }, photoAccess = { MediaScanner.access(context) }, autoAllowed = autoAllowed)
         if (report.paused) settings.lastResult = context.getString(
             if (MediaScanner.access(context) == PhotoAccess.FULL) R.string.last_result_paused_policy else R.string.last_result_paused_photos)
         if (report.paused) Notifier.stalled(context, 0)
@@ -89,14 +100,18 @@ class UploadWorker(context: Context, params: WorkerParameters) : Worker(context,
         }
 
         val retryAt = queue.nextWakeMillis { item ->
-            MediaScanner.access(context) == PhotoAccess.FULL && UploadPolicy.canUpload(item, settings.uploadSettings(connection))
+            UploadRunner.canSend(item, MediaScanner.access(context), settings.uploadSettings(connection), autoAllowed = true)
         }
+        DeviceGallery.cleanLocal(context, queue)
         val laterDelay = listOfNotNull(
             retryAt?.let { it - System.currentTimeMillis() },
             if (queue.awaitingAnalysis().isNotEmpty()) ANALYSIS_FOLLOW_UP_MILLIS else null,
         ).minOrNull()
         if (laterDelay != null) Scheduler.runLater(context, laterDelay)
     }
+
+    private fun metered(context: Context): Boolean =
+        context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true
 
     private fun stop(context: Context, settings: AppSettings) {
         settings.disconnected = true

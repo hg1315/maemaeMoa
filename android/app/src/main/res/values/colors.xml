@@ -7,6 +7,11 @@
     <color name="moa_warn">#A0480A</color>
     <color name="moa_error">#C4312B</color>
     <color name="moa_line">#DDE0E5</color>
+    <!-- 캡처 분류하기(F20): 둥근 카드·칩·사진 위 둥근 단추 -->
+    <color name="moa_card">#FFFFFF</color>
+    <color name="moa_chip">#E6E9EE</color>
+    <color name="moa_on_blue">#FFFFFF</color>
+    <color name="moa_float">#E6FFFFFF</color>
     <color name="moa_icon_bg">#2B5CF6</color>
     <color name="moa_icon_white">#FFFFFF</color>
     <color name="moa_icon_dot">#FFC83D</color>
