@@ -333,7 +333,7 @@ class F16Case(IssueCase):
         self.credential_value = None
         super().setUp()
 
-    def credentials(self):
+    def git_credentials(self):
         """가짜 Git Credential Manager. 계약: MOA_GITHUB_USE_GIT_CREDENTIALS=1로 명시했을 때만 쓰고 환경 토큰이 우선."""
         self.credential_calls += 1
         if isinstance(self.credential_value, Exception):
@@ -342,7 +342,7 @@ class F16Case(IssueCase):
 
     def app_options(self):
         # 쓰기 사이 간격(기본 1초)은 계약 밖의 구현 설정이라 0으로 둔다. 기대값에는 영향이 없다.
-        return {"github_transport": self.github, "github_credentials": self.credentials, "github_write_interval": 0}
+        return {"github_transport": self.github, "github_credentials": self.git_credentials, "github_write_interval": 0}
 
     # ---- 서버 다시 띄우기 ----
     def restart(self, **env):
@@ -1354,6 +1354,7 @@ class MigrationTests(F16Case):
         self.server.close()
         self.server = self.start_server(data_dir, **self.app_options())
         self.client = self.server.client
+        self.data_dir = data_dir     # 이후 restart()가 기존 DB 폴더로 다시 열게(바인딩 정정)
         self.client.get("/api/auth/status")
         after = dump_db(find_db(data_dir))
         self.assertEqual(db_health(find_db(data_dir)), (["ok"], []), "마이그레이션 뒤 무결성·외래키")
