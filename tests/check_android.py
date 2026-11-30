@@ -171,7 +171,8 @@ def check_sources(src):
 
 def check_git(src):
     print("\n## Git")
-    code, listed = run(["git", "-C", str(REPO), "ls-files", src.relative_to(REPO).as_posix()])
+    # src가 이 저장소 밖(예: 다른 worktree의 android/)이어도 그 저장소에서 src 아래 추적 파일을 본다.
+    code, listed = run(["git", "-C", str(src), "ls-files"])
     bad = [line for line in listed.splitlines()
            if re.search(r"(^|/)build/|\.apk$|\.aab$|local\.properties$|\.jks$|\.keystore$|google-services\.json$", line)]
     print("커밋된 파일", len(listed.splitlines()), "/ 커밋되면 안 되는 것:", bad or "없음")
