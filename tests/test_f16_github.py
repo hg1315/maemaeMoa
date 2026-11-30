@@ -10,7 +10,8 @@
   보낸 뒤 시간 초과는 TimeoutError, 보낸 뒤 끊김은 그 밖의 OSError. 설정 환경 변수는 create_app 때 한 번 읽는다.
   기대값은 이 경계와 무관하게 계약에서만 정했다.
 - 저장소 이름·토큰·계정·제보는 모두 지어낸 값이다. 토큰은 실행마다 무작위로 만들고, 응답·DB·백업·로그 어디에도 나오지 않는지 본다.
-- F16이 아직 없으면(GET /api/integrations/github 경로 없음) 모두 건너뛴다.
+- 필수 시험이다(총괄 2026-11-30): 건너뛰는 기능 감지 gate를 두지 않는다. F16 구현이 없거나 주입 경계가 없으면
+  건너뛰지 않고 실패한다. 전체 실행의 건너뜀 0이 기준이다.
 
 계약이 정하지 않아 시험이 가정한 것(총괄 판정 전까지):
 - F16-A2: 설정 환경 변수는 앱을 만들 때 읽으므로 설정을 바꾸는 시험은 같은 데이터 폴더로 앱을 다시 만든다.
@@ -77,22 +78,23 @@ def _routes():
     return {(m, getattr(r, "path", None)) for r in default_app.routes for m in (getattr(r, "methods", None) or ())}
 
 
-_F16 = None
+F16_ROUTES = {
+    ("GET", "/api/integrations/github"), ("GET", "/api/issues/{issue_id}/github"),
+    ("POST", "/api/issues/{issue_id}/github/preview"), ("POST", "/api/issues/{issue_id}/github/publish"),
+    ("POST", "/api/issues/{issue_id}/github/refresh"), ("POST", "/api/issues/{issue_id}/github/sync"),
+}
+INJECTION = ("github_transport", "github_credentials", "github_write_interval")
 
 
-def f16_present():
-    global _F16
-    if _F16 is None:
-        _F16 = ("GET", "/api/integrations/github") in _routes()
-    return _F16
-
-
-def skip_without_f16(case):
-    if not f16_present():
-        case.skipTest("F16(GET /api/integrations/github)이 아직 이 브랜치에 없다")
+def require_f16(case):
+    """필수 시험: 구현·주입 경계가 없으면 건너뛰지 않고 실패한다."""
     import inspect
-    if "github_transport" not in inspect.signature(create_app).parameters:
-        case.fail("F16 경로는 있는데 create_app(github_transport=...) 주입 경계가 없다(계약: 가짜로 주입할 수 있어야 한다, F16-A1)")
+    routes = {(method, re.sub(r"\{[^}]+\}", "{issue_id}", path or "")) for method, path in _routes()}
+    missing = sorted(f"{method} {path}" for method, path in F16_ROUTES if (method, path) not in routes)
+    case.assertEqual(missing, [], "F16 계약 경로가 없다")
+    parameters = inspect.signature(create_app).parameters
+    case.assertEqual([name for name in INJECTION if name not in parameters], [],
+                     "create_app에 F16 주입 경계가 없다(계약: 자격 증명·전송 경계를 가짜로 주입할 수 있어야 한다, F16-A1)")
 
 
 def _restore(name, value):
@@ -305,12 +307,13 @@ class FakeGitHub:
 
 
 class F16Case(IssueCase):
+    REQUIRES = ()      # 기능 감지로 건너뛰지 않는다(필수 시험)
     GITHUB_ENV = {"MOA_GITHUB_ENABLED": "1", "MOA_GITHUB_REPOSITORY": REPO_NAME}
     WITH_TOKEN = True
     PRIVATE = False
 
     def setUp(self):
-        skip_without_f16(self)
+        require_f16(self)
         self.token = "ghp_" + secrets.token_urlsafe(27)        # 지어낸 토큰
         self.github = FakeGitHub(self.token, private=self.PRIVATE)
         for name in GITHUB_VARS:
@@ -1020,13 +1023,13 @@ class AccessTests(F16Case):
                     self.assert_safe_error(self.call(method, path, json=payload, headers={"Origin": "http://elsewhere.invalid"}), 403, path)
         paired = self.fresh(cookie=False).post("/api/devices/pair", json={"username": self.USERNAME, "password": self.PASSWORD,
                                                                          "name": "합성 폰"})
-        if paired.status_code == OK:
-            token = paired.json()["token"]
-            for method, path, payload in self.routes(issue["id"]):
-                with self.subTest(f"기기 토큰 {method} {path}"):
-                    response = self.call(method, path, client=self.fresh(cookie=False), json=payload,
-                                         headers={"Authorization": f"Bearer {token}"})
-                    self.assert_safe_error(response, 401, f"기기 토큰 {path}(F16-A7: 기기 절은 401)")
+        self.assertEqual(paired.status_code, OK, f"시험 전제: 기기 연결 {paired.text[:200]}")
+        token = paired.json()["token"]
+        for method, path, payload in self.routes(issue["id"]):
+            with self.subTest(f"기기 토큰 {method} {path}"):
+                response = self.call(method, path, client=self.fresh(cookie=False), json=payload,
+                                     headers={"Authorization": f"Bearer {token}"})
+                self.assert_safe_error(response, 401, f"기기 토큰 {path}(계약 기기 토큰 절: 허용 목록 밖은 401, 총괄 확정)")
         for method, path, payload in self.routes(999)[1:]:
             with self.subTest(f"없는 제보 {path}"):
                 self.assert_safe_error(self.call(method, path, json=payload), 404, path)
@@ -1049,8 +1052,11 @@ class RepositoryChangeTests(F16Case):
         self.assert_safe_error(self.sync(issue["id"]), 409, "저장소가 바뀐 뒤 반영")
         self.assertEqual(self.status(issue["id"])["error_code"], "repository_changed")
         preview = self.preview(issue["id"], "제목", "요약")
+        # 미리보기는 만들 수도(그 뒤 등록이 409) 있고 바로 409일 수도 있다. 어느 쪽이든 외부 쓰기는 없어야 한다.
         if preview.status_code == OK:
             self.assert_safe_error(self.publish(issue["id"], "제목", "요약", preview.json()["preview_hash"]), 409, "저장소가 바뀐 뒤 등록")
+        else:
+            self.assert_safe_error(preview, 409, "저장소가 바뀐 뒤 미리보기")
         self.assertEqual([c for c in self.github.writes()[before:] if OTHER_REPO in c["path"]], [],
                          "기존 링크를 다른 저장소에 보내지 않는다")
 
@@ -1228,12 +1234,12 @@ def legacy_tree():
     if _legacy_root is not None:
         return _legacy_root
     git = shutil.which("git")
-    if git is None:
-        raise unittest.SkipTest("git이 없어 F16 전 릴리스로 기존 DB를 만들 수 없다")
+    if git is None:   # 필수 시험이라 건너뛰지 않는다
+        raise AssertionError("git이 없어 F16 전 릴리스로 기존 DB를 만들 수 없다(마이그레이션 시험은 필수)")
     archive = subprocess.run([git, "-C", str(REPO_ROOT), "archive", "--format=zip", LEGACY_COMMIT, "app", "web"],
                              capture_output=True, timeout=120)
     if archive.returncode != 0:
-        raise unittest.SkipTest(f"F16 전 커밋 {LEGACY_COMMIT}을 꺼낼 수 없다")
+        raise AssertionError(f"F16 전 커밋 {LEGACY_COMMIT}을 꺼낼 수 없다(마이그레이션 시험은 필수)")
     root = Path(tempfile.mkdtemp(prefix="legacy16-", dir=SESSION_TMP))
     with zipfile.ZipFile(io.BytesIO(archive.stdout)) as bundle:
         bundle.extractall(root)
