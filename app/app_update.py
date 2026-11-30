@@ -44,10 +44,11 @@ APK_MEDIA_TYPE = "application/vnd.android.package-archive"
 NO_APK_MESSAGE = "받을 수 있는 앱 파일이 없습니다."
 _CHUNK = 1024 * 1024
 
-_VERSION_NAME = re.compile(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}")  # major.minor.patch, ASCII 숫자만
+_VERSION_NAME = re.compile(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}")  # major.minor.patch, ASCII 숫자 칸마다 1~9자리
 _SHA256 = re.compile(r"[0-9a-f]{64}")  # 소문자 hex
-# 경로 구분자·드라이브·제어 문자 없이, 머리글(Content-Disposition)에 그대로 넣을 수 있는 이름만 받는다.
-_FILE_NAME = re.compile(r"[A-Za-z0-9._-]{1,200}\.apk")
+# 영문·숫자·`.`·`_`·`-`만, `.apk`로 끝남(계약 F18 해석 확정). 경로 구분자·드라이브·제어 문자가 없어 머리글
+# (Content-Disposition)에 그대로 넣을 수 있다. 이름 어디에도 `..`가 있으면 안 된다(아래에서 따로 본다).
+_FILE_NAME = re.compile(r"[A-Za-z0-9._-]+\.apk")
 
 RELATIVE_DIR_MESSAGE = "MOA_APK_DIR가 절대 경로가 아니어서 앱 업데이트 알림을 껐습니다."
 REJECTED_MESSAGE = "앱 업데이트 파일을 알리지 않습니다: {reason}."
