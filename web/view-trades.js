@@ -233,7 +233,7 @@ export async function renderTrades(container, route, ctx) {
     query,
     pageSize: 50,
     groupByDate: true,
-    rowOpts: { thumb: true, confirmable: true },
+    rowOpts: { confirmable: true },
     onFirst: (total) => {
       countText.textContent = typeof total === 'number' ? `거래 ${groupDigits(total)}건` : '';
     },
