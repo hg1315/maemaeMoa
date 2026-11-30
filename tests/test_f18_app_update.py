@@ -100,6 +100,46 @@ class F18Case(MoaTestCase):
         self.write_latest(meta)
         return meta
 
+    def collect(self):
+        """기록 설정이 없는 서버에서 실제로 나가는 것(루트 WARNING 이상)을 모은다(해석 확정: WARNING 한 줄)."""
+        records = []
+        formatter = logging.Formatter("%(levelname)s %(name)s %(message)s")
+
+        class Collect(logging.Handler):
+            def emit(self, record):
+                records.append(formatter.format(record))      # 예외 기록(traceback)도 글자에 들어간다
+
+        handler = Collect(level=logging.WARNING)
+        root = logging.getLogger()
+        old = root.level
+        root.addHandler(handler)
+        root.setLevel(logging.WARNING)
+        self.addCleanup(root.removeHandler, handler)
+        self.addCleanup(root.setLevel, old)
+        return records
+
+    @staticmethod
+    def path_forms(path):
+        text = str(path)
+        return [text, text.replace("\\", "\\\\"), Path(text).as_posix()]
+
+    def make_loop(self, folder, name):
+        """folder 안에 서로를 가리키는 연결 두 개(name ↔ name.loop2)를 만든다. Windows는 관리자 권한 없이 되는 junction,
+        POSIX는 심볼릭 링크. resolve하면 Python 3.12는 RuntimeError를 낸다(원장 K1)."""
+        a, b = Path(folder) / name, Path(folder) / f"{name}.loop2"
+        if os.name == "nt":
+            import _winapi
+            a.mkdir()
+            _winapi.CreateJunction(str(a), str(b))
+            os.rmdir(a)
+            _winapi.CreateJunction(str(b), str(a))
+            self.addCleanup(lambda: [os.rmdir(p) for p in (a, b) if os.path.lexists(p)])
+        else:
+            os.symlink(b, a)
+            os.symlink(a, b)
+            self.addCleanup(lambda: [os.unlink(p) for p in (a, b) if os.path.lexists(p)])
+        return a, b
+
     def restart(self, **env):
         self.server.close()
         for name, value in env.items():
@@ -341,6 +381,8 @@ class MismatchTests(F18Case):
             ("version_code 소수", dict(version_code=4.0)),
             ("size 글자", dict(size=str(len(self.apk_bytes)))),
             ("published_at 다른 시간대", dict(published_at="2026-11-30T21:00:00+09:00")),
+            ("published_at -00:00(원장 C3)", dict(published_at="2026-11-30T12:00:00-00:00")),
+            ("published_at 기본 형식(원장 C3)", dict(published_at="20261130T120000Z")),
             ("published_at 시간대 없음", dict(published_at="2026-11-30T12:00:00")),
             ("published_at 날짜 아님", dict(published_at="어제")),
             ("published_at 숫자", dict(published_at=1795000000)),
@@ -437,27 +479,9 @@ class AccessTests(F18Case):
 
 
 class LogTests(F18Case):
-    def collect(self):
-        """F18-A2: 기록 설정이 없는 서버에서 실제로 나가는 것(루트 WARNING 이상)."""
-        records = []
-        formatter = logging.Formatter("%(levelname)s %(name)s %(message)s")
-
-        class Collect(logging.Handler):
-            def emit(self, record):
-                records.append(formatter.format(record))
-
-        handler = Collect(level=logging.WARNING)
-        root = logging.getLogger()
-        old = root.level
-        root.addHandler(handler)
-        root.setLevel(logging.WARNING)
-        self.addCleanup(root.removeHandler, handler)
-        self.addCleanup(root.setLevel, old)
-        return records
-
     def secrets_of(self, meta):
-        return [str(self.apk_dir), self.apk_dir.name, str(self.outside), meta["file"], meta["sha256"], str(meta["size"]),
-                hashlib.sha256(self.apk_bytes).hexdigest()]
+        return (self.path_forms(self.apk_dir) + self.path_forms(self.outside)
+                + [self.apk_dir.name, meta["file"], meta["sha256"], str(meta["size"]), hashlib.sha256(self.apk_bytes).hexdigest()])
 
     def test_a_failed_state_leaves_one_line_and_is_not_repeated(self):
         """해석 확정: 어긋난 상태는 WARNING 한 줄(이유 종류만, 경로·이름·해시·크기 값 없음), 같은 상태는 되풀이하지 않는다.
@@ -498,6 +522,112 @@ class LogTests(F18Case):
         self.assertEqual(len(added) - baseline, 1, f"상대 경로면 경고 한 줄(맞는 폴더로 시작할 때 {baseline}줄): {added}")
         self.assertFalse([line for line in added if "relative-apk-dir" in line], "경고에 설정 값")
         self.assert_absent("상대 경로")
+
+
+# ---------------------------------------------------------------------------
+# 원장 코드 검토 K1: 연결 고리(심볼릭 링크·junction)도 500 없이 "없음", 기록에 경로 없음
+# ---------------------------------------------------------------------------
+
+
+class LinkLoopTests(F18Case):
+    """계약 F18: 어긋나면 "없음"이고 서버 기록은 고정 문장(해석 확정: WARNING 한 줄, 이유 종류만, 경로·이름 값 없음).
+    고리는 resolve가 OSError가 아닌 예외(Python 3.12 RuntimeError)를 내는 경우라 따로 본다."""
+
+    def assert_clean_records(self, records, label, *paths):
+        forbidden = [value for path in (self.apk_dir, self.outside, *paths) for value in self.path_forms(path)]
+        forbidden += [Path(path).name for path in paths if Path(path).name != "latest.json"]   # 고정 이름 latest.json은 문장에 있어도 된다
+        for line in records:
+            for value in forbidden:
+                self.assertNotIn(value, line, f"{label}: 서버 기록에 경로·이름 값")
+            for word in ("Traceback", "RuntimeError", "Symlink loop"):
+                self.assertNotIn(word, line, f"{label}: 서버 기록에 예외(500 경로) — {line[:200]}")
+
+    def test_loop_as_the_apk_file(self):
+        records = self.collect()
+        loop, partner = self.make_loop(self.apk_dir, "loop.apk")
+        self.release(file="loop.apk", write=False)
+        mark = len(records)
+        self.assert_absent("file이 연결 고리")                     # 조회 200·없음, 내려받기 404(500 아님)
+        self.assertEqual(len(records) - mark, 1, f"어긋난 상태는 WARNING 한 줄: {records[mark:]}")
+        self.assert_clean_records(records, "file 고리", loop, partner)
+
+    def test_loop_as_latest_json(self):
+        records = self.collect()
+        (self.apk_dir / "latest.json").unlink()
+        loop, partner = self.make_loop(self.apk_dir, "latest.json")
+        mark = len(records)
+        self.assert_absent("latest.json이 연결 고리")
+        self.assertEqual(len(records) - mark, 1, f"어긋난 상태는 WARNING 한 줄: {records[mark:]}")
+        self.assert_clean_records(records, "latest.json 고리", loop, partner)
+
+    def test_loop_as_the_apk_dir(self):
+        """MOA_APK_DIR 자체가 고리: 서버는 그대로 떠야 하고(시작 때 한 번 읽음), 기능은 없음, 기록에 경로가 없다."""
+        records = self.collect()
+        loop, partner = self.make_loop(self.outside, "apk-dir-loop")
+        self.restart(MOA_APK_DIR=str(loop))
+        self.assert_absent("MOA_APK_DIR가 연결 고리")
+        self.assertEqual(self.client.get("/api/auth/status").status_code, OK, "다른 동작은 그대로")
+        self.assert_clean_records(records, "MOA_APK_DIR 고리", loop, partner)
+
+
+# ---------------------------------------------------------------------------
+# 원장 코드 검토 C1: 같은 크기·같은 수정 시각으로 바뀐 파일도 알린 sha256과 다른 바이트를 내주지 않는다
+# ---------------------------------------------------------------------------
+
+
+class SameSizeChangeTests(F18Case):
+    """해시를 한 번 계산해 둔(있음) 뒤 APK를 같은 크기의 다른 바이트로 바꾸고 수정 시각을 원래 값으로 맞춘다. 어떤 경우에도 알린 sha256과
+    다른 바이트를 내주면 안 된다. 시각 보존 os.replace(파일 id가 바뀜)는 "없음"이다. 제자리 덮어쓰기(파일 id 그대로)는 총괄 결정대로
+    조회는 잠시 옛 정보여도 되고 내려받기는 404다."""
+
+    def changed_bytes(self):
+        data = b"FAKE-APK-SWAPPED-" + secrets.token_bytes(len(self.apk_bytes) - 17)
+        self.assertEqual(len(data), len(self.apk_bytes), "시험 전제: 같은 크기")
+        self.assertNotEqual(hashlib.sha256(data).hexdigest(), self.meta["sha256"])
+        return data
+
+    def assert_never_serves_other_bytes(self, label):
+        response = self.download()
+        if response.status_code == OK:
+            self.assertEqual(hashlib.sha256(response.content).hexdigest(), self.meta["sha256"],
+                             f"{label}: 알린 sha256과 다른 바이트를 내줬습니다")
+        self.assert_absent(label)
+
+    def test_overwrite_in_place_with_restored_mtime(self):
+        """총괄 결정(C1 a): 크기·수정 시각·파일 id가 모두 그대로라 조회는 캐시로 잠시 옛 정보("있음")여도 된다. 내려받기는 매번 연 파일로
+        해시를 다시 확인해 다르면 404이고, 알린 sha256과 다른 바이트를 절대 내주지 않는다."""
+        self.assert_available(self.meta, "처음(해시 계산)")
+        self.assertEqual(self.download().content, self.apk_bytes)
+        path = self.apk_dir / self.meta["file"]
+        before = path.stat()
+        path.write_bytes(self.changed_bytes())
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = path.stat()
+        self.assertEqual((after.st_size, after.st_mtime_ns), (before.st_size, before.st_mtime_ns), "시험 전제: 같은 크기·같은 수정 시각")
+        label = "같은 자리 덮어쓰기 + 수정 시각 되돌림"
+        body = self.info()
+        if body["available"]:                       # 잠시 옛 정보: latest.json 그대로의 값만 허용
+            self.assertEqual(body["latest"], {key: self.meta[key] for key in LATEST_KEYS}, f"{label}: 조회가 옛 정보 말고 다른 값을 알림")
+        response = self.download()
+        if response.status_code == OK:
+            self.assertEqual(hashlib.sha256(response.content).hexdigest(), self.meta["sha256"],
+                             f"{label}: 알린 sha256과 다른 바이트를 내줬습니다")
+        self.assertEqual(response.status_code, 404, f"{label}: 내려받기는 매번 다시 확인해 다르면 404")
+        self.assert_error_shape(response, label)
+        self.assertEqual(response.json()["detail"], NO_APK, label)
+
+    def test_replace_preserving_mtime(self):
+        self.assert_available(self.meta, "처음(해시 계산)")
+        self.assertEqual(self.download().content, self.apk_bytes)
+        path = self.apk_dir / self.meta["file"]
+        before = path.stat()
+        temporary = self.apk_dir / "swap.tmp"
+        temporary.write_bytes(self.changed_bytes())
+        os.utime(temporary, ns=(before.st_atime_ns, before.st_mtime_ns))
+        os.replace(temporary, path)
+        after = path.stat()
+        self.assertEqual((after.st_size, after.st_mtime_ns), (before.st_size, before.st_mtime_ns), "시험 전제: 같은 크기·같은 수정 시각")
+        self.assert_never_serves_other_bytes("시각 보존 os.replace")
 
 
 if __name__ == "__main__":
