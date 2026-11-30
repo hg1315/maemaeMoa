@@ -12,6 +12,7 @@ import { canPromptInstall, isStandalone, onInstallChange, promptInstall, swSuppo
 import { dataTable } from './table.js';
 import { icon } from './icons.js';
 import { getVersion, openIssueSheet, versionLabel } from './issues.js';
+import { appVersionBlock } from './app-update.js';
 
 const ERROR_ROWS = 50;
 
@@ -410,6 +411,8 @@ export async function renderSettings(container, route, ctx) {
         logoutBtn,
       ),
       reportCard(),
+      // 앱 안에서만 '앱 버전 <판>'(새 판이 있으면 '최신 <판> · 받기'). 앱 밖 브라우저에서는 줄이 없다(계약 F18).
+      appVersionBlock(),
       versionLine(),
     ),
   );

@@ -191,6 +191,10 @@ export const api = {
     request('POST', `${issuePath(id)}/github/publish`, { body: { title, summary, preview_hash: previewHash, confirm: true } }),
   refreshIssueGithub: (id) => request('POST', `${issuePath(id)}/github/refresh`, { body: {} }),
   syncIssueGithub: (id) => request('POST', `${issuePath(id)}/github/sync`, { body: { confirm: true } }),
+
+  // 앱 업데이트 알림(계약 F18). 알림은 덤이라 401이어도 로그인 화면으로 넘기지 않는다(session: false).
+  // → {available, latest:{version_name, version_code, size, sha256, published_at}|null}
+  androidApp: () => request('GET', '/api/app/android', { session: false }),
 };
 
 function issuePath(id) {

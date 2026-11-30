@@ -15,6 +15,7 @@ import { renderStats } from './view-stats.js';
 import { renderHoldings } from './view-holdings.js';
 import { icon } from './icons.js';
 import { reviewHash } from './view-review.js';
+import { updateBand } from './app-update.js';
 
 const PERIOD_KEYS = PERIODS.map(([key]) => key);
 const CHART_MONTHS = 24;
@@ -353,6 +354,8 @@ export async function renderDashboard(container, route, ctx) {
       { class: 'view dashboard' },
       // 로고·이름·제보·설정은 모든 탭에 공통인 상단 바(index.html)에 있다.
       h('h1', { class: 'visually-hidden' }, '홈'),
+      // 앱 안에서 새 APK가 있을 때만 채워진다(계약 F18). 그 밖에는 숨긴 빈 자리.
+      updateBand(),
       viewNav,
       periodNav,
       rangeText,
