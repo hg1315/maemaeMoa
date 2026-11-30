@@ -211,43 +211,35 @@ async function yearGrid(greenYears, label) {
 async function dayGreens(dates, expected, label) {
   for (const date of dates) await assertGreen(await dayCell(date), expected, `${label} ${date}`);
 }
-// 선택 기간 종합의 공개 글: 기록한 사진·업로드한 사진·거래·실현손익·매수 금액. "—"는 null.
+// 선택 기간 종합의 공개 글: 기록한 사진·거래·실현손익·매수 금액. "—"는 null.
+// 계약 618행(main 1d698ea): "월·년에서는 기록한 사진 수·거래 수·실현손익 … 업로드한 사진 수는 F19부터 보이지 않는다".
+// 그래서 업로드한 사진 수는 값이 아니라 '없음'을 본다(uploadShown).
 async function summary(year, month = null) {
   const title = month === null ? `${year}년\\s*종합` : `${year}년\\s*${month}월\\s*종합`;
   const heading = await until(() => find(['heading'], new RegExp(`^${title}$`), false), `선택 기간 종합 제목 없음: ${title}`);
-  // 영역은 '기록한 사진'과 '거래'를 함께 품은 가장 가까운 조상으로 찾는다. 업로드한 사진 줄이 없어도 영역은 찾고(0.13.0에서 빠짐),
-  // 그 값은 undefined로 돌려 expectSummary가 따로 판정한다(계약 618행은 아직 업로드한 사진 수를 요구한다 — 기대값은 바꾸지 않음).
   const text = await cdp.call(heading, `function(){let e=this.parentElement;
     while(e&&e!==document.body){const t=e.innerText;if(/기록(?:한)?\\s*(?:사진|캡처)/.test(t)&&/거래/.test(t))return t;e=e.parentElement;}return '';}`);
   assert(text, '선택 기간 요약의 공개 영역을 식별할 수 없습니다.');
-  const value = (label, optional = false) => {
+  const value = (label) => {
     const match = text.match(new RegExp(`${label}\\s*[:：]?\\s*([+−–—\\-]?[\\d,]+|—)`));
-    if (!match && optional) return undefined;
     assert(match, `요약 값 식별 실패: ${label}`);
     return match[1] === '—' ? null : Number(match[1].replaceAll(',', '').replace('−', '-'));
   };
-  return { record: value('기록(?:한)?\\s*(?:사진|캡처)'), upload: value('업로드(?:한)?\\s*(?:사진|캡처)', true), trades: value('거래(?:\\s*수)?'),
-    pnl: value('실현손익'), buy: value('매수\\s*금액') };
+  return { record: value('기록(?:한)?\\s*(?:사진|캡처)'), trades: value('거래(?:\\s*수)?'), pnl: value('실현손익'), buy: value('매수\\s*금액'),
+    uploadShown: /업로드(?:한)?\s*(?:사진|캡처)/.test(text) };
 }
-// 업로드한 사진 수는 마지막에 따로 본다: 다른 값(기록한 사진·거래·실현손익·매수 금액)의 갱신 판정이 그 줄의 유무에 가려지지 않게.
 async function expectSummary(year, month, expected, label) {
-  const keys = Object.keys(expected).filter((k) => k !== 'upload');
   const actual = await until(async () => {
     const got = await summary(year, month);
-    return keys.every((key) => got[key] === expected[key]) ? got : null;
+    return Object.entries(expected).every(([key, value]) => got[key] === value) ? got : null;
   }, `${label}: 선택 기간 종합이 기대와 다름`).catch(async () => summary(year, month));
-  for (const key of keys) assert.equal(actual[key], expected[key], `${label}: ${key}`);
-  if ('upload' in expected) {
-    // 진단 전용(MOA_F12_UPLOAD_NOTE=1): 업로드한 사진 줄이 없으면 실패 대신 기록만 하고 이어 간다. 판정 실행은 이 값 없이 한다.
-    if (actual.upload === undefined && process.env.MOA_F12_UPLOAD_NOTE === '1') { report.notes.push(`진단: ${label} 종합에 업로드한 사진 수 없음`); return; }
-    assert.notEqual(actual.upload, undefined, `${label}: 선택 기간 종합에 '업로드한 사진' 수가 없음(계약 618행 "기록한 사진 수·업로드한 사진 수·거래 수·실현손익") — 나머지 값은 맞음`);
-    assert.equal(actual.upload, expected.upload, `${label}: upload`);
-  }
+  for (const [key, value] of Object.entries(expected)) assert.equal(actual[key], value, `${label}: ${key}`);
+  assert.equal(actual.uploadShown, false, `${label}: 선택 기간 종합에 '업로드한 사진' 수가 보임(계약 618행: F19부터 보이지 않음)`);
 }
-// 명세의 기간 기대값(overview_fields 순서)에서 요약 비교값을 만든다.
+// 명세의 기간 기대값(overview_fields 순서)에서 요약 비교값을 만든다. 업로드한 사진 수(values[1])는 화면에 없으므로 쓰지 않는다.
 function fromSpec(row) {
   const values = row || [0, 0, 0, null, null, null, 0, 0];
-  return { record: values[0], upload: values[1], trades: values[2], buy: values[3], pnl: values[5] };
+  return { record: values[0], trades: values[2], buy: values[3], pnl: values[5] };
 }
 async function dialog(title) { return until(() => find(['dialog'], new RegExp(`^${title}$`), false), `대화 상자 없음: ${title}`); }
 async function fill(label, text) {
@@ -369,7 +361,7 @@ try {
     await until(async () => !(await find(['dialog'], /^거래 입력$/, false)), '저장 뒤 대화 상자가 남음');
     await until(async () => green(await dayCell(TEMP_TRADE.date)), '추가 뒤 일 보기 초록 미갱신');
     await unit('월'); await monthGrid(2026, [...recordMonths, 8], '추가 뒤 월');
-    await expectSummary(2026, 8, { record: 0, upload: 0, trades: 1, buy: 10, pnl: null }, '추가 뒤 8월 종합');
+    await expectSummary(2026, 8, { record: 0, trades: 1, buy: 10, pnl: null }, '추가 뒤 8월 종합');
     await unit('년'); await expectSummary(2026, null, { ...year2026, trades: year2026.trades + 1, buy: year2026.buy + 10 }, '추가 뒤 2026년 종합');
     await screenshot('trade-added-year');
   });
@@ -385,9 +377,9 @@ try {
     await until(async () => !(await find(['dialog'], /^거래 수정$/, false)), '저장 뒤 대화 상자가 남음');
     await unit('월'); await monthGrid(2026, [...recordMonths, 9], '수정 뒤 월');
     await press(await period(2026, 9)); await settle(); await dayGreens([TEMP_TRADE.moved], true, '수정 뒤 9월 일');
-    await unit('월'); await expectSummary(2026, 9, { record: 0, upload: 0, trades: 1, buy: 10, pnl: null }, '수정 뒤 9월 종합');
+    await unit('월'); await expectSummary(2026, 9, { record: 0, trades: 1, buy: 10, pnl: null }, '수정 뒤 9월 종합');
     await press(await period(2026, 8)); await settle(); await dayGreens([TEMP_TRADE.date], false, '수정 뒤 8월 일');
-    await unit('월'); await expectSummary(2026, 8, { record: 0, upload: 0, trades: 0, buy: null, pnl: null }, '수정 뒤 8월 종합');
+    await unit('월'); await expectSummary(2026, 8, { record: 0, trades: 0, buy: null, pnl: null }, '수정 뒤 8월 종합');
     await unit('년'); await expectSummary(2026, null, { ...year2026, trades: year2026.trades + 1, buy: year2026.buy + 10 }, '수정 뒤 2026년 종합');
   });
   await check('임시 거래 삭제 뒤 갱신', async () => {
@@ -408,7 +400,7 @@ try {
     await settle();
     await dayGreens([TEMP_TRADE.moved], false, '삭제 뒤 9월 일');
     await unit('월'); await monthGrid(2026, recordMonths, '삭제 뒤 월');
-    await expectSummary(2026, 9, { record: 0, upload: 0, trades: 0, buy: null, pnl: null }, '삭제 뒤 9월 종합');
+    await expectSummary(2026, 9, { record: 0, trades: 0, buy: null, pnl: null }, '삭제 뒤 9월 종합');
     await unit('년'); await expectSummary(2026, null, year2026, '삭제 뒤 2026년 종합');
   });
 
