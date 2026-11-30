@@ -152,7 +152,7 @@ async function renderOne(container, name) {
     query: { instrument: name },
     pageSize: 20,
     groupByDate: true,
-    rowOpts: { showInstrument: false, thumb: true, confirmable: true },
+    rowOpts: { showInstrument: false, confirmable: true },
     onFirst: (total) => {
       tradeCount.textContent = typeof total === 'number' && total > 0 ? `거래 ${groupDigits(total)}건 · 최근 날짜부터` : '';
       allLink.hidden = !(total > 0);

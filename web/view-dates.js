@@ -893,7 +893,7 @@ export async function renderDates(container, route, ctx) {
     dayPager = tradePager({
       query: { date },
       pageSize: 100,
-      rowOpts: { showDate: false, thumb: true, confirmable: true },
+      rowOpts: { showDate: false, confirmable: true },
       onChange: tradesChanged,
       onFirst: (total) => { if (date === selected) dayTradeCount.textContent = typeof total === 'number' ? `${groupDigits(total)}건` : ''; },
       onError: () => { if (date === selected) dayTradeCount.textContent = '조회 실패'; },

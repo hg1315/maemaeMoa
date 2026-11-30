@@ -148,6 +148,7 @@ function monthChart(byMonth) {
 // ---------- 화면 조각 ----------
 
 const ROW_LIMIT = 6;
+const RECENT_LIMIT = 5;
 
 function notice(text, action) {
   return h('div', { class: 'notice notice-row' }, h('p', null, text), action || null);
@@ -462,8 +463,8 @@ export async function renderDashboard(container, route, ctx) {
   if (num(t.missing_pnl) > 0) missing.push(`실현손익이 적히지 않은 매도 ${groupDigits(t.missing_pnl)}건은 실현손익 합계에서 빠졌습니다.`);
   if (missing.length) nodes.push(h('div', { class: 'notice notice-soft' }, missing.map((m) => h('p', null, m))));
 
-  // 최근 거래
-  const recent = Array.isArray(data.recent) ? data.recent : [];
+  // 최근 거래: API의 recent(10건) 중 앞 5건만 보인다(계약 "최근 거래", 0.12.1 사용자 결정). 나머지는 '전체 보기'.
+  const recent = Array.isArray(data.recent) ? data.recent.slice(0, RECENT_LIMIT) : [];
   if (recent.length) {
     nodes.push(
       section(
@@ -473,7 +474,6 @@ export async function renderDashboard(container, route, ctx) {
           { class: 'trade-list' },
           recent.map((trade) =>
             tradeRow(trade, {
-              thumb: true,
               onEdit: (tr) => openTradeDialog({ trade: tr, onSaved: () => ctx.reload(), onDeleted: () => ctx.reload() }),
             }),
           ),
