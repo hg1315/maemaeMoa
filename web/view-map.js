@@ -50,15 +50,72 @@ function mapPeriodRange(period, today) {
   return periodRange(period, today);
 }
 
-/** 종목 탭 주소. view=map일 때만 기간·기준을 싣는다. */
-export function instrumentsHash({ view = 'map', period = 'all', size = 'cost', color = 'rate', scope = 'all' } = {}) {
+// ---------- 설정 기억(계약 '종목 지도' 설정 기억) ----------
+// 지도에서 마지막으로 고른 기간·크기 기준·색 기준·범위와 종목 화면의 지도/목록을 이 기기의 localStorage에만 둔다(서버 저장 없음).
+// 주소에 값이 있으면 주소가 우선이고 그 값을 새로 기억한다. 주소에 없으면 기억한 값, 그것도 없으면 기본값으로 연다.
+// 모르는 값·깨진 기억은 버리고, 저장소를 못 쓰면 기억 없이 지금처럼 동작한다.
+const SETTINGS_KEY = 'moa-map-settings';
+const SCOPES = ['all', 'confirmed'];
+const DEFAULTS = { period: 'all', size: 'cost', color: 'rate', scope: 'all' };
+const VALID = {
+  view: (v) => VIEWS.some(([k]) => k === v),
+  period: (v) => PERIOD_KEYS.includes(v),
+  size: (v) => SIZES.some(([k]) => k === v),
+  color: (v) => COLORS.some(([k]) => k === v),
+  scope: (v) => SCOPES.includes(v),
+};
+
+/** 아는 키의 아는 값만 남긴다. */
+function cleanSettings(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, ok] of Object.entries(VALID)) if (typeof raw[key] === 'string' && ok(raw[key])) out[key] = raw[key];
+  return out;
+}
+
+/** 이 기기에 기억한 지도 설정({view, period, size, color, scope} 중 있는 것만). 깨졌거나 못 읽으면 {}. */
+export function rememberedMapSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    return raw === null ? {} : cleanSettings(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+/** 고른 값을 기억에 더한다(모르는 값은 버린다). */
+export function rememberMapSettings(values) {
+  const next = { ...rememberedMapSettings(), ...cleanSettings(values) };
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+  } catch {
+    // 저장소를 못 써도 주소의 값으로 그대로 동작한다.
+  }
+}
+
+/** 지도 설정: 주소의 아는 값 → 기억 → 기본값. 주소에서 온 값은 새로 기억한다. */
+export function resolveMapSettings(params) {
+  const fromUrl = cleanSettings({ period: params.get('period'), size: params.get('size'), color: params.get('color'), scope: params.get('scope') });
+  if (Object.keys(fromUrl).length) rememberMapSettings(fromUrl);
+  const saved = rememberedMapSettings();
+  const pick = (key) => fromUrl[key] || saved[key] || DEFAULTS[key];
+  return { period: pick('period'), size: pick('size'), color: pick('color'), scope: pick('scope') };
+}
+
+/**
+ * 종목 탭 주소. view=map일 때만 기간·기준을 싣는다.
+ * explicit: 지도에서 값을 바꿀 때처럼 기본값까지 모두 싣는다(주소가 우선하고 기억되게). 없으면 기본값은 빼서,
+ * 기간·기준이 없는 주소(`지도 / 목록` 전환 등)는 기억한 값으로 열린다.
+ */
+export function instrumentsHash({ view = 'map', period = 'all', size = 'cost', color = 'rate', scope = 'all', explicit = false } = {}) {
   const q = new URLSearchParams({ view });
   if (view === 'map') {
-    if (period !== 'all') q.set('period', period);
-    if (size !== 'cost') q.set('size', size);
-    if (color !== 'rate') q.set('color', color);
+    if (explicit || period !== 'all') q.set('period', period);
+    if (explicit || size !== 'cost') q.set('size', size);
+    if (explicit || color !== 'rate') q.set('color', color);
   }
-  if (scope === 'confirmed') q.set('scope', 'confirmed');
+  if (explicit && view === 'map') q.set('scope', scope === 'confirmed' ? 'confirmed' : 'all');
+  else if (scope === 'confirmed') q.set('scope', 'confirmed');
   return `#/instruments?${q}`;
 }
 
@@ -220,14 +277,12 @@ function tableNode(items, size) {
 }
 
 export async function renderMap(container, route) {
-  const params = route.params;
-  const period = PERIOD_KEYS.includes(params.get('period')) ? params.get('period') : 'all';
-  const size = SIZES.some(([k]) => k === params.get('size')) ? params.get('size') : 'cost';
-  const color = COLORS.some(([k]) => k === params.get('color')) ? params.get('color') : 'rate';
-  const scope = params.get('scope') === 'confirmed' ? 'confirmed' : 'all';
+  // 주소 → 기억 → 기본값(설정 기억). 예전 period=3m 같은 모르는 값은 버리고 기억(없으면 누적)으로 연다.
+  const { period, size, color, scope } = resolveMapSettings(route.params);
   const state = { view: 'map', period, size, color, scope };
   const range = mapPeriodRange(period, todayYmd());
-  const link = (over) => instrumentsHash({ ...state, ...over });
+  // 지도에서 바꾼 값은 주소에 모두 싣는다: 주소가 우선이고, 열 때 그 값을 기억한다.
+  const link = (over) => instrumentsHash({ ...state, ...over, explicit: true });
 
   // 지도가 주인공이다: `지도 / 목록` 바로 아래, 한 줄의 칩(기간·크기·색) 다음에 지도를 둔다.
   // 지도 아래로 전환을 내리는 방식과 스크린샷으로 비교했다(L6): 칩은 지도를 첫 화면에 둔 채 지금 고른 것을 보여 주고
@@ -262,7 +317,15 @@ export async function renderMap(container, route) {
   const root = h(
     'section',
     { class: 'view map-view' },
-    h('header', { class: 'view-head' }, h('h1', { class: 'view-title' }, '종목'), scope === 'confirmed' ? h('p', { class: 'hint' }, '확인된 거래만') : null),
+    h(
+      'header',
+      { class: 'view-head' },
+      h('h1', { class: 'view-title' }, '종목'),
+      // 범위도 기억되므로 '확인된 거래만'이 남아 있으면 화면에서 되돌릴 길을 둔다.
+      scope === 'confirmed'
+        ? h('p', { class: 'hint' }, '확인된 거래만 ', h('a', { class: 'btn btn-small', href: link({ scope: 'all' }) }, '전체 거래로 보기'))
+        : null,
+    ),
     viewSwitch('map'),
     chipRow,
     status,

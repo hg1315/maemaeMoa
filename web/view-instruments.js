@@ -10,7 +10,7 @@ import { foldName, formatCount, formatWon, groupDigits, isNum } from './format.j
 import { formatDateWeekday, isValidYmd } from './dates.js';
 import { openTradeDialog, pnlNode, tradePager } from './trades.js';
 import { tradesHash } from './view-trades.js';
-import { preferredView, renderMap, viewSwitch } from './view-map.js';
+import { preferredView, rememberMapSettings, rememberedMapSettings, renderMap, viewSwitch } from './view-map.js';
 
 export function instrumentHash(name) {
   return `#/instruments/${encodeURIComponent(name)}`;
@@ -25,9 +25,16 @@ export async function renderInstruments(container, route) {
     await renderOne(container, route.args[0]);
     return;
   }
-  // `지도 / 목록`(종목 지도). 주소에 없으면 지도에 오를 종목이 둘 이상일 때 지도가 기본이다.
+  // `지도 / 목록`(종목 지도). 주소 값이 있으면 그것을 쓰고 이 기기에 기억한다(설정 기억).
+  // 없으면 기억한 값, 그것도 없으면 지도에 오를 종목이 둘 이상일 때 지도가 기본이다.
   const asked = route.params.get('view');
-  const view = asked === 'map' || asked === 'list' ? asked : await preferredView();
+  let view;
+  if (asked === 'map' || asked === 'list') {
+    view = asked;
+    rememberMapSettings({ view });
+  } else {
+    view = rememberedMapSettings().view || (await preferredView());
+  }
   if (view === 'map') await renderMap(container, route);
   else await renderList(container);
 }
