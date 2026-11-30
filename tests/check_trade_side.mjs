@@ -101,23 +101,27 @@ class CDP {
 let server, edge, cdp, serverExited = false, edgeExited = false, collectConsole = false;
 
 // ---- 페이지 안에서 도는 함수(공개 DOM만 본다) ----
-// 줄 하나를 살핀다: 글자가 매수/매도로 시작하는지, 그 글자 왼쪽(같은 줄 높이)에 다른 글자가 없는지, 근거 캡처 썸네일이 보이고 읽혔는지.
+// "보인다"는 눈에 보이는지로 판정한다(크기·visibility·hidden·inert). aria-hidden은 보조기기 노출이지 화면 표시가 아니라서 보지 않는다
+// (1회차 오판: 후보 web/trades.js:165의 매수/매도 동그라미가 aria-hidden이라 둘째 줄 '매수 수량'을 표지로 잡았다).
+// 줄 하나를 살핀다: 글자가 매수/매도로 시작하는지, 줄에서 가장 왼쪽의 매수/매도 글자보다 완전히 왼쪽에 다른 글자가 없는지,
+// 근거 캡처 썸네일이 보이고 읽혔는지.
 function describeRow(row, word, assetId) {
-  const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !e.closest('[inert],[aria-hidden="true"],[hidden]'); };
+  const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !e.closest('[inert],[hidden]'); };
   const own = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').replace(/\s+/g, ' ').trim();
   const text = (row.innerText || '').replace(/\s+/g, ' ').trim();
   const nodes = [row, ...row.querySelectorAll('*')].filter(vis);
-  const label = nodes.find((e) => own(e).startsWith(word)) || null;
+  const label = nodes.filter((e) => own(e).startsWith(word))
+    .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0] || null;
   const lr = label && label.getBoundingClientRect();
-  const leftOf = label ? nodes.filter((e) => own(e) && e !== label && !label.contains(e) && !e.contains(label)).filter((e) => {
-    const r = e.getBoundingClientRect(); return r.bottom > lr.top + 1 && r.top < lr.bottom - 1 && r.right <= lr.left + 1;
-  }).map(own) : null;
+  const leftOf = label ? nodes.filter((e) => own(e) && e !== label && !label.contains(e) && !e.contains(label))
+    .filter((e) => e.getBoundingClientRect().right <= lr.left + 1).map(own) : null;
   const thumbs = [...row.querySelectorAll('img')].filter((i) => vis(i) && (i.currentSrc || i.src || '').includes(`/api/assets/${assetId}/thumbnail`));
   const t = thumbs[0];
   const tr = t && t.getBoundingClientRect();
   const rr = row.getBoundingClientRect();
   return {
     text: text.slice(0, 140), startsWithSide: text.startsWith(word), labelVisible: !!label, leftOf,
+    label: label ? { text: own(label).slice(0, 20), left: Math.round(lr.left), ariaHidden: !!label.closest('[aria-hidden="true"]') } : null,
     thumbs: thumbs.length, thumbLoaded: !!(t && t.complete && t.naturalWidth > 0),
     thumbInRowHeight: !!(t && tr.bottom > rr.top && tr.top < rr.bottom),
     thumbBeforeLabel: t && lr ? tr.right <= lr.left + 1 : null,
@@ -127,7 +131,7 @@ function describeRow(row, word, assetId) {
 
 // 두 거래(종목 이름이 다름)가 같은 목록에 있을 때: 두 이름의 가장 가까운 공통 조상 바로 아래 자식이 각 줄이다.
 function inspectPair({ heading, items, assetId }, describeRow) {
-  const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !e.closest('[inert],[aria-hidden="true"],[hidden]'); };
+  const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !e.closest('[inert],[hidden]'); };
   const own = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').replace(/\s+/g, ' ').trim();
   // 보이는 main만 구역으로 쓴다. 문서의 첫 main은 로그인 화면(hidden)일 수 있다(후보 19fc746 index.html:32, 1회차 오판).
   let scope = [...document.querySelectorAll('main')].find((m) => vis(m)) || document.body;
@@ -150,7 +154,7 @@ function inspectPair({ heading, items, assetId }, describeRow) {
 
 // 근거 캡처 썸네일 이미지에서 줄을 찾는다(줄에 종목 이름이 없을 수 있는 종목 화면용): 썸네일을 품은 가장 가까운 글자 있는 조상.
 function inspectByThumbnail({ word, assetId }, describeRow) {
-  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !e.closest('[inert],[aria-hidden="true"],[hidden]'); };
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && !e.closest('[inert],[hidden]'); };
   const imgs = [...document.querySelectorAll('img')].filter((i) => vis(i) && (i.currentSrc || i.src || '').includes(`/api/assets/${assetId}/thumbnail`));
   if (!imgs.length) return { error: '근거 캡처 썸네일이 보이지 않음' };
   const rows = imgs.map((img) => { let x = img.parentElement; while (x && !(x.innerText || '').trim()) x = x.parentElement; return x; }).filter(Boolean);
@@ -162,7 +166,7 @@ function inspectByThumbnail({ word, assetId }, describeRow) {
 
 // 종목 이름이 든 줄 하나(사진 상세용): 이름에서 위로 올라가며 누를 수 있는 줄(button·a·role) 또는 목록 항목.
 function inspectByName({ instrument, word, assetId }, describeRow) {
-  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !e.closest('[inert],[aria-hidden="true"],[hidden]'); };
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && !e.closest('[inert],[hidden]'); };
   const own = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').replace(/\s+/g, ' ').trim();
   const names = [...document.querySelectorAll('body *')].filter((e) => vis(e) && own(e).includes(instrument));
   if (!names.length) return { error: `종목 이름 ${instrument}이 보이지 않음` };
@@ -173,6 +177,14 @@ function inspectByName({ instrument, word, assetId }, describeRow) {
   return { rows: [describeRow(row, word, assetId)], candidates: rows.length };
 }
 
+// 화면 전환·조회가 끝날 때까지(끝이 있는 애니메이션·전환이 모두 멈춤). 1회차에서 사진 상세가 홈 위로 흐려지는 중에 살펴
+// 아직 보이던 홈의 줄을 잡았다(capture-detail.png).
+async function settle() {
+  await cdp.eval('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  await until(() => cdp.eval(`document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getTiming().iterations===Infinity)`),
+    '화면 전환이 끝나지 않음', 8000);
+  await pause(150);
+}
 async function snap(name) {
   try { const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(output, `${name}.png`), Buffer.from(data, 'base64')); } catch { /* 무시 */ }
 }
@@ -186,20 +198,22 @@ async function open(hash) {
   await cdp.send('Page.navigate', { url: `${BASE}/?ts=${Date.now()}${hash}` });
   await until(async () => (await cdp.eval('performance.timeOrigin')) !== origin && (await cdp.eval(`document.readyState==='complete'`)), `${hash} 로드 실패`);
   await pause(300);
+  await settle();
 }
 async function clickAt(expression, what) {
   const p = await until(() => cdp.eval(`(()=>{const e=(${expression});if(!e)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`), `${what}을(를) 찾지 못함`);
   await pause(150);
   await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, x: p.x, y: p.y });
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, x: p.x, y: p.y });
+  await settle();
 }
-const visibleText = (text) => `[...document.querySelectorAll('body *')].some(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&!e.closest('[inert],[aria-hidden="true"],[hidden]')&&[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.includes(${JSON.stringify(text)}))})`;
+const visibleText = (text) => `[...document.querySelectorAll('body *')].some(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'&&!e.closest('[inert],[hidden]')&&[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.includes(${JSON.stringify(text)}))})`;
 
 // 줄 검사 공통: 매수/매도가 맨 앞, 썸네일(캡처 연결 줄), 390px 넘침 없음
 function assertRow(info, item, { thumb, label }) {
   assert(info.startsWithSide, `${label}: 줄 글자가 "${item.word}"로 시작하지 않음 — "${info.text}"`);
   assert(info.labelVisible, `${label}: "${item.word}" 글자가 보이지 않음`);
-  assert.deepEqual(info.leftOf, [], `${label}: "${item.word}" 왼쪽(같은 높이)에 다른 글자가 있음 ${JSON.stringify(info.leftOf)}`);
+  assert.deepEqual(info.leftOf, [], `${label}: 가장 왼쪽 "${item.word}" 글자보다 왼쪽에 다른 글자가 있음 ${JSON.stringify(info.leftOf)}`);
   if (thumb) {
     assert(info.thumbs >= 1, `${label}: 근거 캡처 썸네일이 줄에 없음 — "${info.text}"`);
     assert(info.thumbLoaded, `${label}: 썸네일 이미지가 읽히지 않음`);
@@ -303,6 +317,7 @@ try {
       const hit=s=>[...s.querySelectorAll('img')].find(i=>(i.currentSrc||i.src||'').includes(${JSON.stringify(thumbSrc)})&&i.getBoundingClientRect().width>0);
       for(let s=h&&h.parentElement;s;s=s.parentElement){const i=hit(s);if(i)return i;}return null;})()`, '최근 거래 썸네일');
     await until(async () => (await cdp.eval('location.hash')) !== before, '썸네일을 눌러도 화면이 바뀌지 않음');
+    await settle();                          // 사진 상세가 다 나타나고 홈이 가려진 뒤에 본다
     report.notes.push(`썸네일 누른 뒤 주소: ${await cdp.eval('location.hash')}`);
     await until(() => cdp.eval(`${visibleText(BUY.instrument)}`), '사진 상세에 연결된 거래가 보이지 않음');
     const info = await cdp.call(inspectByName, { instrument: BUY.instrument, word: BUY.word, assetId });
@@ -342,6 +357,7 @@ try {
     // 이름을 품은 누를 수 있는 것 중 가장 안쪽(문서 순서에서 마지막)을 누른다.
     await clickAt(`[...document.querySelectorAll('button,a,[role=button],[role=link],li,tr')].filter(e=>(e.innerText||'').includes(${JSON.stringify(BUY.instrument)})&&e.getBoundingClientRect().width>0&&!e.closest('[inert],[aria-hidden="true"]')).pop()`, `종목 ${BUY.instrument}`);
     await until(async () => (await cdp.eval('location.hash')) !== before || (await cdp.eval(`[...document.querySelectorAll('img')].some(i=>(i.currentSrc||i.src||'').includes(${JSON.stringify(thumbSrc)}))`)), '종목 화면으로 들어가지 못함');
+    await settle();
     let info;
     await until(async () => { info = await cdp.call(inspectByThumbnail, { word: BUY.word, assetId }); return !info.error && info.rows[0].thumbLoaded; }, '종목 화면 썸네일', 8000).catch(() => {});
     assert(info && !info.error, info?.error || '종목 화면을 살피지 못함');
