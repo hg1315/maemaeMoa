@@ -244,3 +244,63 @@
 - 실기기 화면.
 - runtime worktree에서의 실제 사진 인식(인식 데이터 junction만 확인).
 - 8765의 0.10 전환(하지 않았다).
+
+# F17 GitHub App(로그인 없이 등록) 0.11.0 8780 반영 (2026-11-30)
+
+- 기준: 계약 F17(`docs/api-contract.md`), 설계 `docs/design/github-app-no-login.md` 3판 11절, 총괄 배정(대상 main `f746984`, VERSION 0.11.0).
+- Client ID·키 경로·키 내용·토큰·설치 id·봇 id·계정·자료 개수와 내용은 적지 않는다. 키 위치는 폴더 경로만 적는다.
+
+## 반영 전 검증 (총괄 보고, 원장은 다시 돌리지 않음)
+
+- f17-test 가상환경에서 집중 155/155, 전체 Python 693/693(건너뜀 0).
+- UI: 거래 줄 7/7, 등록 화면 32/32·40/40, 게시자 app·token 각 11/11. 상세는 `docs/reviews/f17-github-app.md`.
+- 원장 코드 검토(`docs/reviews/f17-github-app-code.md`)의 K1·K2·C1 반영을 총괄이 확인했다.
+
+## 8780 반영 (원장 실행·확인, 2026-11-30 10:04~10:05 UTC)
+
+모든 단계는 참/거짓·개수만 출력하는 helper로 했다. 키 폴더·파일에는 `Test-Path`와 `Get-Acl`만 썼다(나열·읽기 없음).
+
+1. **f17-runtime 가상환경(설계 8.3):** `D:\project\maemae-moa-venvs\f17-runtime`.
+   - 메인 `.venv`의 기반 Python 3.12.3으로 만들었다. 설치 전 freeze는 비어 있었다.
+   - `f746984`의 `requirements.lock.txt`를 `--no-deps --only-binary=:all:`로 설치했다.
+   - freeze 집합이 lock과 같다(25줄). 메인 `.venv` freeze는 그대로다(22줄). f17-runtime에서 cryptography를 불러올 수 있다.
+2. **preflight(읽기만, 모두 참):**
+   - 키 폴더 `%LOCALAPPDATA%\MaemaeMoa\github-app\`와 키 파일이 있다. 폴더·파일 ACL 주체가 실행 사용자 하나뿐이고, 상속이 꺼져 있다.
+   - 설정의 키 경로 문자열이 그 폴더 아래이고, 저장소·worktree·runtime·통합 worktree·데이터 폴더·TEMP 밖이다(C4).
+   - 데이터 판 4. `github_links`는 0행이고, 번호 없는 unknown·sending도 0건이다.
+   - 8765 PID·실행 폴더(메인 폴더), 메인 폴더 HEAD `feac98f`·`app/`·`web/` 트리·깨끗함을 핀에 적었다.
+   - 반영 전 8780: runtime에서 돌고, listener 부모가 메인 `.venv` python이며, runtime은 `0a6e93a`·깨끗함.
+3. **설정:** `.team/f17-demo-settings.json` = `.team/f16-demo-settings.json`에서 `MOA_GITHUB_USE_GIT_CREDENTIALS`를 빼고, 총괄의 `.team/f17-github-app.json`에서 앱 두 키를 더했다.
+   - 자격 증명 키는 앱 두 키뿐이다. Client ID 형식과 키 경로가 기대값과 맞는다. 데이터 폴더는 절대 경로다.
+   - 엄격한 JSON으로 썼다. 원본 `.team/f17-github-app.json`은 경로의 홑 역슬래시 때문에 엄격한 JSON이 아니어서 메모리에서만 너그럽게 읽었다(원본은 고치지 않았다). 설명 키 `_note`는 옮기지 않았다.
+   - f16 설정·런처·스크립트는 해시가 그대로다.
+4. **probe(실제 GitHub, 서버 없음):** 통합 worktree `D:\project\maemae-moa-integration`(`f746984`, 깨끗함)에서 f17-runtime python과 f17 설정으로 연동 확인 함수(`GitHubService.integration_status`)를 한 번 불렀다.
+   - 환경은 런처와 같게 정리했다(`MOA_*`·추적·askpass 변수 제거).
+   - 결과: ready 참, `author_kind` app, reason ready, visibility public.
+   - 나간 요청은 허용된 다섯 개뿐이다: `GET /app`, `GET /repos/{owner}/{repo}/installation`, `POST /app/installations/{id}/access_tokens`, `GET /users/{slug}%5Bbot%5D`, `GET /repos/{owner}/{repo}`.
+   - 이슈·라벨 쓰기 0. 8780 PID는 probe 전후 같았다.
+5. **8780 중지:** 8765 listener와 그 부모 체인이 8780 트리 밖인지 확인한 뒤, 핀의 8780 런처에만 `taskkill /T /F`를 걸었다. 8765 PID는 그대로였다.
+6. **백업·기준표:**
+   - 데이터 폴더 전체를 복사했다(파일 3개, SHA-256 원본과 같음). 위치는 Git 밖 `.team/f17-backup-path.txt`에만 적었다.
+   - F16 helper의 행 해시 기준표를 그대로 썼다(N4). 판 4, 표 21개, DB 밖 파일 2개. 기기 `last_used_at`은 빼고, 세션은 확인 시점에 유효한 행만 대조한다.
+   - 설계 11.2 순서대로 중지 뒤에 백업했다(실행 중 SQLite 복사를 피한다).
+7. **전환·시작:**
+   - runtime worktree를 `f746984`로 분리 체크아웃했다. 깨끗하고 VERSION 0.11.0이다. `.venv`·`.tools\tessdata` junction은 그대로다(N1). 메인 폴더는 그대로다.
+   - `.team/start_8780_f17.ps1`(WMI)로 띄웠다. python은 f17-runtime 절대 경로다.
+   - 런처 `.team/run_8780_f17.py`의 시작 전 확인이 모두 참이었다(`.team/f17-launch-check.json`): 자격 증명 키가 앱 두 키뿐, `sys.prefix`가 f17-runtime(N2), cryptography 판 = lock, F17 로컬 검사(`local_check`) 방식 app·키 경로·권한 통과(N5), uvicorn 인수.
+8. **verify(로그인 없이, 모두 참):**
+   - listener의 실행 폴더가 runtime이다. listener 부모(venv 런처)의 실행 파일이 `D:\project\maemae-moa-venvs\f17-runtime\Scripts\python.exe`다(N2). listener 자신은 기반 python이다(Windows venv 동작).
+   - `/api/auth/status` 200, `/api/version` 401(인증 필요), `/sw.js` 200이고 `moa-shell-v25`를 담는다.
+   - 판 4, 외래키 정상, 표 구성이 같다. 기존 표 21개(사용자·세션·기기·사진·거래·제보·첨부·`moa_instance`·`github_links` 포함)의 행 해시와 DB 밖 파일이 기준표와 같다. `github_links` 0행, 제보 수 변화 없음.
+   - 8765 PID·실행 폴더, 메인 폴더 HEAD·`app/`·`web/` 트리·깨끗함, 메인 `.venv` freeze, f16 파일이 반영 전과 같다.
+   - 서버 기록: 시작 완료, 오류·Traceback 0줄.
+   - 다른 셸 호출(PowerShell)에서 다시 봐도 같은 PID로 살아 있고 `/api/auth/status` 200이었다.
+
+- **다시 띄우기·되돌리기:** `docs/handover.md` 7절.
+- **바꾸지 않은 것:** 8765, NAS, 메인 폴더의 Git 상태와 `app/`·`web/`, 메인 `.venv`. 실제 GitHub 이슈와 앱 시험 제보는 만들지 않았다. 앱 제보 1은 닫지 않았다(사용자 확인 뒤 총괄).
+
+## 확인하지 못한 것
+
+- 실제 GitHub 쓰기: 봇 계정의 첫 이슈 등록, 생성 라벨, 작성자 자기 확인(R5) 기록. 사용자가 앱에서 처음 등록할 때 일어난다. 그 뒤 `.team/f17-server.stderr.log`에 "작성자 확인: 일치"가 남는지 본다.
+- 로그인한 화면(`/api/version` 0.11.0 본문, 등록 화면의 게시자 표시)과 실기기. 로그인 수단(보호 입력)을 받지 않아 로그인하지 않았다.
+- 실행 중인 8780 서버 자체의 GitHub 연동. 같은 코드·같은 설정의 별도 프로세스(probe)로 확인했다.

@@ -1,6 +1,6 @@
 # 인수인계
 
-- 기준: 2026-11-30, F16(0.10.0) 8780 반영 뒤. Codex가 맡았던 일을 대응 Claude 담당 4명에게 인계한 뒤의 상태다([Claude 팀 인계 지시서](tasks/claude-team-handoff.md), main `16efb69`).
+- 기준: 2026-11-30, F17(0.11.0) 8780 반영 뒤. Codex가 맡았던 일을 대응 Claude 담당 4명에게 인계한 뒤의 상태다([Claude 팀 인계 지시서](tasks/claude-team-handoff.md), main `16efb69`).
   - 최근 완료·반영 결과는 [검증 기록](verification.md)의 F11 절, 이전 통합 결과는 F10 절을 함께 본다.
   - 현재 배정은 인계 지시서와 최신 계약을 따른다. 인계 전 F12/F13 배정은 [F12/F13 팀 지시서](tasks/F12-F13-team.md)에 있다.
   - 경로는 모두 저장소 루트 기준이다.
@@ -17,6 +17,20 @@
 - **F10 기능**: 사진 메타데이터 기본 날짜와 사용자 수정 보호, 전체 인식 칩에서 거래 입력·수정, 기존 종목 선택 버튼, 일·월·년 종합과 기록 있는 달의 초록 음영, 최근 검색어 5개, 날짜 입력 너비를 통합했다. `종목`·`모음` 명칭은 유지한다.
 - **F11 서버**: 소스 VERSION 0.8.1, 구현 `9f398f1`·독립 테스트 `f1c5acf`를 main에 반영했다. 저장 OCR 1건을 읽기 전용 재대조해 목표 TIGER·KODEX200 검출을 확인했으며 기존 사진·거래·종목은 수정하지 않았다. 전체 사진 재인식이나 기존 기록의 복구 완료를 뜻하지 않는다.
 - **데모 8780**: Git 밖 SQLite 백업 후 기존 `.demo/data-auto`와 계정·기기·세션·설정을 유지해 가상환경 Python으로 숨김 재시작했다. `/`·인증 상태 200, 초기 설정 불필요를 확인했다. 인증이 필요한 `/api/version`은 401이므로 응답 버전은 미확인이다. 승인된 환경 설정은 Git 밖 `.team/f11-demo-settings.json`, 백업과 기동 로그는 `backups/f11-0.8.1-20261129T124349Z/`에 있다. 향후 기동도 전역 Python 대신 `.venv/Scripts/python.exe`를 사용한다.
+- **F17 GitHub App(로그인 없이 등록) 0.11.0 배포 완료(8780만, 2026-11-30)**:
+  - 무엇: 서버가 사람의 GitHub 로그인(GCM·개인 토큰) 없이 GitHub App 개인 키로 설치 토큰을 받아 F16 등록을 한다(계약 F17). 게시자는 앱의 봇 계정이다. 같은 커밋에 등록 버튼 이름 `등록`과 모든 거래 줄 맨 앞 매수/매도 표시(앱 제보 1)가 들어 있다.
+  - 실행 커밋(앱 runtime): `f746984`(main). 서버·웹 0.11.0, 서비스 워커 `moa-shell-v25`. 스키마는 4 그대로다.
+  - 반영 전 근거(총괄 보고, 원장은 다시 돌리지 않음): f17-test 집중 155/155, 전체 Python 693/693(건너뜀 0), UI 거래 줄 7/7·등록 화면 32/32·40/40·게시자 app·token 11/11씩(`docs/reviews/f17-github-app.md`). 원장 코드 검토 K1·K2·C1 반영 확인(`docs/reviews/f17-github-app-code.md`).
+  - 실반영(원장 실행·확인, 2026-11-30 10:04~10:05 UTC, 설계 `docs/design/github-app-no-login.md` 11절):
+    - **python:** 8780은 F17 전용 가상환경 `D:\project\maemae-moa-venvs\f17-runtime`(기반 Python 3.12.3, lock 25줄 `--no-deps --only-binary=:all:`)으로 돈다. 메인 `.venv`(8765)에는 아무것도 설치하지 않았다(freeze 22줄 그대로).
+    - **키:** GitHub App 개인 키는 저장소·worktree 밖 `%LOCALAPPDATA%\MaemaeMoa\github-app\`에 있다. 폴더·파일 ACL은 실행 사용자 하나뿐이다. **에이전트는 `%LOCALAPPDATA%\MaemaeMoa\` 아래를 열지도, 나열하지도, 읽지도 않는다.** Client ID와 키 경로는 Git 밖 `.team/f17-demo-settings.json`에만 있다.
+    - **probe(실제 GitHub, 서버 없이 통합 worktree에서):** 연동 확인 함수 한 번에 ready 참, `author_kind` app, 공개 저장소. 허용된 요청 다섯 개뿐이었다(앱·설치 조회, 설치 토큰 발급, 봇 조회, 저장소 GET). 이슈·라벨 쓰기 0.
+    - **순서:** 8780만 중지 → 데이터 폴더 전체 백업(SHA-256 같음, 위치는 Git 밖 `.team/f17-backup-path.txt`) → 행 해시 기준표(판 4, 표 21개) → runtime worktree를 `f746984`로 분리 체크아웃(`.venv`·`.tools\tessdata` junction 그대로) → `.team/start_8780_f17.ps1`(WMI)로 시작. 8780은 1분 안쪽 멈췄다.
+    - **확인(로그인 없이, 모두 참):** `/api/auth/status` 200, `/api/version` 401, `/sw.js` `moa-shell-v25`. 런처 시작 전 확인(자격 증명 키가 앱 두 키뿐, `sys.prefix`가 f17-runtime, cryptography 판 = lock, F17 로컬 검사 방식 app·키 경로·권한 통과). listener 부모(venv 런처)의 실행 파일이 f17-runtime python이다. 기존 표 21개 행과 파일이 모두 보존됐고 `github_links` 0행이다. 다른 셸 호출에서 다시 봐도 같은 PID로 살아 있었다.
+    - **바뀌지 않은 것:** 8765 PID·실행 폴더, 메인 폴더 HEAD `feac98f`·`app/`·`web/` 트리·깨끗함, 메인 `.venv` freeze, f16 설정·런처·스크립트. NAS는 접근하지 않았다.
+    - **만들지 않은 것:** 실제 GitHub 이슈와 앱 시험 제보. 첫 실제 등록은 사용자가 앱에서 한다. 앱 제보 1은 사용자가 폰에서 확인한 뒤 총괄이 닫는다.
+  - **되돌리기(데이터는 복원하지 않는다, 설계 11.3·R10):** 8780 중지 → runtime을 `0a6e93a`로 분리 체크아웃 → `.team\start_8780_f16.ps1`. f16 설정·런처는 그대로이고 python은 메인 `.venv`다.
+  - **확인 못 함:** 실제 GitHub 쓰기(봇 계정의 첫 등록과 작성자 일치 기록), 로그인한 화면, 실기기.
 - **F16 GitHub Issues 연동 0.10.0 배포 완료(8780만, 2026-11-30)**:
   - 무엇: 사용자가 앱에서 따로 쓰고 미리 확인한 공개 제목·기술 요약만 고정 저장소의 GitHub Issues에 수동 등록한다(계약 F16). 원문·처리 메모·첨부·context·계정은 보내지 않는다.
   - 실행 커밋(앱 runtime): `0a6e93a`(격리 통합 후보 `work/integration-f16-github-20261130`).
@@ -262,11 +276,15 @@ F10/F11의 기존 검증·배포 결과와 누적 이력은 보존한다. 아래
 
 - **위치**: `.demo/`는 Git 밖이다(메인 저장소에만 있다).
 - **포트**: 데모 서버는 **8780**(데이터 `.demo/data-auto`)이고, 실제 사용 서버는 **8765**다. 둘 다 총괄·사용자의 것이라 담당은 건드리지 않는다.
-- **8780 실행 폴더(F16부터):** `D:\project\maemae-moa-release-8780`(영구 runtime worktree, `0a6e93a` 분리 체크아웃).
+- **8780 실행 폴더(F16부터):** `D:\project\maemae-moa-release-8780`(영구 runtime worktree). F17부터 `f746984` 분리 체크아웃(0.11.0)이다.
   - 데이터: 메인 폴더의 `.demo/data-auto`(설정의 절대 경로).
-  - 설정 `.team/f16-demo-settings.json`, 실행 기록 `.team/f16-demo-runtime.json`, 로그 `.team/f16-server.stdout.log`·`.stderr.log`.
-  - 되돌릴 때는 백업(`.team/f16-backup-path.txt`)으로 데이터를 복원하고, 메인 폴더(0.9)에서 기존 설정 `.team/f11-demo-settings.json`으로 띄운다.
-  - **다시 띄우기:** `powershell -NoProfile -File .team\start_8780_f16.ps1`(메인 폴더에서). 런처 `.team/run_8780_f16.py`가 위 설정 값을 환경 변수로 넣고 고정 인수(`.team/f16-deploy-pin.json`)로 runtime worktree에서 uvicorn을 띄운다. 스크립트는 8780이 비어 있는지, runtime이 `0a6e93a`·깨끗한지·VERSION 0.10.0인지 먼저 확인한다.
+  - **python(F17부터):** `D:\project\maemae-moa-venvs\f17-runtime\Scripts\python.exe`. 기동 스크립트의 절대 경로가 정한다. runtime의 `.venv` junction(메인 `.venv`)은 8780 python과 무관하다.
+  - 설정 `.team/f17-demo-settings.json`(F16 설정에서 GCM 키를 빼고 앱 두 키를 더함), 핀 `.team/f17-deploy-pin.json`(uvicorn 인수), 실행 기록 `.team/f17-demo-runtime.json`, 런처 시작 전 확인 `.team/f17-launch-check.json`, 로그 `.team/f17-server.stdout.log`·`.stderr.log`.
+  - **다시 띄우기:** `powershell -NoProfile -ExecutionPolicy Bypass -File D:\project\maemae-moa-claude\.team\start_8780_f17.ps1`.
+    - 스크립트는 8780이 비어 있는지, f17-runtime python이 있는지, runtime이 `f746984`·깨끗한지·VERSION 0.11.0인지 먼저 본다. 그다음 WMI로 런처 `.team/run_8780_f17.py`를 띄운다.
+    - 런처는 상속된 `MOA_*`·추적 변수를 지우고 설정 값만 넣는다. 시작 전 확인(앱 두 키뿐, `sys.prefix`, cryptography 판, F17 로컬 검사)을 `.team/f17-launch-check.json`에 참/거짓으로 남기고, 하나라도 거짓이면 띄우지 않는다.
+    - 멈출 때는 8780 listener의 부모(f17-runtime venv 런처)에만 `taskkill /T /F`를 건다. 그 전에 8765가 그 트리 밖인지 본다.
+  - **F16(0.10.0)으로 되돌리기:** 8780 중지 → `git -C D:\project\maemae-moa-release-8780 checkout --detach 0a6e93a` → `.team\start_8780_f16.ps1`. f16 설정·런처·스크립트는 고치지 않았고, 데이터는 복원하지 않는다(스키마가 같다). 그보다 앞(0.9)으로 되돌릴 때는 F16 백업(`.team/f16-backup-path.txt`)과 `.team/f11-demo-settings.json`을 쓴다.
   - **에이전트 셸에서 서버를 직접 띄우지 않는다.** Claude Code 셸에서 띄운 프로세스는 `CREATE_BREAKAWAY_FROM_JOB`을 줘도 그 셸의 Windows job 안에 남아, 나중에 job이 정리될 때 함께 꺼진다. 2026-11-30 반영 직후 8780이 종료 로그 없이 꺼졌고(약 11:44~11:52 KST 사이), 총괄이 위 스크립트로 다시 띄웠다. 스크립트는 WMI(`Win32_Process.Create`)로 띄워 부모가 `WmiPrvSE.exe`가 되므로 셸과 무관하다. 그 환경에서도 GCM 비대화형 조회·저장소 GET·`GET /user`가 모두 참인 것을 확인했다.
 - **파일**:
   - `seed_auto.py`: 실제 캡처 15장을 빈 데모에 올려 자동 인식으로 채우고 정답표와 대조한다.
@@ -284,7 +302,7 @@ F10/F11의 기존 검증·배포 결과와 누적 이력은 보존한다. 아래
 | 자동 인식 | Tesseract 5.4.0(Windows 기본 설치 위치), 인식 데이터 `.tools/tessdata`(kor·eng, Git 밖). NAS 설계는 fast 데이터·스레드 1 |
 | 화면 점검 | Node 24.14.1, 헤드리스 Edge(`tools/check_ui.mjs`, `tools/render_page.mjs`) |
 | 갤럭시 앱 | JDK `%USERPROFILE%\.jdks\jbr-21.0.11`, Android SDK `%LOCALAPPDATA%\Android\Sdk`(플랫폼 35, 빌드 도구 34·36), Gradle 8.9 래퍼, AGP 8.7.3, Kotlin 2.1.0, Robolectric 4.14.1(안드로이드 15 이미지는 `%USERPROFILE%\.m2`) |
-| 포트 | 8765 사용자용(메인 폴더에서 0.9.0), 8780 데모(F16부터 runtime worktree에서 0.10.0). 담당의 시험 서버는 임시 데이터 폴더로 8771~8775 등 다른 포트(시험 서버는 `MOA_DATA_DIR`) |
+| 포트 | 8765 사용자용(메인 폴더에서 0.9.0), 8780 데모(runtime worktree에서 0.11.0, F17부터 f17-runtime 가상환경). 담당의 시험 서버는 임시 데이터 폴더로 8771~8775 등 다른 포트(시험 서버는 `MOA_DATA_DIR`) |
 | NAS(설계만) | Synology DS220+, RAM 2GB, DSM 7.1.1. 외부 접속은 Tailscale을 추천했다(`docs/nas-deploy.md`) |
 
 ## 9. 저장소 이름이 바뀔 때
