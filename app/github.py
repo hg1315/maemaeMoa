@@ -16,6 +16,9 @@
 - 짧은 쓰기 트랜잭션에서 한 건의 전송 권한(state = sending, attempt)을 잡은 뒤 네트워크를 쓴다. 다른 요청은 409로
   거절하고, 진행 중인 행을 건드리지 않는다. 네트워크를 기다리는 동안 DB 잠금을 잡지 않는다.
 - 만들기 전에 closed 포함 전체 이슈를 쪽마다 읽어 표지를 찾는다(PR 제외, 안전 상한 10쪽). 끝까지 확인하지 못하면 만들지 않는다.
+  표지는 인증된 게시 계정(GET /user의 id)이 쓴 이슈만 믿는다. 같은 표지가 다른 작성자에게만 있으면 연결·덮어쓰기·
+  새 생성을 모두 멈춘다(계약 67946ad). 계정 id는 지역 값으로만 쓰고 저장·응답·로그에 넣지 않는다.
+  그래서 지원하는 자격 증명은 이 계정을 확인할 수 있는 사용자 토큰 또는 GCM이다(GitHub App 설치 토큰은 범위 밖).
 - 결과를 모르는 생성(보낸 뒤 시간 초과·끊김·5xx·이해 못 한 응답)은 unknown으로 두고 다시 POST하지 않는다.
   받은 번호는 상태·라벨 반영보다 먼저 저장한다. 알려진 번호는 같은 번호로만 PATCH하고, 사라져도 새로 만들지 않는다.
 
@@ -108,6 +111,12 @@ MESSAGES = {
     "upstream": "GitHub가 요청을 처리하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.",
 }
 LOOKUP_LIMIT_MESSAGE = "GitHub 이슈가 너무 많아 이미 등록됐는지 끝까지 확인하지 못했습니다. 새로 만들지 않았습니다."
+FOREIGN_MARKER_MESSAGE = (
+    "같은 대응 표지를 가진, 다른 작성자의 GitHub 이슈가 있습니다. 연결·덮어쓰기·새 등록을 모두 멈췄습니다. 저장소에서 확인해 주세요."
+)
+UNSUPPORTED_CREDENTIAL_MESSAGE = (
+    "이 자격 증명으로는 게시 계정을 확인할 수 없습니다. 사용자 토큰이나 Git Credential Manager를 써 주세요."
+)
 SENDING_MESSAGE = "이 제보는 지금 GitHub에 보내는 중입니다. 끝난 뒤에 다시 시도해 주세요."
 NOT_LINKED_MESSAGE = "아직 GitHub에 등록하지 않은 제보입니다. 먼저 등록해 주세요."
 PREVIEW_CHANGED_MESSAGE = "미리보기 뒤에 공개 내용이나 제보 종류·상태, 저장소가 바뀌었습니다. 다시 미리 확인해 주세요."
@@ -207,6 +216,7 @@ class Remote:
     labels: frozenset[str]
     body: str
     is_pull_request: bool
+    author_id: int | None  # 표지 대조에만 쓴다. 저장·응답·로그에 넣지 않는다.
 
 
 def _remote(data: Any) -> Remote | None:
@@ -226,7 +236,13 @@ def _remote(data: Any) -> Remote | None:
             if isinstance(name, str):
                 labels.add(name)
     body = data.get("body") if isinstance(data.get("body"), str) else ""
-    return Remote(number, state, reason, frozenset(labels), body, "pull_request" in data)
+    return Remote(number, state, reason, frozenset(labels), body, "pull_request" in data, _account_id(data.get("user")))
+
+
+def _account_id(user: Any) -> int | None:
+    """GitHub 계정 객체의 숫자 id. 없거나 이상하면 None(그 작성자는 신뢰하지 않는다)."""
+    value = user.get("id") if isinstance(user, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
 def _label_names(data: Any, fallback: frozenset[str]) -> frozenset[str]:
@@ -531,8 +547,29 @@ class GitHubService:
             return "private"
         return None
 
-    def _find(self, token: str, repository: str, expected: str) -> Remote | None:
-        """closed 포함 전체 이슈에서 표지를 찾는다. 상한까지 꽉 찼는데 못 찾으면 '모름'으로 실패한다(새로 만들지 않게)."""
+    def _account(self, token: str) -> int:
+        """인증된 게시 계정의 숫자 id(GET /user, 읽기 전용). 지역 값으로만 쓰고 저장·응답·로그에 넣지 않는다.
+        이 계정을 확인할 수 없는 자격 증명(예: GitHub App 설치 토큰)은 지원하지 않는다(계약 F16)."""
+        status, _headers, data = self._call(token, "GET", "/user")
+        if status == 401:
+            raise GitHubError("authentication", 502)
+        if status != 200:
+            error = _failure(status, "user")
+            if error.code in ("permission", "not_found"):
+                raise GitHubError("authentication", 502, message=UNSUPPORTED_CREDENTIAL_MESSAGE)
+            raise error
+        account = _account_id(data)
+        if account is None:
+            raise GitHubError("invalid_response", 502)
+        return account
+
+    def _find(self, token: str, repository: str, expected: str, account: int) -> Remote | None:
+        """closed 포함 전체 이슈에서 이 게시 계정(account)이 쓴 표지 이슈를 찾는다(PR 제외).
+
+        - 같은 계정이 쓴 표지가 있으면 그것을 돌려준다(앞선 시도가 만든 것).
+        - 같은 표지가 다른 작성자에게만 있으면 연결·덮어쓰기·새 생성을 모두 멈춘다(409, 확인 필요).
+        - 상한(100개×10쪽)까지 꽉 찼는데 끝을 보지 못하면 '모름'으로 실패한다(새로 만들지 않게)."""
+        foreign = False
         for page in range(1, LIST_PAGE_LIMIT + 1):
             status, _headers, data = self._call(
                 token, "GET", f"/repos/{repository}/issues?state=all&per_page={LIST_PAGE_SIZE}&page={page}"
@@ -545,9 +582,14 @@ class GitHubService:
                 remote = _remote(item)
                 if remote is None:
                     raise GitHubError("invalid_response", 502)
-                if not remote.is_pull_request and has_marker(remote.body, expected):
+                if remote.is_pull_request or not has_marker(remote.body, expected):
+                    continue
+                if remote.author_id == account:
                     return remote
+                foreign = True  # 남이 쓴 같은 표지: 믿지 않는다. 우리 것이 뒤에 있을 수 있으니 끝까지 본다.
             if len(data) < LIST_PAGE_SIZE:
+                if foreign:
+                    raise GitHubError("unknown", 409, message=FOREIGN_MARKER_MESSAGE)
                 return None
         raise GitHubError("unknown", 502, message=LOOKUP_LIMIT_MESSAGE)
 
@@ -725,7 +767,7 @@ class GitHubService:
         draft = claim.draft
         assert draft is not None
         expected = marker(claim.space, claim.issue_id)
-        found = self._find(token, claim.repository, expected)
+        found = self._find(token, claim.repository, expected, self._account(token))
         if found is not None:
             # 앞선 시도가 이미 만들었다. 그 번호에 이번 내용을 반영한다(새로 만들지 않는다).
             self._keep_remote(claim, found)
@@ -820,6 +862,8 @@ class GitHubService:
             return result
         try:
             with self._network:
+                # 게시 계정을 확인할 수 있는 자격 증명인지 먼저 본다(값은 버린다). 그다음 저장소.
+                self._account(token)
                 data = self._repository_info(token, self.repository)
         except GitHubError as error:
             result["reason"] = _REASONS.get(error.code, "unreachable")
@@ -887,7 +931,7 @@ class GitHubService:
                 if link["number"] is not None:
                     self._refresh_known(issue_id, token, repository, link["number"])
                 else:
-                    found = self._find(token, repository, marker(self._space(), issue_id))
+                    found = self._find(token, repository, marker(self._space(), issue_id), self._account(token))
                     if found is not None:
                         self._refresh_save(
                             issue_id, number=found.number, url=f"{WEB_ORIGIN}/{repository}/issues/{found.number}",
