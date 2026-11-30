@@ -45,7 +45,7 @@ JWT_BACKDATE_SECONDS = 60
 JWT_LIFETIME_SECONDS = 5 * 60
 REUSE_MIN_SECONDS = 10 * 60  # 새 흐름에 내주는 최소 남은 시간
 SEND_MIN_SECONDS = 60  # 잠금을 잡은 뒤 보내는 데 필요한 최소 남은 시간
-FAILURE_PAUSE_SECONDS = 60  # 401·403·404·422 실패 뒤 발급을 쉬는 시간(R4)
+FAILURE_PAUSE_SECONDS = 60  # 401·403·404·422 실패와 토큰을 받은 뒤의 실패 뒤 발급을 쉬는 시간(R4·C1)
 CLOCK_TOLERANCE_SECONDS = 30
 CLOCK_WARN_SECONDS = 10 * 60
 TOKEN_MAX_SECONDS = 60 * 60
@@ -378,22 +378,24 @@ class GitHubApp:
         return float("inf") if credential.deadline is None else credential.deadline - self._mono()
 
     def note_author(self, matches: bool) -> None:
-        """프로세스에서 처음 성공한 생성의 작성자 자기 확인(R5). 참/거짓 고정 문장만 남긴다(id 값 없음)."""
+        """프로세스에서 처음 성공한 생성의 작성자 자기 확인(R5). 참/거짓 고정 문장만 남긴다(id 값 없음).
+        앱에는 기록 설정이 없어 moa 기록기의 유효 수준이 WARNING이므로, 일치·불일치 모두 WARNING으로 남긴다
+        (루트 수준을 INFO로 올리면 httpx의 요청 기록에 설치 id가 든 URL이 남으므로 올리지 않는다)."""
         if self._author_checked:
             return
         self._author_checked = True
-        if matches:
-            logger.info(AUTHOR_MATCH_MESSAGE)
-        else:
-            logger.warning(AUTHOR_MISMATCH_MESSAGE)
+        logger.warning(AUTHOR_MATCH_MESSAGE if matches else AUTHOR_MISMATCH_MESSAGE)
 
     # 발급
 
-    def _pause_on(self, status: int, error: GitHubError) -> GitHubError:
-        if status in _PAUSED_STATUSES:
-            self._paused = (error.code, error.status, error.message)
-            self._paused_until = self._mono() + FAILURE_PAUSE_SECONDS
+    def _pause(self, error: GitHubError) -> GitHubError:
+        """60초 동안 발급하지 않고 같은 사유를 요청 없이 돌려준다(R4)."""
+        self._paused = (error.code, error.status, error.message)
+        self._paused_until = self._mono() + FAILURE_PAUSE_SECONDS
         return error
+
+    def _pause_on(self, status: int, error: GitHubError) -> GitHubError:
+        return self._pause(error) if status in _PAUSED_STATUSES else error
 
     def _mint(self, call: Call) -> Credential:
         if self._repository is None:
@@ -449,11 +451,14 @@ class GitHubApp:
             if status == 404:
                 self._installation = None  # 설치가 지워졌을 수 있다. 다음에 다시 찾는다
             raise self._pause_on(status, _rejected(status, "token"))
-        token, lifetime = self._accept(data, headers)
-        bot = self._bot
-        if bot is None:
-            bot = self._bot_id(call, token)
-            self._bot = bot
+        try:
+            token, lifetime = self._accept(data, headers)
+            bot = self._bot if self._bot is not None else self._bot_id(call, token)
+        except GitHubError as error:
+            # 토큰을 받은 뒤의 실패(권한·저장소 불일치, 봇 조회 실패·응답 이상)도 60초 쉰다(C1).
+            # 쉬지 않으면 연동 상태를 열 때마다 1시간짜리 설치 토큰을 새로 만들고 버린다.
+            raise self._pause(error) from None
+        self._bot = bot
         return Credential(token, bot, received + lifetime)
 
     def _accept(self, data: Any, headers: Mapping[str, str]) -> tuple[str, float]:
@@ -488,7 +493,7 @@ class GitHubApp:
         assert slug is not None
         status, _headers, data = call(token, "GET", f"/users/{slug}%5Bbot%5D", None)
         if status != 200:
-            raise self._pause_on(status, _rejected(status, "bot"))
+            raise _rejected(status, "bot")  # 부르는 쪽(_mint)이 60초 쉬기를 건다
         if not isinstance(data, dict):
             raise GitHubError("invalid_response", 502)
         bot = _positive_int(data.get("id"))
