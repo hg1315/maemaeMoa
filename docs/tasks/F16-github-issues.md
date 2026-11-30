@@ -6,10 +6,10 @@
 
 | 담당 | 브랜치 | 소유 |
 |---|---|---|
-| Claude 백엔드 | `work/claude-f16-github-server` | `app/`(원장 제외), `tools/issues.py` 임시 위임, 백엔드 구현 보고 |
+| Claude 백엔드 | `work/claude-f16-github-server` | `app/`(원장 제외), 백엔드 구현 보고 |
 | Claude 프런트 | `work/claude-f16-github-mobile` | `web/`, 캐시 v24, 화면 구현 보고 |
 | Claude 검증 | `work/claude-f16-github-review` | `tests/`, 독립 검증 보고 |
-| Claude 원장 | `work/claude-f16-github-ops` | GitHub 전송·자격 증명 독립 코드 검토, 운영 준비·인수인계·검증 문서, Git 밖 팀 진행 표시 |
+| Claude 원장 | `work/claude-f16-github-ops` | `tools/issues.py` 임시 위임(G4·로컬 내보내기), GitHub 전송·자격 증명 독립 코드 검토, 운영 준비·인수인계·검증 문서, Git 밖 팀 진행 표시 |
 
 계약은 `docs/api-contract.md` F16을 따른다. 총괄만 계약을 고친다. 담당은 clean 확인 뒤 최신 main을 받아 작업한다. 충돌·모호함은 먼저 보고하며 원장 집계·Android 네이티브는 수정하지 않는다.
 
