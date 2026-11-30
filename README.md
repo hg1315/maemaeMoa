@@ -4,6 +4,14 @@
 
 `D:\project\maemae-moa`(Codex 총괄 + Copilot 3인)의 설계에서 출발해 Claude Code 에이전트 팀으로 다시 구현한 저장소다. 원래 저장소와 그 worktree는 변경하지 않는다.
 
+## 갤럭시 앱 받기
+
+- **최신 APK: [maemae-moa-0.11.0-debug.apk 내려받기](https://github.com/hg1315/maemaeMoa/releases/download/v0.11.0/maemae-moa-0.11.0-debug.apk)** (앱 0.11.0, versionCode 4)
+- 배포 페이지: [v0.11.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.11.0) · 항상 최신: [Releases/latest](https://github.com/hg1315/maemaeMoa/releases/latest) · [지난 판 모두](https://github.com/hg1315/maemaeMoa/releases)
+- SHA-256 `a656371f196a41aaefae3e974e17f83a8b17d62cc0bfe0292b25ce37f88d433a` (Release의 `SHA256.txt`와 같다)
+- 기존 앱(0.9.0 등) 위에 지우지 않고 덮어 설치한다(같은 서명). 처음 설치할 때는 폰에서 "출처를 알 수 없는 앱 설치 허용"이 필요할 수 있다.
+- 앱 화면은 연결한 서버에서 받아 오므로, 서버만 바뀐 기능은 APK를 새로 받지 않아도 보인다. 0.11.0 앱부터는 서버가 새 APK를 앱 안에서 알린다(F18, 서버 0.12.0부터).
+
 ## 기능
 
 - **캡처 자동 인식**: 사진을 올리면 이 PC 안의 Tesseract가 날짜·종목·유형을 채우고, 체결 내역 화면에서는 거래(수량·단가·금액·실현손익)를 만든다. 캡처를 외부로 보내지 않는다. 숫자가 서로 맞지 않는 행은 만들지 않고 "읽지 못한 행"으로 알린다.
@@ -15,7 +23,7 @@
 - **CSV 내보내기·가져오기**, 전체 백업 zip, 비밀번호 변경.
 - **홈 화면 설치(PWA)**와 밝게·어둡게 테마.
 
-검증 결과와 아직 확인하지 못한 것은 [docs/verification.md](docs/verification.md). 현재 버전과 실제 반영 상태는 [docs/handover.md](docs/handover.md) 1절에 있다. 데모 8780은 2026-11-30 서버 0.10.0(F16: 공개 기술 요약을 GitHub Issues에 수동 등록)으로 반영됐고(별도 실행 폴더), 사용자 서버 8765는 0.9.0 그대로다. 갤럭시 앱 0.9.0(versionCode 3)은 같은 날 [GitHub v0.9.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.9.0)로 배포했다.
+검증 결과와 아직 확인하지 못한 것은 [docs/verification.md](docs/verification.md). 현재 버전과 실제 반영 상태는 [docs/handover.md](docs/handover.md) 1절에 있다. 데모 8780은 2026-11-30 서버 0.11.1(F17: GitHub App 봇으로 로그인 없이 제보 등록, 모든 거래 줄 맨 앞 매수/매도)로 반영됐고(별도 실행 폴더), 사용자 서버 8765는 0.9.0 그대로다. 갤럭시 앱 0.11.0(versionCode 4)은 같은 날 [GitHub v0.11.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.11.0)로 배포했다.
 
 ## 팀
 
