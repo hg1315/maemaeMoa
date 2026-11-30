@@ -731,3 +731,44 @@
 - 설정과 제보 작성 시트는 원문이 서버에 저장되고 별도 공개 요약만 수동으로 GitHub에 올릴 수 있다고 알린다. 기존 로컬 접수·첨부 일부 실패·오프라인 동작은 유지한다.
 - 서버 미설정/연결 불가 시 이유를 안내하고 기존 제보는 계속 쓸 수 있다. 작은 화면·키보드·초점 복귀·취소 시 로컬/원격 무변경을 확인한다. 서비스 워커를 v24로 갱신한다.
 - API·마이그레이션·CLI·전송 검증은 합성 TEMP 데이터와 가짜 GitHub/자격 증명 경계에서 한다. 원문·첨부·context 누출, 다른 DB의 같은 번호, 동시·중복·페이지 넘김·오류·응답 유실·재시작을 확인한다. 실제 GitHub에 시험 이슈나 앱 시험 제보를 남기지 않는다.
+
+## F17 GitHub App 설치 토큰 (로그인 없이 등록)
+
+사용자 결정(2026-11-30): "github 로그인 안해도 등록할 수 있게". 사용자가 GitHub App `maemae-moa-bot`을 만들어 대상 저장소 하나에만 설치했다. 서버는 사람의 GitHub 로그인(GCM·개인 토큰) 없이 앱 개인 키로 설치 토큰을 받아 F16 등록을 수행한다. 상세 근거는 `docs/design/github-app-no-login.md` 3판과 원장 검토 `docs/reviews/f17-github-app-design.md`다. 이 절은 F16을 아래처럼 고치고 더한다. 여기 없는 F16 규칙은 그대로다.
+
+### 자격 증명 (F16 688·689행을 고친다)
+
+- 방식은 셋이다. **앱**(`MOA_GITHUB_APP_CLIENT_ID` + `MOA_GITHUB_APP_PRIVATE_KEY_FILE`), 사용자 토큰(`MOA_GITHUB_TOKEN`), GCM(`MOA_GITHUB_USE_GIT_CREDENTIALS=1`). `create_app` 때 한 번 정한다.
+  - 앱 두 키가 모두 있으면 앱 방식이다. 하나만 있거나, 앱과 다른 방식 설정이 함께 있으면 자격 증명 설정 오류(`authentication` 503, 외부 요청 0)다. 충돌 판정은 정리 전 원래 값으로 한다(`MOA_GITHUB_TOKEN`이 비어 있지 않으면 충돌).
+  - 앱 설정이 없으면 F16 그대로다(환경 토큰 → GCM). 실행 중 다른 방식으로 자동 전환하지 않는다.
+- 키는 **파일 경로로만** 받는다. 키 내용을 환경 변수로 받지 않는다. 경로는 절대 경로이고 `resolve(strict=True)` 뒤 일반 파일·16 KiB 이하여야 하며, 데이터 폴더와 저장소 체크아웃(`BASE_DIR`) 안이면 거절한다. POSIX에서는 소유자가 실행 UID이고 g·o 비트가 없어야 한다. 암호 없는 RSA 2048비트 이상 PEM(PKCS#1·PKCS#8)만 받는다.
+- 비밀 대상에 더한다: 개인 키 내용과 지문, JWT, 설치 토큰, 설치 id, 봇 id, 키 파일 경로. UI·DB·백업·로그·커밋·오류 응답·예외 문구·`repr`에 넣지 않는다. 키 읽기·서명 예외는 모두 `authentication`으로 바꾸고 원래 문구를 버린다.
+- 앱 방식 흐름(설계 3절): JWT(RS256, `iss`=Client ID, `iat`=지금-60초, `exp`=지금+5분) → `GET /app`(slug) → `GET /repos/{owner}/{repo}/installation`(설치 id) → `POST /app/installations/{id}/access_tokens` 본문 `{"repositories":["<이름 부분>"],"permissions":{"issues":"write","metadata":"read"}}` → 응답의 permissions가 정확히 그 둘이고 repositories가 대상 하나(`full_name` 대소문자 무시 일치)인지 확인 → `GET /users/{slug}%5Bbot%5D`(설치 토큰)로 봇 id(`login`==slug+`[bot]`, `type`==`Bot`).
+  - JWT는 앱 경로에만, 설치 토큰은 저장소·사용자 경로에만 보낸다. 출처 고정·redirect 불허·`github_transport` 시험 경계는 F16과 같다.
+  - 토큰·봇 id·유효 시각을 한 묶음으로 메모리에만 캐시한다. 남은 시간 10분 이상만 다시 쓴다. 유효 시간은 응답 `Date`와 `expires_at`의 차로 계산한다. JWT 401이고 `Date`가 30초 넘게 어긋나면 한 번만 보정해 다시 만든다. 401·403(한도 아님)·404·422 실패 뒤 60초는 발급하지 않는다. 설치 토큰 401이면 묶음을 버린다.
+  - 묶음은 **전송 권한(`_claim`)을 잡기 전에** 얻는다. `_network` 잠금은 그 단계 안에서 잡았다 놓고, 흐름이 잠금을 잡은 뒤에는 발급하지 않는다. 잠금 뒤 남은 시간이 1분 미만이면 보내지 않고 `failed`다. 묶음 얻기 단계의 실패는 이슈를 보내기 전이므로 링크를 바꾸지 않고 **unknown이 되지 않는다**.
+  - 발급 단계 오류는 새 코드를 만들지 않고 기존 코드에 대응한다(설계 9.4): 설정·키 문제·JWT 401 → `authentication`, 미설치 404·일시 중지 403·422·권한/저장소 불일치 → `permission`, 한도 → `rate_limit`, 연결·시간 초과 → `unreachable`/`timeout`, 5xx·3xx → `upstream`, 응답 모양 이상 → `invalid_response`.
+
+### 게시 계정과 표지 대조 (F16 720행을 고친다)
+
+- 게시 계정 id는 방식별로 정한다. 사용자 토큰·GCM은 `GET /user`의 id, 앱은 봇 id다. 대조 규칙(그 계정이 쓴 표지만 신뢰, 다른 작성자의 같은 표지는 연결·덮어쓰기·새 생성 모두 멈춤)은 그대로다. 봇 id는 메모리에만 두고 저장·응답·로그에 넣지 않는다.
+- 프로세스에서 처음 성공한 생성 응답의 작성자 id가 봇 id와 같은지 참/거짓만 고정 문장으로 서버 기록에 남긴다.
+
+### F16 공통 수정 (모든 방식에 적용)
+
+- 719행에 더한다: 이슈 목록의 끝은 응답 `link` 헤더에 `rel="next"`가 없을 때다. 쪽 길이로 판정하지 않는다. 다음 쪽은 `page=N+1`로 요청하고 next URL은 따라가지 않되, next URL의 `page`가 N+1이 아니거나 `rel`을 읽을 수 없으면 `invalid_response`로 멈춘다(생성 없음). 상한 10쪽은 그대로다.
+- 698행에 더한다: 생성 응답의 `labels`에 종류 라벨이 없으면 같은 번호에 라벨 추가를 한 번 보낸 뒤에 종류를 반영 완료로 기록한다. 라벨 추가가 실패하면 번호를 둔 채 `failed`다.
+
+### API (F16 707·710행에 더한다)
+
+- `GET /api/integrations/github`와 `POST /api/issues/{id}/github/preview` 응답에 `author_kind: "app"|"user"|null`을 더한다. 설정으로 정해진 방식만 보고 정한다(앱 `app`, 토큰·GCM `user`, 그 밖 `null`). 계정 이름·id·slug는 내지 않는다. 경로·상태 코드·`reason`·`error_code` 값과 스키마 4는 바꾸지 않는다.
+- 707행의 "읽기 전용 확인"은 "저장소 내용은 쓰지 않는다. 앱 방식의 설치 토큰 발급은 자격 증명 확인으로 본다"로 읽는다.
+- 화면은 미리보기의 공개 범위 아래에 게시자를 표시한다: 앱 "게시자: 매매모아 GitHub 앱(봇)", 사용자 "게시자: 서버에 설정된 GitHub 개인 계정(계정 이름이 공개됩니다)". 문구는 설계 9.5를 따른다.
+
+### 의존성·시험·운영
+
+- 새 의존성은 `cryptography`(고정: `cryptography==50.0.2`, `cffi==2.1.1`, `pycparser==3.12`)다. 앱 방식일 때만 함수 안에서 import한다. PyJWT는 쓰지 않는다.
+- 메인 `.venv`(8765가 쓰는 환경)에는 설치하지 않는다. F17 시험은 `D:\project\maemae-moa-venvs\f17-test`, 8780은 `D:\project\maemae-moa-venvs\f17-runtime`을 쓴다. `cryptography`가 없으면 F17 시험은 이유를 적고 skip하며, F17 검증은 f17-test에서 F17 skip 0건인 실행만 인정한다.
+- 시험은 TEMP에 만든 가짜 키와 JWT를 검증하는 가짜 GitHub로만 한다. 저장소에 PEM을 넣지 않는다. 실제 GitHub에는 요청하지 않는다.
+- 실제 키는 저장소·worktree 밖 `%LOCALAPPDATA%\MaemaeMoa\github-app\`에 있다. **에이전트는 `%LOCALAPPDATA%\MaemaeMoa\` 아래를 열지도, 나열하지도, 읽지도 않는다.** 운영 확인은 경로·존재·ACL 참/거짓만 본다.
+- 목표 서버·웹 버전은 0.11.0이다. 8780 반영은 설계 11절 순서로 총괄이 별도 배정한다. 8765·NAS는 그대로 둔다.
