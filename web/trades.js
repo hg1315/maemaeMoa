@@ -155,20 +155,22 @@ function confirmTradeButton(trade, onDone) {
  * 목록의 거래 한 줄.
  * - 맨 앞은 늘 매수/매도 동그라미다. 자동 인식이든 직접 입력이든, 근거 캡처가 있든 없든 같다(계약 "최근 거래", 앱 제보 1).
  * - 줄을 누르면 onEdit(trade)(수정 시트). onEdit가 없으면 누를 수 없는 줄.
- * - thumb: 동그라미 다음 칸에 근거 캡처 썸네일(누르면 사진 상세). 캡처가 없는 줄은 그 칸을 비워 글 시작을 맞춘다.
+ * - thumb: 썸네일을 쓰는 목록. 자동 인식 거래(source 'auto')에 근거 캡처가 있을 때만 동그라미 다음에 썸네일(누르면 사진 상세).
+ *   직접 입력한 거래는 캡처가 연결돼 있어도 썸네일이 없고, source가 없거나 모르는 값이면 직접 입력으로 본다(계약 "최근 거래", 0.11.1).
+ *   썸네일이 없는 줄은 빈 칸 없이 동그라미 바로 뒤에 글이 온다. 같은 목록에 썸네일 줄이 섞여도 그 줄만 썸네일만큼 글이 밀린다.
  * - confirmable: 확인 전이면 '확인' 단추. onConfirmed(trade)를 부른다.
  */
 export function tradeRow(trade, opts = {}) {
   const { thumb = false, showDate = true, showInstrument = true, onEdit, confirmable = false, onConfirmed } = opts;
   const { body, end } = tradeBody(trade, { showDate, showInstrument });
-  const withThumb = Boolean(thumb && trade.asset_id);
+  const withThumb = Boolean(thumb && trade.source === 'auto' && trade.asset_id);
   const avatar = h('span', { class: `trade-avatar side-${trade.side === 'sell' ? 'sell' : 'buy'}`, 'aria-hidden': 'true' }, TRADE_SIDE_LABEL[trade.side] || NONE);
   // 썸네일 링크는 단추 안에 넣을 수 없어(대화형 요소 중첩) 단추와 같은 칸에 겹쳐 둔다. 동그라미를 눌러도 수정 시트가 열린다.
-  const cls = `trade-main has-avatar${thumb ? ' has-slot' : ''}`;
+  const cls = `trade-main has-avatar${withThumb ? ' has-thumb' : ''}`;
   const main = onEdit
     ? h('button', { type: 'button', class: cls, onclick: () => onEdit(trade) }, avatar, body, end)
     : h('div', { class: `${cls} is-static` }, avatar, body, end);
-  const li = h('li', { class: `trade${thumb ? ' has-slot' : ''}`, 'data-trade-id': trade.id }, withThumb ? thumbLink(trade) : null, main);
+  const li = h('li', { class: `trade${withThumb ? ' has-thumb' : ''}`, 'data-trade-id': trade.id }, withThumb ? thumbLink(trade) : null, main);
   if (confirmable && trade.status === 'needs_review') {
     li.append(h('div', { class: 'trade-actions' }, confirmTradeButton(trade, onConfirmed)));
   }
