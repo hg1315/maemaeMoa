@@ -220,39 +220,40 @@ def _clamp(seconds: float) -> float:
 
 _LINK_ENTRY = re.compile(r"<([^>]*)>([^<]*)")
 _LINK_REL = re.compile(r';\s*rel\s*=\s*(?:"([^"]*)"|([^\s;,"]+))', re.IGNORECASE)
+_PAGE_NUMBER = re.compile(r"[0-9]{1,6}")  # ASCII 숫자만('²' 같은 문자는 int()가 실패하므로 받지 않는다)
 
 
 def _has_next(link: str | None, page: int) -> bool:
     """이슈 목록 응답의 link 헤더로 다음 쪽이 있는지 본다(F17 B1·N6). 쪽 길이로 판정하지 않는다.
 
     - link가 없거나 비었으면 끝이다.
-    - rel 값을 하나도 읽을 수 없으면 invalid_response다.
-    - rel="next"의 URL은 따라가지 않는다. 그 쿼리 page가 정확히 page+1이 아니면(없음·커서 방식 등) invalid_response다.
-      경로(예: /repositories/{id}/issues)는 보지 않는다. 다음 쪽은 부르는 쪽이 같은 경로에 page=N+1로 요청한다."""
+    - 항목이 하나도 없거나, rel 값을 읽을 수 없는 항목이 하나라도 있으면 invalid_response다(따옴표 없는 rel=next도 읽는다).
+    - rel="next"의 URL은 따라가지 않는다. 그 쿼리 page가 정확히 page+1이 아니면(없음·ASCII 숫자 아님·커서 방식 등)
+      invalid_response다. 경로(예: /repositories/{id}/issues)는 보지 않는다. 다음 쪽은 부르는 쪽이 같은 경로에 page=N+1로 요청한다."""
     if link is None or not link.strip():
         return False
-    rels_seen = False
+    entries = 0
     following: list[str] = []
     for match in _LINK_ENTRY.finditer(link):
+        entries += 1
         url, params = match.group(1), match.group(2)
-        rels = [(quoted if quoted is not None else bare) for quoted, bare in _LINK_REL.findall(params)]
-        tokens = {token.lower() for value in rels for token in (value or "").split()}
-        if tokens:
-            rels_seen = True
+        # findall은 잡지 않은 쪽 묶음을 None이 아니라 빈 문자열로 돌려주므로 둘 중 값이 있는 쪽을 고른다.
+        rels = [quoted or bare for quoted, bare in _LINK_REL.findall(params)]
+        tokens = {token.lower() for value in rels for token in value.split()}
+        if not tokens:
+            raise GitHubError("invalid_response", 502)
         if "next" in tokens:
             following.append(url)
-    if not rels_seen:
+    if entries == 0:
         raise GitHubError("invalid_response", 502)
-    if not following:
-        return False
     for url in following:
         try:
             values = parse_qs(urlsplit(url.strip()).query).get("page")
         except ValueError:
             values = None
-        if not values or len(values) != 1 or not values[0].isdigit() or int(values[0]) != page + 1:
+        if not values or len(values) != 1 or not _PAGE_NUMBER.fullmatch(values[0]) or int(values[0]) != page + 1:
             raise GitHubError("invalid_response", 502)
-    return True
+    return bool(following)
 
 
 class Credential:
