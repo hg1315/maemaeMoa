@@ -127,11 +127,11 @@ async function advanceClock() {
   ({ identifier: clockScript } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source:
     `(()=>{const off=${clockMinutes * 60000};const R=Date;class S extends R{constructor(...a){a.length?super(...a):super(R.now()+off);}static now(){return R.now()+off;}}window.Date=S;})();` }));
 }
-async function openHome() {
+async function openHome(hash = '#/home') {
   await advanceClock();
   const origin = await cdp.eval('performance.timeOrigin');
-  await cdp.send('Page.navigate', { url: `${BASE}/?ts=${Date.now()}#/home` });
-  await until(async () => (await cdp.eval('performance.timeOrigin')) !== origin && (await cdp.eval(`document.readyState==='complete'`)), '홈 로드 실패');
+  await cdp.send('Page.navigate', { url: `${BASE}/?ts=${Date.now()}${hash}` });
+  await until(async () => (await cdp.eval('performance.timeOrigin')) !== origin && (await cdp.eval(`document.readyState==='complete'`)), `${hash} 로드 실패`);
   await until(() => cdp.eval(`!!document.querySelector('main') && [...document.querySelectorAll('h1,h2,h3')].some(h=>h.getBoundingClientRect().width>0)`), '홈 내용이 나오지 않음');
   await pause(1500);                // 업데이트 조회가 끝날 시간(계약: 오프라인·조회 실패면 띠 없음)
   await settle();
@@ -155,8 +155,10 @@ function updateState(text) {
     guideAnywhere: flat.includes(guide), guideInBanner: !!(box && (box.innerText || '').replace(/\s+/g, ' ').includes(guide)) };
 }
 const stateOf = (text) => cdp.eval(`(${updateState.toString()})(${JSON.stringify(text)}, ${JSON.stringify(GUIDE)})`);
+// 설정은 #/settings 주소로 연다. 앱(MaemaeMoaAndroid/1) 안에서는 웹 머리글(톱니)을 숨기고 네이티브 메뉴가 이 주소를 연다
+// (android MainActivity의 '웹 앱 설정' → openInternal("#/settings")). 1회차는 톱니를 눌러 앱 사용자 에이전트에서 오판했다.
 async function openSettings() {
-  await cdp.eval(`(()=>{const e=[...document.querySelectorAll('a,button')].find(b=>/설정/.test(b.getAttribute('aria-label')||b.title||b.textContent||'')&&b.getBoundingClientRect().width>0);if(!e)throw new Error('설정 단추 없음');e.click();return true})()`);
+  await openHome('#/settings');
   await until(() => cdp.eval(`/테마/.test(document.body.innerText)`), '설정 화면이 열리지 않음');
   await pause(800);
   await settle();
@@ -187,7 +189,7 @@ try {
   await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, eventsEnabled: true });
   const done = new Map();
   browser.on('Browser.downloadProgress', (p) => { if (p.state === 'completed') done.set(p.guid, true); });
-  for (const d of ['Page', 'Runtime', 'Log', 'Network']) await cdp.send(`${d}.enable`);
+  for (const d of ['Page', 'Runtime', 'Log', 'Network', 'Debugger']) await cdp.send(`${d}.enable`);
   await cdp.send('Network.setBypassServiceWorker', { bypass: true });
   await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
   cdp.on('Fetch.requestPaused', ({ requestId, request }) => {
@@ -199,11 +201,24 @@ try {
   });
   cdp.on('Runtime.exceptionThrown', (p) => report.console.push(`예외: ${p.exceptionDetails?.exception?.description?.slice(0, 160) || p.exceptionDetails?.text}`));
   cdp.on('Runtime.consoleAPICalled', (p) => ['error', 'assert'].includes(p.type) && report.console.push(`console.${p.type}: ${String(p.args?.[0]?.value ?? '').slice(0, 160)}`));
-  cdp.on('Log.entryAdded', ({ entry }) => {
+  report.foreign_console = [];
+  cdp.on('Log.entryAdded', async ({ entry }) => {
     if (entry.level !== 'error') return;
     if (/icon from the Manifest/i.test(entry.text)) return;
     if (expectedFailures > 0 && /\/api\/app\/android/.test(`${entry.text} ${entry.url || ''}`)) { expectedFailures--; report.notes.push('막은 조회의 콘솔 오류(예상)'); return; }
-    report.console.push(`로그(${entry.source}): ${entry.text.slice(0, 160)} ${entry.url || ''}`);
+    const frame = entry.stackTrace?.callFrames?.[0];
+    const url = entry.url || frame?.url || '';
+    // 앱 출처의 파일이 아닌 스크립트(브라우저가 넣은 스크립트 등, URL 없음)의 오류는 앱 오류로 세지 않고, 출처를 가리게 원문 앞부분을 남긴다
+    // (check_calendar_swipe.mjs와 같은 처리). 2회차에 CSP unsafe-eval 기록 21건이 이렇게 나왔다.
+    if (!url.startsWith(BASE)) {
+      let head = '';
+      if (frame?.scriptId) head = await cdp.send('Debugger.getScriptSource', { scriptId: frame.scriptId }).then((s) => s.scriptSource.slice(0, 160)).catch(() => '');
+      const key = `${entry.source}|${frame?.scriptId}|${frame?.lineNumber}`;
+      const seen = report.foreign_console.find((x) => x.key === key);
+      if (seen) seen.count++; else report.foreign_console.push({ key, text: entry.text.slice(0, 120), url, line: frame?.lineNumber, source_head: head, count: 1 });
+      return;
+    }
+    report.console.push(`로그(${entry.source}): ${entry.text.slice(0, 160)} ${url}`);
   });
 
   await as(UA.browser);
@@ -249,16 +264,22 @@ try {
     await as(UA.tokenOnly('0.11.0')); await openHome();
     await until(async () => (await stateOf(banner('0.12.0'))).bannerVisible, '해석 확정: 앱 판별은 MaemaeMoaApp/ 토큰만 — 띠가 보이지 않음');
   });
-  await check('조회 실패(업데이트 조회를 끊음): 띠 없음, 홈은 그대로', async () => {
+  await check('조회 실패(업데이트 조회를 끊음): 띠 없음, 홈은 그대로(띠 없는 정상 홈과 같은 글자)', async () => {
+    // 기준: 같은 판 앱(띠가 없는 정상 조회)의 홈 글자. 1회차는 다른 절(288행)의 빈 화면 문구를 그대로 찾아 오판했다.
+    const mainText = () => cdp.eval(`(([...document.querySelectorAll('main')].find(m=>m.getBoundingClientRect().width>0)||document.body).innerText||'').replace(/\\s+/g,' ').trim()`);
+    await as(UA.app('0.12.0')); await openHome();
+    const normal = await mainText();
     block = '/api/app/android'; expectedFailures = 2;
     const consoleBefore = report.console.length;
-    try { await as(UA.app('0.11.0')); await openHome(); await noBanner('조회 실패'); }
+    let blocked;
+    try { await as(UA.app('0.11.0')); await openHome(); await noBanner('조회 실패'); blocked = await mainText(); }
     finally {
       block = null; expectedFailures = 0;
       // 일부러 끊은 조회 동안의 콘솔은 실패로 세지 않고 참고로만 남긴다(계약은 그때 화면이 그대로인지만 정한다).
       report.notes.push(...report.console.splice(consoleBefore).map((m) => `조회 실패 중 콘솔(참고): ${m}`));
     }
-    assert(await cdp.eval(`/최근 거래|거래 기록/.test(document.body.innerText)`), '홈 내용이 사라짐');
+    assert(normal.length > 0, '시험 전제: 정상 홈 글자');
+    assert.equal(blocked, normal, '조회가 실패해도 홈 화면은 정상 때와 같아야 한다');
   });
 
   for (const width of [390, 360]) {
