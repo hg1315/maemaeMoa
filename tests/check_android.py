@@ -87,6 +87,9 @@ SOURCE_CHECKS = [
 ]
 
 
+PRIVATE_ADDRESS = re.compile(r"\b(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?::\d+)?")
+
+
 def run(cmd):
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
@@ -228,7 +231,9 @@ def check_sources(src):
                 if stripped.startswith(("//", "*", "/*", "<!--")) and should is not True:
                     continue   # 주석은 코드가 아니다(설명에 금지 낱말이 나와도 결함이 아니다)
                 if re.search(pattern, line, re.IGNORECASE if group == "의존성" else 0):
-                    hits.append(f"{path.relative_to(src).as_posix()}:{number}: {line.strip()[:120]}")
+                    # 출력에는 사설 주소를 가린다(시험 파일에 실제 기본 서버 주소가 있을 수 있다, 0.14.0 점검에서 확인).
+                    shown = PRIVATE_ADDRESS.sub("<사설 주소>", line.strip())[:120]
+                    hits.append(f"{path.relative_to(src).as_posix()}:{number}: {shown}")
         if should is True and not hits:
             verdict = "결함 후보(있어야 하는데 없음)"
         elif should is False and hits:
