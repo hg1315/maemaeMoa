@@ -145,7 +145,9 @@ export function githubCard(initialIssue, { onBusyChange } = {}) {
       return;
     }
     // 단추가 잠겨 있으면(요청 중) 카드 제목에 잠시 두고, 끝난 뒤 다시 그릴 때 그 단추로 돌려준다.
-    const fallback = el.querySelector('.gh-link') || el.querySelector('h2');
+    // 잠긴 동안 GitHub 링크에 두면 다음 그리기가 링크를 새 목표로 읽어 단추로 돌아오지 못한다.
+    // 단추가 아예 없어졌으면(요청 중 아님) GitHub 링크, 없으면 카드 제목에 둔다.
+    const fallback = busy ? el.querySelector('h2') : el.querySelector('.gh-link') || el.querySelector('h2');
     if (fallback) fallback.focus({ preventScroll: true });
     if (!busy) focusWish = null;
   }
