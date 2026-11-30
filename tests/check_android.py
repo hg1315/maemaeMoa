@@ -67,6 +67,23 @@ SOURCE_CHECKS = [
     ("알림", r"setContentText|setContentTitle|setTicker", "알림 글자(금액·종목 없음 확인)", None),
     ("알림", r"VISIBILITY_(PRIVATE|SECRET|PUBLIC)", "잠금 화면 공개 범위", None),
     ("의존성", r"firebase|com\.google\.android\.gms|crashlytics|analytics|admob|compose", "금지된 SDK·Compose", False),
+    # F20 캡처 분류하기(계약 F20 '원칙'·'폰 안 maemaemoa 폴더'·'구현 확정', main 975d47d)
+    ("F20", r"maemaemoa://classify|\"maemaemoa\"", "앱 전용 주소 maemaemoa://classify를 본 화면 WebView가 가로챔", True),
+    ("F20", r"android:scheme=\"maemaemoa\"", "매니페스트가 앱 전용 주소를 받음(받지 않아야 함)", False),
+    ("F20", r"createTrashRequest", "삭제는 휴지통 요청(Android 11 이상에서만)", True),
+    ("F20", r"createWriteRequest", "이동 전 쓰기 허가 요청", True),
+    ("F20", r"\.nomedia", "Documents/maemaemoa/.nomedia", True),
+    ("F20", r"Documents/maemaemoa|DIRECTORY_DOCUMENTS", "폴더 위치(Documents/maemaemoa/<폴더>)", True),
+    ("F20", r"Pictures/maemaemoa|DIRECTORY_PICTURES", "보관함 '갤러리에 사본 저장' 위치(Pictures/maemaemoa)", True),
+    ("F20", r"SHA-256", "이동: 사본 SHA-256이 같을 때만 원본 지움", True),
+    ("F20", r"VERSION_CODES\.(P|Q|R)\b|SDK_INT\s*(<|<=|>=|>)\s*(28|29|30)", "Android 판 분기(9 이하 폴더 숨김·10 사본만·11 이상 휴지통·이동)", None),
+    ("F20", r"ACTION_SEND_MULTIPLE", "공유 받기(여러 장)", True),
+    ("F20", r"\b50\b", "50장 묶음·공유 50장 제한", None),
+    ("F20", r"\"(trade|holdings|profit|other)\"", "올리기 유형 kind(trade·holdings·profit·other)", True),
+    ("F20", r"(addFormDataPart|FormBody|multipart|metadata)[^\n]*(folder|폴더|maemaemoa)", "폴더 정보를 서버로 보냄(보내지 않아야 함)", False),
+    ("F20", r"\"/api/[A-Za-z0-9/_{}-]+", "서버 경로(새 경로가 없어야 함: 기존 경로만인지 눈으로)", None),
+    ("F20", r"MANAGE_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|ACCESS_MEDIA_LOCATION", "새 저장소 권한(더하지 않아야 함)", False),
+    ("F20", r"Robolectric|@RunWith", "안드로이드 단위 시험(Robolectric)", True),
 ]
 
 
@@ -130,6 +147,19 @@ def check_apk(apk):
     if apksigner:
         _, certs = run([str(apksigner), "verify", "--print-certs", str(apk)])
         print("  서명:", " | ".join(line.strip() for line in certs.splitlines() if "DN:" in line or "Verified" in line)[:300])
+    # F20: 매니페스트는 maemaemoa 주소를 받지 않고(구현 확정), 사진 공유 대상(한 장·여러 장)으로 등록한다('폰 안 maemaemoa 폴더').
+    schemes = sorted(set(re.findall(r'android:scheme\([^)]*\)="([^"]+)"', tree)))
+    print("  intent-filter scheme:", schemes or "없음")
+    if "maemaemoa" in schemes:
+        print("  결함 후보: 매니페스트가 maemaemoa 주소를 받음(계약 F20 구현 확정: 받지 않는다)")
+    actions = set(re.findall(r'android:name\(0x01010003\)="(android\.intent\.action\.SEND(?:_MULTIPLE)?)"', tree))
+    mimes = set(re.findall(r'android:mimeType\([^)]*\)="([^"]+)"', tree))
+    print("  공유 받기 action:", sorted(actions) or "없음", "/ mimeType:", sorted(mimes) or "없음")
+    for need in ("android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"):
+        if need not in actions:
+            print(f"  결함 후보: 공유 대상 {need.rsplit('.', 1)[-1]} 없음(계약 F20 '캡처 후 바로 정리하기')")
+    if mimes and not any(m.startswith("image/") for m in mimes):
+        print("  결함 후보: 공유 받기 mimeType에 image/*가 없음")
     with open(apk, "rb") as handle:
         blob = handle.read()
     for label, pattern in (("사설 주소 하드코딩", rb"192\.168\.\d+\.\d+"), ("토큰 같은 긴 문자열", rb"Bearer [A-Za-z0-9_-]{30,}")):
@@ -137,6 +167,51 @@ def check_apk(apk):
             # 값은 출력하지 않는다. 사설 주소는 Git 밖 설정으로 주입한 기본 서버 주소(DEFAULT_SERVER_URL)일 수 있다.
             note = "(기본 서버 주소를 주입한 빌드면 예상된 것, 승인 설정과의 일치는 따로 본다)" if "사설" in label else ""
             print(f"  확인 필요: APK 안에 {label}{note}")
+
+
+def apk_facts(apk):
+    """판·권한·서명 인증서 SHA-256·크기·SHA-256(비교용). 값은 출력하지 않고 돌려준다(인증서 해시는 공개 정보라 출력해도 된다)."""
+    import hashlib
+    aapt2 = tool("aapt2.exe") or tool("aapt2")
+    _, badging = run([str(aapt2), "dump", "badging", str(apk)]) if aapt2 else (0, "")
+    package = re.search(r"versionCode='(\d+)' versionName='([^']+)'", badging)
+    _, tree = run([str(aapt2), "dump", "xmltree", "--file", "AndroidManifest.xml", str(apk)]) if aapt2 else (0, "")
+    permissions = set(re.findall(r'android:name\(0x01010003\)="(android\.permission\.[A-Z_]+|com\.google[^"]+)"', tree))
+    apksigner = tool("apksigner.bat") or tool("apksigner")
+    cert = ""
+    if apksigner:
+        _, certs = run([str(apksigner), "verify", "--print-certs", str(apk)])
+        found = re.search(r"certificate SHA-256 digest: ([0-9a-f]{64})", certs)
+        cert = found.group(1) if found else ""
+    data = apk.read_bytes()
+    return {"code": package.group(1) if package else None, "name": package.group(2) if package else None,
+            "permissions": permissions, "cert": cert, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def check_release(apk, expect_name, expect_code, baseline, latest):
+    """F20 릴리스 독립 점검(계약 F20 '시험·버전': APK 0.14.0 versionCode 5, '구현 확정': 새 권한 없음, F18 latest.json)."""
+    import json
+    print("\n## 릴리스 대조")
+    facts = apk_facts(apk)
+    if expect_name or expect_code:
+        ok = (not expect_name or facts["name"] == expect_name) and (not expect_code or facts["code"] == str(expect_code))
+        print(f"  판: {facts['name']} / versionCode {facts['code']} → {'맞음' if ok else '결함 후보: 기대 ' + str(expect_name) + '/' + str(expect_code)}")
+    if baseline:
+        base = apk_facts(baseline)
+        added, removed = sorted(facts["permissions"] - base["permissions"]), sorted(base["permissions"] - facts["permissions"])
+        print(f"  기준 APK {base['name']}/{base['code']} 대비 권한 더함: {added or '없음'} / 뺌: {removed or '없음'}")
+        if added:
+            print("  결함 후보: 새 권한(계약 F20 구현 확정: 새 권한은 더하지 않는다)")
+        same = facts["cert"] and facts["cert"] == base["cert"]
+        print(f"  서명 인증서 SHA-256: {facts['cert'] or '읽지 못함'} / 기준과 {'같음' if same else '다름 또는 확인 못 함(덮어 설치 불가 위험)'}")
+        if base["code"] and facts["code"] and int(facts["code"]) <= int(base["code"]):
+            print("  결함 후보: versionCode가 기준보다 크지 않음(덮어 설치 불가)")
+    if latest:
+        meta = json.loads(latest.read_text(encoding="utf-8-sig"))
+        rows = [("version_name", facts["name"]), ("version_code", int(facts["code"]) if facts["code"] else None),
+                ("size", facts["size"]), ("sha256", facts["sha256"]), ("file", apk.name)]
+        for key, actual in rows:
+            print(f"  latest.json {key}: {'같음' if meta.get(key) == actual else '다름(결함 후보)'}")
 
 
 def check_sources(src):
@@ -182,12 +257,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--src", type=Path, default=REPO / "android")
     parser.add_argument("--apk", type=Path)
+    # 릴리스 대조(선택): 기대 판·versionCode, 덮어 설치할 기준 APK(권한·서명 비교), F18 latest.json(크기·SHA-256·판·파일 이름 비교)
+    parser.add_argument("--expect-version")
+    parser.add_argument("--expect-code", type=int)
+    parser.add_argument("--baseline-apk", type=Path)
+    parser.add_argument("--latest", type=Path)
     args = parser.parse_args()
     if not args.src.exists():
         sys.exit(f"{args.src}가 없다(android/가 아직 병합되지 않음).")
     apk = args.apk or next(iter(sorted(args.src.glob("app/build/outputs/apk/debug/*.apk"))), None)
     if apk:
         check_apk(apk)
+        if args.expect_version or args.expect_code or args.baseline_apk or args.latest:
+            check_release(apk, args.expect_version, args.expect_code, args.baseline_apk, args.latest)
     else:
         print("APK가 없다: gradlew :app:assembleDebug 뒤에 다시 돌리거나 --apk로 준다(빌드는 메모리를 보고 Lead와 맞춘다).")
     check_sources(args.src)
