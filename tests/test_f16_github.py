@@ -485,6 +485,16 @@ class DisabledTests(F16Case):
         self.assertEqual(self.github.calls, [], "꺼져 있으면 GitHub에 아무 요청도 하지 않는다")
         self.assertEqual(self.get_json(f"/api/issues/{issue['id']}")["title"], "꺼진 상태의 제보")
 
+    def test_only_the_value_1_enables(self):
+        """계약: MOA_GITHUB_ENABLED=1일 때만 활성화한다. 다른 값은 꺼진 것이다."""
+        for value in ("0", "true", "yes", "on", "TRUE"):
+            with self.subTest(value):
+                self.github.calls.clear()
+                self.restart(MOA_GITHUB_ENABLED=value, MOA_GITHUB_REPOSITORY=REPO_NAME)
+                body = self.integration()
+                self.assertEqual((body["enabled"], body["available"], body["reason"]), (False, False, "disabled"), value)
+                self.assertEqual(self.github.calls, [], f"{value!r}로 GitHub에 요청했습니다")
+
 
 class ConfigTests(F16Case):
     def test_ready_public_repository(self):
@@ -566,6 +576,19 @@ class GitCredentialTests(F16Case):
                 self.assertFalse(body["available"], label)
                 self.assertIn(body["reason"], ("unconfigured", "authentication"), label)
                 self.assertEqual([c for c in self.github.calls if c["headers"].get("authorization")], [], label)
+
+    def test_only_the_value_1_turns_on_git_credentials(self):
+        """계약: MOA_GITHUB_USE_GIT_CREDENTIALS=1로 명시 활성화했을 때만 Git 자격 증명을 읽는다."""
+        self.credential_value = self.token
+        for value in ("0", "true", "yes"):
+            with self.subTest(value):
+                self.credential_calls = 0
+                self.github.calls.clear()
+                self.restart(MOA_GITHUB_USE_GIT_CREDENTIALS=value)
+                body = self.integration()
+                self.assertFalse(body["available"], value)
+                self.assertEqual(self.credential_calls, 0, f"{value!r}로 Git 자격 증명을 읽었습니다")
+                self.assertEqual([c for c in self.github.calls if c["headers"].get("authorization")], [], value)
 
     def test_environment_token_wins(self):
         self.credential_value = "ghp_" + secrets.token_urlsafe(27)    # 다른 가짜 값
