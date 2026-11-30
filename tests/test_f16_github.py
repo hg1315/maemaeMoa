@@ -11,6 +11,18 @@
   기대값은 이 경계와 무관하게 계약에서만 정했다.
 - 저장소 이름·토큰·계정·제보는 모두 지어낸 값이다. 토큰은 실행마다 무작위로 만들고, 응답·DB·백업·로그 어디에도 나오지 않는지 본다.
 - F16이 아직 없으면(GET /api/integrations/github 경로 없음) 모두 건너뛴다.
+
+계약이 정하지 않아 시험이 가정한 것(총괄 판정 전까지):
+- F16-A2: 설정 환경 변수는 앱을 만들 때 읽으므로 설정을 바꾸는 시험은 같은 데이터 폴더로 앱을 다시 만든다.
+- F16-A3: 자격 증명이 없을 때의 reason은 unconfigured 또는 authentication(둘 다 받는다).
+- F16-A4: needs_sync는 로컬 종류·상태가 마지막 반영과 다를 때 참.
+- F16-A5: 처음 등록하기 전에 원격에 같은 표지가 이미 있으면 새로 만들지 않는다(연결 200 또는 409 둘 다 받는다).
+- F16-A6: 재시작은 같은 데이터 폴더로 새 앱을 만드는 것으로 흉내 낸다(실제 프로세스 종료는 미확인).
+- F16-A8: sync 기본 출력 `.team/issues/`의 "저장소"는 도구 파일이 놓인 저장소다. 저장소 안 다른 경로 거절의 종료 코드는 0이 아님만 본다.
+- F16-A9: "기존 스키마 3 DB"는 F16 전 main(d275b86)이 공개 API로 만든 DB다.
+- F16-A10: 보내기 전에 거부된 생성(연결 거부)은 만들어지지 않았으므로 failed이고, 사용자가 다시 등록할 수 있다.
+- F16-A11: GitHub 401/403/404/410/422/429 → authentication/permission/not_found/gone/validation/rate_limit(이름 그대로).
+- 안전 조회 상한의 값은 계약에 없어 상한 자체는 시험하지 않는다. 쓰기 간격(github_write_interval)은 계약 밖이라 0으로 둔다.
 """
 
 import hashlib
@@ -21,7 +33,6 @@ import os
 import re
 import secrets
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -51,7 +62,11 @@ PREVIEW_KEYS = {"repository", "visibility", "title", "body", "preview_hash", "de
 INTEGRATION_KEYS = {"enabled", "available", "repository", "visibility", "reason"}
 STATES = ("unpublished", "sending", "published", "failed", "unknown")
 REASONS = ("ready", "disabled", "unconfigured", "authentication", "permission", "rate_limit", "unreachable", "issues_disabled")
-REMOTE_REASONS = (None, "completed", "not_planned", "reopened")
+REMOTE_REASONS = (None, "completed", "not_planned")          # 계약 7d0dcfc: 닫힌 이유는 completed|not_planned|null
+ERROR_CODES = (None, "disabled", "unconfigured", "authentication", "permission", "rate_limit", "not_found", "gone", "validation",
+               "unreachable", "timeout", "issues_disabled", "repository_changed", "unknown", "invalid_response", "upstream")
+# GitHub 응답 → 오류 코드. 이름이 뜻을 그대로 말하는 것만 정확히 본다(F16-A11).
+HTTP_ERROR_CODE = {401: "authentication", 403: "permission", 404: "not_found", 410: "gone", 422: "validation", 429: "rate_limit"}
 HANGUL = re.compile("[가-힣]")
 TOOL = REPO_ROOT / "tools" / "issues.py"
 LEGACY_COMMIT = "d275b86"   # F16 계약만 들어오고 구현은 없는 main(스키마 3). 이 릴리스가 만든 DB가 "기존 DB"다(F16-A9)
@@ -372,7 +387,7 @@ class F16Case(IssueCase):
         self.assertIsInstance(body["title"], str)
         self.assertIsInstance(body["summary"], str)
         self.assertIs(type(body["needs_sync"]), bool)
-        self.assertTrue(body["error_code"] is None or isinstance(body["error_code"], str))
+        self.assertIn(body["error_code"], ERROR_CODES, "error_code는 계약의 값 가운데 하나(외부 응답 원문이 아님)")
         if body["synced_at"] is not None:
             parse_uploaded_at(body["synced_at"])
 
@@ -518,8 +533,43 @@ class MissingTokenTests(F16Case):
         self.assertFalse(body["available"])
         self.assertIn(body["reason"], ("unconfigured", "authentication"), "F16-A3: 자격 증명이 없을 때의 사유")
         self.assertEqual([c for c in self.github.calls if c["headers"].get("authorization")], [])
+        self.assertEqual(self.credential_calls, 0, "MOA_GITHUB_USE_GIT_CREDENTIALS=1 없이는 Git 자격 증명을 읽지 않는다")
         issue = self.new_issue(title="자격 증명 없음")
         self.assert_safe_error(self.preview(issue["id"], "제목", "요약"), 503, "자격 증명 없음")
+
+
+class GitCredentialTests(F16Case):
+    """계약: MOA_GITHUB_USE_GIT_CREDENTIALS=1로 명시 활성화한 로컬 Git Credential Manager에서도 읽는다. 환경 토큰이 우선."""
+
+    WITH_TOKEN = False
+    GITHUB_ENV = {"MOA_GITHUB_ENABLED": "1", "MOA_GITHUB_REPOSITORY": REPO_NAME, "MOA_GITHUB_USE_GIT_CREDENTIALS": "1"}
+
+    def test_explicit_git_credentials_are_used(self):
+        self.credential_value = self.token
+        self.restart()
+        self.assertEqual(self.integration()["reason"], "ready")
+        self.assertGreaterEqual(self.credential_calls, 1)
+        self.assertTrue(self.github.calls)
+        for call in self.github.calls:
+            self.assertIn(call["headers"].get("authorization"), (f"Bearer {self.token}", f"token {self.token}"))
+
+    def test_missing_or_broken_git_credentials_mean_no_credentials(self):
+        for label, value in (("없음", None), ("빈 값", ""), ("도구 실패", RuntimeError("가짜 실패"))):
+            with self.subTest(label):
+                self.credential_value = value
+                self.github.calls.clear()
+                self.restart()
+                body = self.integration()
+                self.assertFalse(body["available"], label)
+                self.assertIn(body["reason"], ("unconfigured", "authentication"), label)
+                self.assertEqual([c for c in self.github.calls if c["headers"].get("authorization")], [], label)
+
+    def test_environment_token_wins(self):
+        self.credential_value = "ghp_" + secrets.token_urlsafe(27)    # 다른 가짜 값
+        self.restart(MOA_GITHUB_TOKEN=self.token)
+        self.assertEqual(self.integration()["reason"], "ready")
+        for call in self.github.calls:
+            self.assertNotIn(self.credential_value, call["headers"].get("authorization", ""), "환경 토큰이 우선")
 
 
 class PrivateRepositoryTests(F16Case):
@@ -758,7 +808,9 @@ class UnknownAndDuplicateTests(F16Case):
         self.github.fault("POST", rf"/repos/{REPO_NAME}/issues", "timeout_after")
         response = self.publish(issue["id"], "제목", "요약", self.preview_hash(issue["id"]))
         self.assert_safe_error(response, 504, "생성 뒤 응답 유실")
-        self.assertEqual(self.status(issue["id"])["state"], "unknown")
+        lost = self.status(issue["id"])
+        self.assertEqual(lost["state"], "unknown")
+        self.assertIn(lost["error_code"], ("timeout", "unknown"))
         self.assert_safe_error(self.publish(issue["id"], "제목", "요약", self.preview_hash(issue["id"])), 409, "미확인 상태에서 다시 등록")
         self.assertEqual(len(self.github.creates()), 1, "같은 생성을 맹목적으로 다시 POST하지 않는다")
         recovered = self.refresh(issue["id"])
@@ -822,7 +874,8 @@ class UnknownAndDuplicateTests(F16Case):
         self.github.fault("POST", rf"/repos/{REPO_NAME}/issues", "refused")
         response = self.publish(issue["id"], "제목", "요약", self.preview_hash(issue["id"]))
         self.assert_safe_error(response, (502, 503), "보내기 전 거부")
-        self.assertEqual(self.status(issue["id"])["state"], "failed")
+        refused = self.status(issue["id"])
+        self.assertEqual((refused["state"], refused["error_code"]), ("failed", "unreachable"))
         self.assertEqual(self.github.remote(1), None, "시험 전제: 원격에 아무것도 없음")
         retry = self.publish(issue["id"], "제목", "요약", self.preview_hash(issue["id"]))
         self.assertEqual(retry.status_code, OK, f"실패 뒤 사용자가 다시 등록할 수 있다: {retry.text[:200]}")
@@ -849,7 +902,7 @@ class UnknownAndDuplicateTests(F16Case):
             self.assertTrue(entered.wait(20), "시험 전제: 첫 등록이 GitHub 요청까지 가야 함")
             second = self.publish(issue["id"], "제목", "요약", hashed, client=self.fresh())
             self.assert_safe_error(second, 409, "전송 중 두 번째 등록")
-            self.assertEqual(self.status(issue["id"])["state"], "sending")
+            self.assertEqual(self.status(issue["id"])["state"], "sending", "거절된 요청이 진행 중인 전송의 상태를 덮지 않는다")
         finally:
             release.set()
             worker.join(30)
@@ -918,8 +971,7 @@ class ErrorTests(F16Case):
                 self.assertEqual(len(self.github.creates()) - before, 1, "무한 재시도하지 않는다")
                 state = self.status(issue["id"])
                 self.assertIn(state["state"], ("failed", "unpublished"))
-                self.assertIsNotNone(state["error_code"])
-                self.assertNotIn("internal", state["error_code"])
+                self.assertEqual(state["error_code"], HTTP_ERROR_CODE[code], f"GitHub {code}의 안전한 오류 코드")
 
     def test_vanished_remote_issue_is_not_replaced(self):
         issue = self.new_issue(title="원격 삭제")
@@ -931,7 +983,7 @@ class ErrorTests(F16Case):
         self.assertEqual(len(self.github.creates()), 1, "알려진 번호가 사라져도 새 이슈를 만들지 않는다")
         after = self.status(issue["id"])
         self.assertEqual(after["number"], state["number"], "번호를 보존한다")
-        self.assertIsNotNone(after["error_code"])
+        self.assertEqual(after["error_code"], "gone", "삭제된 원격 이슈(410)")
 
     def test_cross_origin_redirect_does_not_carry_the_token(self):
         issue = self.new_issue(title="redirect")
@@ -995,6 +1047,7 @@ class RepositoryChangeTests(F16Case):
         before = len(self.github.writes())
         self.patch_issue_ok(issue["id"], {"status": "done"})
         self.assert_safe_error(self.sync(issue["id"]), 409, "저장소가 바뀐 뒤 반영")
+        self.assertEqual(self.status(issue["id"])["error_code"], "repository_changed")
         preview = self.preview(issue["id"], "제목", "요약")
         if preview.status_code == OK:
             self.assert_safe_error(self.publish(issue["id"], "제목", "요약", preview.json()["preview_hash"]), 409, "저장소가 바뀐 뒤 등록")
