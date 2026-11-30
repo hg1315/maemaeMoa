@@ -29,8 +29,10 @@ const REASON_TEXT = {
   issues_disabled: '대상 저장소의 Issues가 꺼져 있습니다.',
 };
 
-// 상태 객체의 error_code. 계약이 값을 나열하지 않아 아는 것만 풀고, 나머지는 일반 문구로 보인다.
+// 상태 객체의 error_code(계약 F16의 15개 값). 외부 응답 원문이 아니므로 그대로 풀어 보인다. 모르는 값은 일반 문구.
 const ERROR_TEXT = {
+  disabled: '이 서버에서 GitHub 연동이 꺼져 있어 보내지 않았습니다.',
+  unconfigured: 'GitHub 저장소나 자격 증명이 설정되지 않아 보내지 않았습니다.',
   authentication: 'GitHub 인증에 실패했습니다.',
   permission: '대상 저장소에 쓸 권한이 없습니다.',
   rate_limit: 'GitHub 요청 한도에 걸렸습니다. 잠시 뒤 다시 시도해 주세요.',
@@ -41,6 +43,9 @@ const ERROR_TEXT = {
   timeout: 'GitHub 응답이 늦어 결과를 확인하지 못했습니다.',
   issues_disabled: '대상 저장소의 Issues가 꺼져 있습니다.',
   repository_changed: '서버에 설정된 저장소가 이 제보를 연결한 저장소와 다릅니다.',
+  unknown: '응답을 받지 못해 결과를 모릅니다.',
+  invalid_response: 'GitHub 응답을 읽지 못했습니다.',
+  upstream: 'GitHub 쪽에서 요청을 처리하지 못했습니다.',
 };
 
 function errorText(code) {
