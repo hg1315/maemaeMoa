@@ -1,4 +1,4 @@
-"""GitHub Issues 연동(계약 F16): 사용자가 따로 쓰고 미리 확인한 공개 제목·기술 요약만 고정 저장소에 올린다.
+"""GitHub Issues 연동(계약 F16·F17): 사용자가 따로 쓰고 미리 확인한 공개 제목·기술 요약만 고정 저장소에 올린다.
 
 보내는 것과 보내지 않는 것
 - 보내는 것: 공개 제목, 공개 요약 + 제보 당시 앱 버전·커밋 한 줄, 종류 라벨(bug|enhancement),
@@ -7,20 +7,27 @@
 - 출처는 https://api.github.com 고정, 대상은 서버 설정 MOA_GITHUB_REPOSITORY 하나다. redirect는 따라가지 않는다
   (다른 출처로 토큰이 가지 않게).
 
-자격 증명
-- MOA_GITHUB_TOKEN이 우선이다. 없을 때 MOA_GITHUB_USE_GIT_CREDENTIALS=1이면 `git credential fill`을 비대화형·시간 제한으로
-  부른다(GCM_INTERACTIVE=never, GIT_TERMINAL_PROMPT=0, 로그인 창 없음).
-- 토큰·인증 헤더·도구 출력·GitHub 오류 본문은 응답·DB·백업·로그에 쓰지 않는다. 오류는 정해진 코드와 한국어 문장만 낸다.
+자격 증명(create_app 때 한 번 정한다, app/github_app.py `choose`)
+- 앱(F17): MOA_GITHUB_APP_CLIENT_ID + MOA_GITHUB_APP_PRIVATE_KEY_FILE. 앱 개인 키로 설치 토큰을 받는다. 다른 방식과 함께
+  설정하거나 하나만 있으면 설정 오류(authentication 503, 외부 요청 0)다.
+- 앱 설정이 없으면 F16 그대로: MOA_GITHUB_TOKEN이 우선이고, 없을 때 MOA_GITHUB_USE_GIT_CREDENTIALS=1이면
+  `git credential fill`을 비대화형·시간 제한으로 부른다(GCM_INTERACTIVE=never, GIT_TERMINAL_PROMPT=0, 로그인 창 없음).
+- 실행 중 다른 방식으로 자동 전환하지 않는다. 자격 증명(앱은 설치 토큰·봇 id·유효 시각 묶음)은 전송 권한을 잡기 전에 얻고,
+  GitHub 요청 잠금 안에서는 발급하지 않는다(잠금은 재진입하지 않는다).
+- 토큰·인증 헤더·도구 출력·GitHub 오류 본문(앱은 키·JWT·설치 id·봇 id·키 경로도)은 응답·DB·백업·로그에 쓰지 않는다.
+  오류는 정해진 코드와 한국어 문장만 낸다.
 
 중복 방지(계약 "중복·오류·재시작")
 - 짧은 쓰기 트랜잭션에서 한 건의 전송 권한(state = sending, attempt)을 잡은 뒤 네트워크를 쓴다. 다른 요청은 409로
   거절하고, 진행 중인 행을 건드리지 않는다. 네트워크를 기다리는 동안 DB 잠금을 잡지 않는다.
 - 만들기 전에 closed 포함 전체 이슈를 쪽마다 읽어 표지를 찾는다(PR 제외, 안전 상한 10쪽). 끝까지 확인하지 못하면 만들지 않는다.
-  표지는 인증된 게시 계정(GET /user의 id)이 쓴 이슈만 믿는다. 같은 표지가 다른 작성자에게만 있으면 연결·덮어쓰기·
-  새 생성을 모두 멈춘다(계약 67946ad). 계정 id는 지역 값으로만 쓰고 저장·응답·로그에 넣지 않는다.
-  그래서 지원하는 자격 증명은 이 계정을 확인할 수 있는 사용자 토큰 또는 GCM이다(GitHub App 설치 토큰은 범위 밖).
+  목록의 끝은 응답 link 헤더에 rel="next"가 없을 때다(쪽 길이로 판정하지 않는다, F17 B1). 다음 쪽은 page=N+1로 직접
+  요청하고 next URL은 따라가지 않되, 그 URL의 page가 N+1이 아니거나 rel을 읽을 수 없으면 invalid_response로 멈춘다.
+  표지는 게시 계정(사용자 토큰·GCM은 GET /user의 id, 앱은 봇 id)이 쓴 이슈만 믿는다. 같은 표지가 다른 작성자에게만
+  있으면 연결·덮어쓰기·새 생성을 모두 멈춘다(계약 67946ad). 계정 id는 지역 값으로만 쓰고 저장·응답·로그에 넣지 않는다.
 - 결과를 모르는 생성(보낸 뒤 시간 초과·끊김·5xx·이해 못 한 응답)은 unknown으로 두고 다시 POST하지 않는다.
-  받은 번호는 상태·라벨 반영보다 먼저 저장한다. 알려진 번호는 같은 번호로만 PATCH하고, 사라져도 새로 만들지 않는다.
+  받은 번호는 상태·라벨 반영보다 먼저 저장한다. 생성 응답에 종류 라벨이 없으면 라벨 추가를 한 번 보낸 뒤에 반영 완료로
+  기록한다(F17 F3). 알려진 번호는 같은 번호로만 PATCH하고, 사라져도 새로 만들지 않는다.
 
 GitHub 쪽 규칙(공식 문서 "REST API endpoints for issues", "Best practices for using the REST API",
 "Rate limits for the REST API", "API Versions")
@@ -45,7 +52,9 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI, Request
 from starlette.concurrency import run_in_threadpool
@@ -87,8 +96,11 @@ MARKER_PREFIX = "<!-- maemaemoa:"
 # transport(method, url, headers, body, timeout) -> (status, headers, body). 한 번 = HTTP 교환 한 번, redirect를 따르지 않는다.
 # 보내기 전 실패는 ConnectionRefusedError, 보낸 뒤 시간 초과는 TimeoutError, 그 밖의 예외는 보낸 뒤 끊김으로 본다.
 Transport = Callable[[str, str, dict[str, str], "bytes | None", float], tuple[int, Mapping[str, str], bytes]]
-# credentials() -> 토큰 또는 None. MOA_GITHUB_TOKEN이 없고 MOA_GITHUB_USE_GIT_CREDENTIALS=1일 때만 부른다.
+# credentials() -> 토큰 또는 None. 앱 설정이 없고 MOA_GITHUB_TOKEN도 없으며 MOA_GITHUB_USE_GIT_CREDENTIALS=1일 때만 부른다.
 Credentials = Callable[[], "str | None"]
+# clock() -> 유닉스 epoch 초(벽시계). 시험 경계(F17): 주입하면 JWT 시각·응답 Date 비교·묶음 남은 시간·실패 뒤 쉬기·한도 대기가
+# 모두 이 시계 하나를 본다. 주입하지 않으면 벽시계는 time.time, 남은 시간·쉬기는 time.monotonic이다.
+Clock = Callable[[], float]
 
 _OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 _REPO = re.compile(r"[A-Za-z0-9._-]{1,100}")
@@ -96,7 +108,7 @@ _REPO = re.compile(r"[A-Za-z0-9._-]{1,100}")
 MESSAGES = {
     "disabled": "GitHub 연동이 꺼져 있습니다. 서버 설정(MOA_GITHUB_ENABLED)을 확인해 주세요.",
     "unconfigured": "GitHub 저장소 설정(MOA_GITHUB_REPOSITORY)이 없거나 올바르지 않습니다.",
-    "authentication": "GitHub 자격 증명이 없거나 받아들여지지 않았습니다. 서버의 토큰 설정을 확인해 주세요.",
+    "authentication": "GitHub 자격 증명이 없거나 받아들여지지 않았습니다. 서버의 GitHub 앱 키·토큰 설정을 확인해 주세요.",
     "permission": "GitHub 저장소에 접근하거나 쓸 권한이 없습니다(저장소가 없을 수도 있습니다).",
     "rate_limit": "GitHub 요청 한도에 걸렸습니다. 잠시 뒤에 다시 시도해 주세요.",
     "not_found": "GitHub에서 이 이슈를 찾을 수 없습니다. 대신 새 이슈를 만들지 않았습니다.",
@@ -115,7 +127,7 @@ FOREIGN_MARKER_MESSAGE = (
     "같은 대응 표지를 가진, 다른 작성자의 GitHub 이슈가 있습니다. 연결·덮어쓰기·새 등록을 모두 멈췄습니다. 저장소에서 확인해 주세요."
 )
 UNSUPPORTED_CREDENTIAL_MESSAGE = (
-    "이 자격 증명으로는 게시 계정을 확인할 수 없습니다. 사용자 토큰이나 Git Credential Manager를 써 주세요."
+    "이 자격 증명으로는 게시 계정을 확인할 수 없습니다. GitHub 앱 설정이나 사용자 토큰을 써 주세요."
 )
 SENDING_MESSAGE = "이 제보는 지금 GitHub에 보내는 중입니다. 끝난 뒤에 다시 시도해 주세요."
 NOT_LINKED_MESSAGE = "아직 GitHub에 등록하지 않은 제보입니다. 먼저 등록해 주세요."
@@ -186,8 +198,8 @@ def _failure(status: int, subject: str) -> GitHubError:
     return GitHubError("invalid_response", 502, maybe_sent=True)
 
 
-def _rate_wait(status: int, headers: Mapping[str, str], data: Any) -> float | None:
-    """403·429가 한도 초과면 기다릴 초, 아니면 None(GitHub 문서 "Exceeding the rate limit")."""
+def _rate_wait(status: int, headers: Mapping[str, str], data: Any, now: float) -> float | None:
+    """403·429가 한도 초과면 기다릴 초, 아니면 None(GitHub 문서 "Exceeding the rate limit"). now는 epoch 초."""
     if status not in (403, 429):
         return None
     retry = headers.get("retry-after", "").strip()
@@ -195,7 +207,7 @@ def _rate_wait(status: int, headers: Mapping[str, str], data: Any) -> float | No
         return _clamp(int(retry))
     if headers.get("x-ratelimit-remaining", "").strip() == "0":
         reset = headers.get("x-ratelimit-reset", "").strip()
-        return _clamp(int(reset) - time.time()) if reset.isdigit() else float(RATE_LIMIT_DEFAULT_WAIT)
+        return _clamp(int(reset) - now) if reset.isdigit() else float(RATE_LIMIT_DEFAULT_WAIT)
     message = data.get("message") if isinstance(data, dict) else None
     if status == 429 or (isinstance(message, str) and "rate limit" in message.lower()):
         return float(RATE_LIMIT_DEFAULT_WAIT)
@@ -204,6 +216,59 @@ def _rate_wait(status: int, headers: Mapping[str, str], data: Any) -> float | No
 
 def _clamp(seconds: float) -> float:
     return float(min(max(seconds, 1), RATE_LIMIT_MAX_WAIT))
+
+
+_LINK_ENTRY = re.compile(r"<([^>]*)>([^<]*)")
+_LINK_REL = re.compile(r';\s*rel\s*=\s*(?:"([^"]*)"|([^\s;,"]+))', re.IGNORECASE)
+
+
+def _has_next(link: str | None, page: int) -> bool:
+    """이슈 목록 응답의 link 헤더로 다음 쪽이 있는지 본다(F17 B1·N6). 쪽 길이로 판정하지 않는다.
+
+    - link가 없거나 비었으면 끝이다.
+    - rel 값을 하나도 읽을 수 없으면 invalid_response다.
+    - rel="next"의 URL은 따라가지 않는다. 그 쿼리 page가 정확히 page+1이 아니면(없음·커서 방식 등) invalid_response다.
+      경로(예: /repositories/{id}/issues)는 보지 않는다. 다음 쪽은 부르는 쪽이 같은 경로에 page=N+1로 요청한다."""
+    if link is None or not link.strip():
+        return False
+    rels_seen = False
+    following: list[str] = []
+    for match in _LINK_ENTRY.finditer(link):
+        url, params = match.group(1), match.group(2)
+        rels = [(quoted if quoted is not None else bare) for quoted, bare in _LINK_REL.findall(params)]
+        tokens = {token.lower() for value in rels for token in (value or "").split()}
+        if tokens:
+            rels_seen = True
+        if "next" in tokens:
+            following.append(url)
+    if not rels_seen:
+        raise GitHubError("invalid_response", 502)
+    if not following:
+        return False
+    for url in following:
+        try:
+            values = parse_qs(urlsplit(url.strip()).query).get("page")
+        except ValueError:
+            values = None
+        if not values or len(values) != 1 or not values[0].isdigit() or int(values[0]) != page + 1:
+            raise GitHubError("invalid_response", 502)
+    return True
+
+
+class Credential:
+    """한 흐름이 쓰는 자격 증명. token은 Authorization에 넣는 값, account는 게시 계정 id(앱은 봇 id, 사용자 토큰·GCM은
+    None이고 GET /user로 확인한다), deadline은 앱 설치 토큰의 유효 시각(단조 시계, 사용자 토큰은 None).
+    값은 repr·예외·로그에 내지 않는다."""
+
+    __slots__ = ("token", "account", "deadline")
+
+    def __init__(self, token: str, account: int | None = None, deadline: float | None = None) -> None:
+        self.token = token
+        self.account = account
+        self.deadline = deadline
+
+    def __repr__(self) -> str:
+        return "Credential()"
 
 
 @dataclass(frozen=True)
@@ -428,19 +493,33 @@ class GitHubService:
         transport: Transport | None = None,
         credentials: Credentials | None = None,
         write_interval: float = DEFAULT_WRITE_INTERVAL,
+        clock: Clock | None = None,
+        data_dir: Callable[[], Path | None] | None = None,
     ) -> None:
+        from . import github_app  # github_app이 이 모듈을 가져오므로 여기서 가져온다
+
         # 계약: MOA_GITHUB_ENABLED=1, MOA_GITHUB_USE_GIT_CREDENTIALS=1일 때만 켠다(true·yes 같은 다른 값은 꺼짐).
         self.enabled = config.env_text(config.ENV_GITHUB_ENABLED) == "1"
         self.repository = parse_repository(config.env_text(config.ENV_GITHUB_REPOSITORY))
-        self._env_token = _clean_token(config.env_text(config.ENV_GITHUB_TOKEN))
-        self._use_git = config.env_text(config.ENV_GITHUB_USE_GIT_CREDENTIALS) == "1"
+        # 자격 증명 방식(F17): 앱·사용자 토큰·GCM 가운데 하나. 충돌·불완전 설정은 problem에 문장만 남는다.
+        self._choice = github_app.choose()
+        self._env_token = self._choice.token
+        self._use_git = self._choice.use_git
         self._transport: Transport = transport or https_transport
         self._credentials: Credentials = credentials or git_credentials
         self._write_interval = max(0.0, float(write_interval))
-        self._network = threading.Lock()  # GitHub 요청은 한 번에 하나
+        self._wall: Clock = clock or time.time
+        self._mono: Clock = clock or time.monotonic
+        self._network = threading.Lock()  # GitHub 요청은 한 번에 하나. 재진입하지 않는다(안에서 발급하지 않는다)
         self._last_write: float | None = None
         self._blocked_until = 0.0
         self._database: Database | None = None
+        self._app: github_app.GitHubApp | None = None
+        if self._choice.kind == "app" and self._choice.problem is None:
+            assert self._choice.client_id is not None and self._choice.key_path is not None
+            self._app = github_app.GitHubApp(
+                self._choice.client_id, self._choice.key_path, self.repository, data_dir, self._wall, self._mono
+            )
 
     def __repr__(self) -> str:  # 토큰을 담은 속성이 어디에도 찍히지 않게
         return f"GitHubService(enabled={self.enabled}, repository={self.repository!r})"
@@ -471,7 +550,16 @@ class GitHubService:
             raise GitHubError("unconfigured", 503)
         return self.repository
 
+    @property
+    def author_kind(self) -> str | None:
+        """게시자 종류(F17): 설정으로 정해진 방식만 본다(네트워크와 무관). 앱 "app", 사용자 토큰·GCM "user",
+        연동 꺼짐·저장소 미설정·자격 증명 없음·불완전·충돌은 None. 계정 이름·id·slug는 내지 않는다."""
+        if not self.enabled or self.repository is None or self._choice.problem is not None:
+            return None
+        return self._choice.kind
+
     def _token(self) -> str | None:
+        """사용자 토큰·GCM 방식의 토큰. 앱 방식·설정 오류면 None이고 Git 자격 증명 도구도 부르지 않는다."""
         if self._env_token is not None:
             return self._env_token
         if not self._use_git:
@@ -481,16 +569,32 @@ class GitHubService:
         except Exception:  # 도구 실패의 내용은 쓰지 않는다
             return None
 
-    def _require_token(self) -> str:
+    def _credential(self) -> Credential:
+        """한 흐름의 자격 증명. 전송 권한(_claim)을 잡기 전에, GitHub 요청 잠금 밖에서 부른다.
+
+        앱 방식은 묶음 얻기 단계 안에서만 잠금을 잡았다 놓는다. 이 단계의 실패는 이슈를 보내기 전이므로 링크를 바꾸지 않고
+        unknown이 되지 않는다(시간 초과도 504 timeout으로만 알린다)."""
+        if self._choice.problem is not None:
+            raise GitHubError("authentication", 503, message=self._choice.problem)
+        if self._app is not None:
+            with self._network:
+                return self._app.bundle(self._call)
         token = self._token()
         if token is None:
             raise GitHubError("authentication", 503)
-        return token
+        return Credential(token)
+
+    def _fresh(self, credential: Credential) -> None:
+        """잠금을 잡은 뒤 앱 설치 토큰의 남은 시간을 다시 본다. 1분 미만이면 보내지 않는다(failed, unknown 아님)."""
+        from .github_app import EXPIRING_MESSAGE, SEND_MIN_SECONDS
+
+        if credential.deadline is not None and credential.deadline - self._mono() < SEND_MIN_SECONDS:
+            raise GitHubError("unreachable", 503, message=EXPIRING_MESSAGE)
 
     # GitHub 요청(호출하는 쪽이 self._network를 잡는다)
 
     def _call(self, token: str, method: str, path: str, payload: Any = None) -> tuple[int, dict[str, str], Any]:
-        if time.time() < self._blocked_until:
+        if self._wall() < self._blocked_until:
             raise GitHubError("rate_limit", 502)
         write = method != "GET"
         if write and self._last_write is not None and self._write_interval > 0:
@@ -524,10 +628,13 @@ class GitHubService:
             data = json.loads(raw) if raw else None
         except (ValueError, TypeError):
             data = None
-        wait = _rate_wait(status, lowered, data)
+        now = self._wall()
+        wait = _rate_wait(status, lowered, data, now)
         if wait is not None:
-            self._blocked_until = time.time() + wait
+            self._blocked_until = now + wait
             raise GitHubError("rate_limit", 502)
+        if status == 401 and self._app is not None:
+            self._app.forget(token)  # 설치 토큰이 거절됐다(설치 제거·키 삭제·폐기). 다음 흐름에서 새로 발급한다
         return status, lowered, data
 
     def _repository_info(self, token: str, repository: str) -> dict[str, Any]:
@@ -547,10 +654,13 @@ class GitHubService:
             return "private"
         return None
 
-    def _account(self, token: str) -> int:
-        """인증된 게시 계정의 숫자 id(GET /user, 읽기 전용). 지역 값으로만 쓰고 저장·응답·로그에 넣지 않는다.
-        이 계정을 확인할 수 없는 자격 증명(예: GitHub App 설치 토큰)은 지원하지 않는다(계약 F16)."""
-        status, _headers, data = self._call(token, "GET", "/user")
+    def _account(self, credential: Credential) -> int:
+        """게시 계정의 숫자 id. 지역 값으로만 쓰고 저장·응답·로그에 넣지 않는다.
+        앱 방식은 묶음의 봇 id를 돌려줄 뿐 네트워크를 쓰지 않는다(잠금 안에서 발급하지 않는다, F17 F1).
+        사용자 토큰·GCM은 GET /user(읽기 전용)로 확인하고, 확인할 수 없는 자격 증명은 지원하지 않는다(계약 F16)."""
+        if credential.account is not None:
+            return credential.account
+        status, _headers, data = self._call(credential.token, "GET", "/user")
         if status == 401:
             raise GitHubError("authentication", 502)
         if status != 200:
@@ -568,10 +678,12 @@ class GitHubService:
 
         - 같은 계정이 쓴 표지가 있으면 그것을 돌려준다(앞선 시도가 만든 것).
         - 같은 표지가 다른 작성자에게만 있으면 연결·덮어쓰기·새 생성을 모두 멈춘다(409, 확인 필요).
-        - 상한(100개×10쪽)까지 꽉 찼는데 끝을 보지 못하면 '모름'으로 실패한다(새로 만들지 않게)."""
+        - 끝은 link 헤더에 rel="next"가 없을 때다(쪽 길이로 판정하지 않는다). next URL은 따라가지 않고 page=N+1로 요청하되,
+          그 page가 N+1이 아니거나 rel을 읽을 수 없으면 invalid_response로 멈춘다(F17 B1·N6).
+        - 상한 10쪽에서 next가 남아 끝을 보지 못하면 '모름'으로 실패한다(새로 만들지 않게)."""
         foreign = False
         for page in range(1, LIST_PAGE_LIMIT + 1):
-            status, _headers, data = self._call(
+            status, headers, data = self._call(
                 token, "GET", f"/repos/{repository}/issues?state=all&per_page={LIST_PAGE_SIZE}&page={page}"
             )
             if status != 200:
@@ -587,7 +699,7 @@ class GitHubService:
                 if remote.author_id == account:
                     return remote
                 foreign = True  # 남이 쓴 같은 표지: 믿지 않는다. 우리 것이 뒤에 있을 수 있으니 끝까지 본다.
-            if len(data) < LIST_PAGE_SIZE:
+            if not _has_next(headers.get("link"), page):
                 if foreign:
                     raise GitHubError("unknown", 409, message=FOREIGN_MARKER_MESSAGE)
                 return None
@@ -744,13 +856,14 @@ class GitHubService:
             state = "unknown" if error.unknown else "failed"
         self._save(claim, state=state, attempt=None, error_code=error.code)
 
-    def _run(self, claim: Claim, token: str) -> dict[str, Any]:
+    def _run(self, claim: Claim, credential: Credential) -> dict[str, Any]:
         try:
             with self._network:
+                self._fresh(credential)  # 앞선 흐름을 기다린 만큼 줄었을 수 있다(보내기 전이라 failed)
                 if claim.draft is not None and claim.number is None:
-                    self._create(claim, token)
+                    self._create(claim, credential)
                 else:
-                    self._update(claim, token, content=claim.draft is not None)
+                    self._update(claim, credential.token, content=claim.draft is not None)
                 self._finish(claim)
         except GitHubError as error:
             self._fail(claim, error)
@@ -763,11 +876,13 @@ class GitHubService:
             raise
         return self.state(claim.issue_id)
 
-    def _create(self, claim: Claim, token: str) -> None:
+    def _create(self, claim: Claim, credential: Credential) -> None:
         draft = claim.draft
         assert draft is not None
+        token = credential.token
         expected = marker(claim.space, claim.issue_id)
-        found = self._find(token, claim.repository, expected, self._account(token))
+        account = self._account(credential)
+        found = self._find(token, claim.repository, expected, account)
         if found is not None:
             # 앞선 시도가 이미 만들었다. 그 번호에 이번 내용을 반영한다(새로 만들지 않는다).
             self._keep_remote(claim, found)
@@ -788,7 +903,20 @@ class GitHubService:
             error = GitHubError("invalid_response", 502, maybe_sent=True)
             error.unknown = True
             raise error
-        self._keep_remote(claim, remote)
+        self._keep_remote(claim, remote)  # 번호를 먼저 저장한다. 아래 반영이 실패해도 failed(번호 유지)다
+        if self._app is not None:
+            self._app.note_author(remote.author_id == account)  # 처음 한 번, 참/거짓만 서버 기록에(R5)
+        if draft.label not in remote.labels:
+            # 생성 응답에 종류 라벨이 없다(F17 F3). 같은 번호에 라벨 추가를 한 번 보낸 뒤에 반영 완료로 기록한다.
+            status, _headers, labels = self._call(
+                token, "POST", f"/repos/{claim.repository}/issues/{remote.number}/labels", {"labels": [draft.label]}
+            )
+            if status != 200:
+                raise _failure(status, "issue")
+            claim.remote = Remote(
+                remote.number, remote.state, remote.reason, _label_names(labels, remote.labels | {draft.label}),
+                remote.body, remote.is_pull_request, remote.author_id,
+            )
         if draft.state == "closed":
             self._apply_state(claim, token)
 
@@ -846,9 +974,10 @@ class GitHubService:
     # 공개 동작
 
     def integration_status(self) -> dict[str, Any]:
+        """저장소 내용은 쓰지 않는다. 앱 방식의 설치 토큰 발급은 자격 증명 확인으로 본다(F17, 707행)."""
         result: dict[str, Any] = {
             "enabled": self.enabled, "available": False, "repository": self.repository, "visibility": None,
-            "reason": "ready",
+            "reason": "ready", "author_kind": self.author_kind,
         }
         if not self.enabled:
             result["reason"] = "disabled"
@@ -856,15 +985,13 @@ class GitHubService:
         if self.repository is None:
             result["reason"] = "unconfigured"
             return result
-        token = self._token()
-        if token is None:
-            result["reason"] = "authentication"
-            return result
         try:
+            credential = self._credential()
             with self._network:
+                self._fresh(credential)
                 # 게시 계정을 확인할 수 있는 자격 증명인지 먼저 본다(값은 버린다). 그다음 저장소.
-                self._account(token)
-                data = self._repository_info(token, self.repository)
+                self._account(credential)
+                data = self._repository_info(credential.token, self.repository)
         except GitHubError as error:
             result["reason"] = _REASONS.get(error.code, "unreachable")
             return result
@@ -881,16 +1008,18 @@ class GitHubService:
         repository = self._target()
         draft = make_draft(repository, issue, title, summary)
         visibility = None
-        token = self._token()
-        if token is not None:
-            try:
-                with self._network:
-                    visibility = self._visibility(self._repository_info(token, repository))
-            except GitHubError:
-                visibility = None  # 미리보기는 쓰지 않으므로 공개 여부를 모르면 null로 둔다
+        # 자격 증명이 없거나 설정 오류면 외부 요청 없이 로컬 준비만 한다. 앱은 키 설정이 맞으면 발급할 수 있다(F17).
+        try:
+            credential = self._credential()
+            with self._network:
+                self._fresh(credential)
+                visibility = self._visibility(self._repository_info(credential.token, repository))
+        except GitHubError:
+            visibility = None  # 미리보기는 쓰지 않으므로 공개 여부를 모르면 null로 둔다
         return {
             "repository": repository, "visibility": visibility, "title": draft.title, "body": draft.body,
             "preview_hash": draft.preview_hash, "desired_state": draft.state, "desired_state_reason": draft.reason,
+            "author_kind": self.author_kind,
         }
 
     def publish(self, issue_id: int, payload: Any) -> dict[str, Any]:
@@ -901,18 +1030,18 @@ class GitHubService:
             raise invalid("preview_hash는 미리보기가 돌려준 문자열이어야 합니다.")
         self._read(issue_id)
         repository = self._target()
-        token = self._require_token()
+        credential = self._credential()  # 전송 권한을 잡기 전에 얻는다(실패해도 링크는 그대로)
         space = self._space()
         claim = self._claim(issue_id, repository, space, title=title, summary=summary, preview_hash=values["preview_hash"])
-        return self._run(claim, token)
+        return self._run(claim, credential)
 
     def sync(self, issue_id: int, payload: Any) -> dict[str, Any]:
         _confirmed(_only(payload, ("confirm",), ()))
         self._read(issue_id)
         repository = self._target()
-        token = self._require_token()
+        credential = self._credential()
         claim = self._claim(issue_id, repository, self._space())
-        return self._run(claim, token)
+        return self._run(claim, credential)
 
     def refresh(self, issue_id: int, payload: Any) -> dict[str, Any]:
         """알려진 번호는 GET으로, 번호 없는 unknown은 표지로 대조한다. 새로 만들지 않는다."""
@@ -925,13 +1054,15 @@ class GitHubService:
             raise ApiError(409, SENDING_MESSAGE)
         if link["repository"] != repository:
             raise ApiError(409, MESSAGES["repository_changed"])
-        token = self._require_token()
+        credential = self._credential()  # 묶음 얻기 실패는 링크를 바꾸지 않는다
+        token = credential.token
         try:
             with self._network:
+                self._fresh(credential)
                 if link["number"] is not None:
                     self._refresh_known(issue_id, token, repository, link["number"])
                 else:
-                    found = self._find(token, repository, marker(self._space(), issue_id), self._account(token))
+                    found = self._find(token, repository, marker(self._space(), issue_id), self._account(credential))
                     if found is not None:
                         self._refresh_save(
                             issue_id, number=found.number, url=f"{WEB_ORIGIN}/{repository}/issues/{found.number}",
