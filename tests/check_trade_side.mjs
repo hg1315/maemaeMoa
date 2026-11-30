@@ -17,7 +17,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// 앱 트리: 기본은 이 스크립트가 든 저장소. MOA_TEST_ROOT로 다른 체크아웃(예: 통합 후보)의 앱을 띄울 수 있다(읽기만, 바꾸지 않음).
+const ROOT = process.env.MOA_TEST_ROOT ? resolve(process.env.MOA_TEST_ROOT) : resolve(dirname(fileURLToPath(import.meta.url)), '..');
+assert(existsSync(join(ROOT, 'app', 'main.py')), `앱 트리가 아닙니다: ${ROOT}`);
 const PORT = Number(process.env.MOA_TRADE_SIDE_PORT || 8772);
 assert(PORT >= 8771 && PORT <= 8779, '시험 포트는 8771~8779만 씁니다(8765·8780 금지).');
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -38,7 +40,7 @@ const [Y, M, D] = today.split('-').map(Number);
 const dataDir = mkdtempSync(join(tmpdir(), 'moa-tside-data-'));
 const profile = mkdtempSync(join(tmpdir(), 'moa-tside-edge-'));
 const output = mkdtempSync(join(tmpdir(), 'moa-tside-results-'));
-const report = { spec: '계약 285~286행(main 5685b1d)', base: BASE, width: WIDTH, date: today, checks: [], console: [], notes: [], output };
+const report = { spec: '계약 285~286행(main 5685b1d)', base: BASE, root: ROOT, width: WIDTH, date: today, checks: [], console: [], notes: [], output };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(action, message, timeout = 9000) {
   const end = performance.now() + timeout;
@@ -127,7 +129,8 @@ function describeRow(row, word, assetId) {
 function inspectPair({ heading, items, assetId }, describeRow) {
   const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !e.closest('[inert],[aria-hidden="true"],[hidden]'); };
   const own = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').replace(/\s+/g, ' ').trim();
-  let scope = document.querySelector('main') || document.body;
+  // 보이는 main만 구역으로 쓴다. 문서의 첫 main은 로그인 화면(hidden)일 수 있다(후보 19fc746 index.html:32, 1회차 오판).
+  let scope = [...document.querySelectorAll('main')].find((m) => vis(m)) || document.body;
   if (heading) {
     const h = [...document.querySelectorAll('body *')].find((e) => vis(e) && own(e).startsWith(heading) && own(e).length <= heading.length + 8);
     if (!h) return { error: `"${heading}" 제목을 찾지 못함` };
