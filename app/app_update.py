@@ -5,7 +5,8 @@
 - "있음"의 조건: latest.json이 형식에 맞고, file이 경로 구분자·`..` 없는 `.apk` 이름이며, 그 파일이 폴더 안 일반 파일이고
   (resolve 뒤 포함 관계), 크기가 size와 같고 200 MiB 이하이며, SHA-256이 sha256과 같다.
   해시는 파일을 한 번 열어 그 핸들로 계산하고, 파일 id(장치·파일 번호·크기·수정 시각)가 같으면 다시 계산하지 않는다.
-  내려주기 직전에도 연 핸들의 파일 id가 검증 때와 같은지 보고, 검증한 크기만큼만 보낸다.
+  내려받기는 캐시와 관계없이 연 핸들 하나로 SHA-256을 다시 계산해 sha256과 같을 때만, 같은 핸들을 처음으로 돌려 검증한
+  크기만큼만 보낸다(다르면 404, 그 해시는 캐시에 남아 다음 조회부터 "없음").
 - 어긋나면(링크 고리·예상하지 못한 오류 포함) "없음"이고, 서버 기록에 고정 문장 한 줄(경로·값 없이, 이유 종류만)을 남긴다.
   같은 상태로는 다시 남기지 않는다.
 - 내려주기는 세션 인증만이다. 기기 토큰 허용 목록(devices.TOKEN_ROUTES)에 넣지 않으므로 토큰만으로는 401이다.
@@ -276,23 +277,20 @@ class AndroidReleases:
                 cached = self._digest
                 if cached is not None and cached[:2] == (path, identity):
                     return identity, cached[2]
-                digest = hashlib.sha256()
-                remaining = size + 1  # 크기보다 한 바이트 더 읽어 늘어난 것을 알아챈다
-                read = 0
-                while remaining > 0 and (chunk := handle.read(min(_CHUNK, remaining))):
-                    digest.update(chunk)
-                    read += len(chunk)
-                    remaining -= len(chunk)
+                value = _hash_handle(handle, size)
         except OSError:
             raise _Rejected(APK_READ) from None
-        if read != size:
+        if value is None:
             raise _Rejected(APK_SIZE)
-        value = digest.hexdigest()
         self._digest = (path, identity, value)
         return identity, value
 
     def open(self) -> tuple[Release, IO[bytes]]:
-        """검증한 APK를 연다. 연 핸들의 파일 id(장치·파일 번호·크기·수정 시각)가 검증 때와 다르면(그사이 바뀜) 내주지 않는다."""
+        """검증한 APK를 연다(총괄 결정 C1 (a)).
+
+        조회의 캐시와 관계없이, 연 핸들 하나로 SHA-256을 다시 계산해 latest.json의 sha256과 같을 때만 같은 핸들을 처음으로
+        돌려 내준다. 연 핸들의 파일 id가 검증 때와 다르거나, 길이·해시가 다르면 404다. 다시 계산한 해시는 그 파일 id의 캐시
+        값으로 남기므로, 제자리에서 바뀐 파일은 다음 조회부터 "없음"이 된다."""
         release = self.latest()
         if release is None:
             raise ApiError(404, NO_APK_MESSAGE)
@@ -300,14 +298,36 @@ class AndroidReleases:
             handle = open(release.path, "rb")
         except OSError:
             raise ApiError(404, NO_APK_MESSAGE) from None
+        served = False
         try:
-            same = _identity(os.fstat(handle.fileno())) == release.identity
+            identity = _identity(os.fstat(handle.fileno()))
+            if identity == release.identity:
+                value = _hash_handle(handle, release.size)
+                if value is not None:
+                    with self._lock:
+                        self._digest = (release.path, identity, value)
+                if value == release.sha256:
+                    handle.seek(0)
+                    served = True
         except OSError:
-            same = False
-        if not same:
+            served = False
+        if not served:
             handle.close()
             raise ApiError(404, NO_APK_MESSAGE)
         return release, handle
+
+
+def _hash_handle(handle: IO[bytes], size: int) -> str | None:
+    """연 핸들의 지금 위치부터 SHA-256을 계산한다. 읽은 길이가 size와 다르면(늘거나 줄었으면) None.
+    크기보다 한 바이트만 더 읽어 늘어난 것을 알아채고, 그 이상은 읽지 않는다."""
+    digest = hashlib.sha256()
+    remaining = size + 1
+    read = 0
+    while remaining > 0 and (chunk := handle.read(min(_CHUNK, remaining))):
+        digest.update(chunk)
+        read += len(chunk)
+        remaining -= len(chunk)
+    return digest.hexdigest() if read == size else None
 
 
 class _ApkResponse(StreamingResponse):
