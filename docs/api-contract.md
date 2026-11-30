@@ -615,7 +615,7 @@
 
 ### 일·월·년 종합 보기와 날짜 카드
 
-- 달력에 `일 / 월 / 년` 전환을 둔다. 일 보기는 기존 달력과 해당 날짜의 상세, 월 보기는 선택한 해의 월별 종합, 년 보기는 기록이 있는 연도별 종합이다. 월·년에서는 기록한 사진 수·업로드한 사진 수·거래 수·실현손익을 한눈에 보여 준다. 연도 선택은 월 보기로, 월 선택은 해당 월의 일 보기로 이어진다.
+- 달력에 `일 / 월 / 년` 전환을 둔다. 일 보기는 기존 달력과 해당 날짜의 상세, 월 보기는 선택한 해의 월별 종합, 년 보기는 기록이 있는 연도별 종합이다. 월·년에서는 기록한 사진 수·거래 수·실현손익을 한눈에 보여 준다(업로드한 사진 수는 F19부터 보이지 않는다. 올린 사진은 캡처 탭 '올린 순'). 연도 선택은 월 보기로, 월 선택은 해당 월의 일 보기로 이어진다.
 - `GET /api/calendar/overview?unit=month|year&year=YYYY` → `{unit, year:정수|null, totals:Overview, items:[OverviewPeriod]}`. 인증 필요. unit 기본 month. month는 year 필수, year는 ASCII 4자리 1900~9999다. year 단위는 전체 연도를 반환하고 year 필드를 null로 돌려준다. 잘못된 unit/year는 422 한국어 오류다.
 - `Overview`의 필드는 `record_assets, uploaded_assets, trades, buy_amount, sell_amount, realized_pnl, missing_amount, missing_pnl`이다. `OverviewPeriod`는 여기에 `period`(`YYYY-MM` 또는 `YYYY`)를 더한다. counts는 0 이상 정수, 금액·손익은 더할 값이 없으면 null이다. 빠진 금액/손익 건수는 기존 대시보드 규칙대로 알린다. 통화 합계를 화면에서 계산하지 않는다.
 - 기록한 사진 수는 해당 기간의 `asset_dates`로 사진을 중복 제거해 세고, 업로드한 사진 수는 upload_date로 센다. 거래와 금액·실현손익은 trade.date 기준이다. 같은 사진이 한 해 여러 달에 연결돼 있어도 그해 totals.record_assets는 한 번만 센다. 월의 합으로 연도 사진 수를 계산하지 않는다.
