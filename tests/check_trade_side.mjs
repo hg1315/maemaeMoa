@@ -1,8 +1,8 @@
-// 거래 줄 매수/매도·썸네일 UI 점검(Claude 검증). 기준: 계약 286~287행(main 5d74920, 사용자 결정 2026-11-30)
+// 거래 줄 매수/매도·썸네일 UI 점검(Claude 검증). 기준: 계약 285~287행(main da9efd5, 0.12.1, 사용자 결정 2026-11-30)
 //   "모든 거래 줄은 맨 앞에 매수/매도를 보인다. 자동 인식이든 직접 입력이든, 근거 캡처가 있든 없든 같다."
-//   "썸네일은 자동 인식 거래(source: auto)의 근거 캡처에만 보인다. 직접 입력한 거래(source: manual)는 캡처가 연결돼 있어도
-//    거래 목록 줄에 썸네일을 보이지 않는다. 캡처 상세의 연결 거래 목록 등 원래 썸네일을 쓰지 않는 곳은 그대로다."
-//   285행 "최근 거래: 근거 캡처 썸네일과 함께. 썸네일을 누르면 사진 상세"
+//   "거래 목록 줄에는 캡처 썸네일을 보이지 않는다. 자동 인식이든 직접 입력이든, 고친 거래든 같다. 대시보드 최근 거래·거래 내역·
+//    날짜 상세·종목 상세 모두 같다. ... '자동 인식' 표시는 그대로 둔다." (0.11.1의 "자동 인식 거래에만 썸네일"을 대신한다)
+//   285행 "최근 거래: 화면에는 recent 중 앞 5건만 보인다(API는 10건 그대로). 아래에 전체 보기(거래 내역)."
 // 구현 내부(클래스·변수·전용 CSS)를 보지 않고 공개 DOM·글자·이미지 주소(/api/assets/{id}/thumbnail)·화면 위치만 본다.
 // 실행(총괄 UI 슬롯 배정 뒤에만): node tests/check_trade_side.mjs   (MOA_TRADE_SIDE_WIDTH=390|360, 기본 390)
 //   임시 MOA_DATA_DIR로 127.0.0.1:8772(MOA_TRADE_SIDE_PORT, 8771~8779만) 시험 서버와 헤드리스 Edge를 직접 띄우고, 끝나면 서버·Edge·
@@ -11,8 +11,8 @@
 //   자동 인식 거래는 인식기로만 생기기 때문이다(계약). 인식기 글자는 단위 시험(moa_testkit.TRADE_SCREEN_TEXT)과 같은 꼴의 작은
 //   지어낸 숫자이고, 만든 직후 그 거래의 수량·단가·금액·실현손익을 null로, 종목을 합성 이름으로 고친다(source는 읽기 전용이라 auto 그대로).
 //   그래서 화면에는 금융 수치가 나오지 않는다(가짜 금융 수치 금지 규칙).
-// 합성 자료: 계정 1, 지어낸 PNG 캡처 2장(자동 인식용 세로 1, 직접 입력 근거용 가로 1), 자동 인식 매수 1, 직접 입력 2건
-//   (캡처 연결 매수 1, 캡처 없는 매도 1). 실제 캡처·계정·8765·8780은 쓰지 않는다.
+// 합성 자료: 계정 1, 지어낸 PNG 캡처 2장(자동 인식용 세로 1, 직접 입력 근거용 가로 1), 자동 인식 매수 1(오늘로 고침), 직접 입력 2건
+//   (캡처 연결 매수 1, 캡처 없는 매도 1), 최근 거래 5건 확인용 지난 날짜 직접 입력 4건. 실제 캡처·계정·8765·8780은 쓰지 않는다.
 // 확인하지 않는 것: 실제 Tesseract 인식으로 만든 거래 줄(가짜 인식기로 만든 auto 거래만 본다), 실제 휴대폰 터치·화면 읽기 프로그램.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -54,7 +54,7 @@ const [Y, M, D] = today.split('-').map(Number);
 const dataDir = mkdtempSync(join(tmpdir(), 'moa-tside-data-'));
 const profile = mkdtempSync(join(tmpdir(), 'moa-tside-edge-'));
 const output = mkdtempSync(join(tmpdir(), `moa-tside-results-${WIDTH}-`));
-const report = { spec: '계약 286~287행(main 5d74920)', base: BASE, root: ROOT, width: WIDTH, date: today, checks: [], console: [], notes: [], output };
+const report = { spec: '계약 285~287행(main da9efd5, 0.12.1)', base: BASE, root: ROOT, width: WIDTH, date: today, checks: [], console: [], notes: [], output };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(action, message, timeout = 9000) {
   const end = performance.now() + timeout;
@@ -181,6 +181,30 @@ function inspectSection({ heading, word, asset }, describeRow) {
   return { count: items.length, rows: items.map((row) => { row.scrollIntoView({ block: 'center' }); return describeRow(row, word, asset); }) };
 }
 
+// 홈 최근 거래 구역: 제목을 품고 names를 모두 품는 가장 가까운 구역에서, all 중 보이는 종목 이름을 화면 위→아래 순서로,
+// 그 이름들의 줄 수, 구역(없으면 한 단계 바깥) 안의 '전체 보기' 글자와 그것이 줄들 아래에 있는지.
+function recentScope({ heading, names, all }) {
+  const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !e.closest('[inert],[hidden]'); };
+  const own = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').replace(/\s+/g, ' ').trim();
+  const h = [...document.querySelectorAll('body *')].find((e) => vis(e) && own(e).startsWith(heading) && own(e).length <= heading.length + 8);
+  if (!h) return { error: `"${heading}" 제목을 찾지 못함` };
+  let s = h.parentElement;
+  while (s && !names.every((n) => (s.innerText || '').includes(n))) s = s.parentElement;
+  if (!s) return { error: `"${heading}" 구역에 거래가 다 있지 않음` };
+  const found = [];
+  for (const n of [...new Set([...names, ...all])]) {
+    const e = [...s.querySelectorAll('*')].find((x) => vis(x) && own(x).includes(n));
+    if (e) found.push({ n, e, top: e.getBoundingClientRect().top });
+  }
+  found.sort((a, b) => a.top - b.top);
+  const rows = [...new Set(found.map((f) => f.e.closest('li,[role=listitem],tr') || f.e.closest('button,a,[role=button],[role=link]') || f.e.parentElement))];
+  const bottom = Math.max(...rows.map((r) => r.getBoundingClientRect().bottom));
+  const findMore = (root) => root && [...root.querySelectorAll('a,button,[role=link],[role=button]')].find((e) => vis(e) && (e.textContent || '').replace(/\s+/g, ' ').trim().startsWith('전체 보기'));
+  const more = findMore(s) || findMore(s.parentElement);
+  return { order: found.map((f) => f.n), rowCount: rows.length, more: more ? more.textContent.replace(/\s+/g, ' ').trim() : null,
+    moreBelow: !!more && more.getBoundingClientRect().top >= bottom - 1 };
+}
+
 async function snap(name) {
   try { const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(output, `${name}.png`), Buffer.from(data, 'base64')); } catch { /* 무시 */ }
 }
@@ -212,18 +236,13 @@ async function clickAt(expression, what) {
 }
 const visibleText = (text) => `[...document.querySelectorAll('body *')].some(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'&&!e.closest('[inert],[hidden]')&&[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.includes(${JSON.stringify(text)}))})`;
 
-// 줄 검사 공통: 매수/매도가 맨 앞, 썸네일은 자동 인식 거래에만(계약 287행)
+// 줄 검사 공통: 매수/매도가 맨 앞, 거래 목록 줄에는 썸네일이 없다(계약 287행, 0.12.1). 자동 인식 줄의 '자동 인식' 표시는 그대로.
 function assertRow(info, item, label) {
   assert(info.startsWithSide, `${label}: 줄 글자가 "${item.word}"로 시작하지 않음 — "${info.text}"`);
   assert(info.labelVisible, `${label}: "${item.word}" 글자가 보이지 않음`);
   assert.deepEqual(info.leftOf, [], `${label}: 가장 왼쪽 "${item.word}" 글자보다 왼쪽에 다른 글자가 있음 ${JSON.stringify(info.leftOf)}`);
-  if (item.source === 'auto') {
-    assert(info.thumbs >= 1, `${label}: 자동 인식 거래 줄에 근거 캡처 썸네일이 없음 — "${info.text}"`);
-    assert(info.thumbLoaded, `${label}: 썸네일 이미지가 읽히지 않음`);
-    assert(info.thumbInRowHeight, `${label}: 썸네일이 줄 높이 밖에 있음`);
-  } else {
-    assert.equal(info.images, 0, `${label}: 직접 입력 거래 줄에 그림(썸네일)이 보임 — 캡처가 연결돼 있어도 보이지 않아야 한다`);
-  }
+  assert.equal(info.images, 0, `${label}: 거래 목록 줄에 그림(썸네일)이 보임 — 자동 인식이든 직접 입력이든 보이지 않아야 한다`);
+  if (item.source === 'auto') assert(info.text.includes('자동 인식'), `${label}: '자동 인식' 표시가 없음 — "${info.text}"`);
 }
 async function inspectUntil(fn, arg, label, ready) {
   let last;
@@ -234,7 +253,7 @@ async function inspectUntil(fn, arg, label, ready) {
     return last;
   }
 }
-const autoThumbReady = (items) => (r) => r.rows.every((row, i) => items[i].source !== 'auto' || row.thumbLoaded);
+const rowsReady = () => () => true;
 async function overflow() { return cdp.eval('Math.max(document.documentElement.scrollWidth,document.body.scrollWidth)-window.innerWidth'); }
 const api = (method, path, body) => cdp.eval(`fetch(${JSON.stringify(path)},{method:${JSON.stringify(method)},headers:{'Content-Type':'application/json'}${body ? `,body:${JSON.stringify(JSON.stringify(body))}` : ''}}).then(async r=>({status:r.status,body:await r.json().catch(()=>null)}))`);
 async function upload(png, name) {
@@ -258,7 +277,7 @@ try {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((ok, fail) => { ws.addEventListener('open', ok, { once: true }); ws.addEventListener('error', fail, { once: true }); });
   cdp = new CDP(ws);
-  for (const d of ['Page', 'Runtime', 'Network', 'Log']) await cdp.send(`${d}.enable`);
+  for (const d of ['Page', 'Runtime', 'Network', 'Log', 'Debugger']) await cdp.send(`${d}.enable`);
   await cdp.send('Network.setBypassServiceWorker', { bypass: true });
   await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Seoul' });
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 2, mobile: true });
@@ -271,10 +290,19 @@ try {
   });
   cdp.on('Runtime.exceptionThrown', (p) => collectConsole && report.console.push(`예외: ${p.exceptionDetails?.exception?.description?.slice(0, 160) || p.exceptionDetails?.text}`));
   cdp.on('Runtime.consoleAPICalled', (p) => collectConsole && ['error', 'assert'].includes(p.type) && report.console.push(`console.${p.type}: ${String(p.args?.[0]?.value ?? p.args?.[0]?.description ?? '').slice(0, 160)}`));
-  cdp.on('Log.entryAdded', ({ entry }) => {
+  cdp.on('Log.entryAdded', async ({ entry }) => {
     if (!collectConsole || entry.level !== 'error') return;
     if (/manifest|icon/i.test(entry.text)) { report.notes.push(`제외한 콘솔(manifest·아이콘): ${entry.text.slice(0, 100)}`); return; }
-    report.console.push(`로그(${entry.source}): ${entry.text.slice(0, 140)}`);
+    // 앱 출처 밖 스크립트(주소 없음 등)의 기록은 앱 오류로 세지 않고 출처 머리와 함께 따로 남긴다(check_f18_update_ui.mjs와 같음).
+    const frame = entry.stackTrace?.callFrames?.[0];
+    const url = entry.url || frame?.url || '';
+    if (!url.startsWith(BASE)) {
+      let head = '';
+      if (frame?.scriptId) head = await cdp.send('Debugger.getScriptSource', { scriptId: frame.scriptId }).then((s) => s.scriptSource.slice(0, 160)).catch(() => '');
+      (report.foreign_console ||= []).push({ text: entry.text.slice(0, 120), url, source_head: head });
+      return;
+    }
+    report.console.push(`로그(${entry.source}): ${entry.text.slice(0, 140)} ${url}`);
   });
 
   // ---- 합성 자료 ----
@@ -290,7 +318,8 @@ try {
     '가짜 인식기로 자동 인식 거래가 만들어지지 않음(시험 경계 ocr)', 10000);
   assert.equal(made.length, 1, `시험 전제: 자동 인식 거래 1건(${made.length})`);
   assert.deepEqual([made[0].source, made[0].side], ['auto', 'buy'], '시험 전제: source auto 매수');
-  const patched = await api('PATCH', `/api/trades/${made[0].id}`, { instrument: AUTO.instrument, quantity: null, price: null, amount: null, realized_pnl: null });
+  // 날짜도 오늘로 고친다(최근 거래 5건 안에 들고 달력 오늘 칸에 함께 보이게). source는 읽기 전용이라 auto 그대로다.
+  const patched = await api('PATCH', `/api/trades/${made[0].id}`, { date: today, instrument: AUTO.instrument, quantity: null, price: null, amount: null, realized_pnl: null });
   assert.equal(patched.status, 200, `자동 거래 수치 지우기 실패 ${JSON.stringify(patched).slice(0, 200)}`);
   assert.deepEqual([patched.body.source, patched.body.quantity, patched.body.price, patched.body.amount], ['auto', null, null, null],
     '시험 전제: 고친 뒤에도 source auto, 수치 null');
@@ -305,74 +334,119 @@ try {
     assert.equal(r.status, 200, `합성 거래 만들기 실패 ${JSON.stringify(r).slice(0, 200)}`);
     assert.equal(r.body.source, 'manual', '시험 전제: 직접 입력 거래');
   }
-  report.seed = { assets: 2, trades: '자동 인식 매수 1(캡처), 직접 입력 매수 1(캡처 연결), 직접 입력 매도 1(캡처 없음)',
+  // 최근 거래 5건 확인용: 지난 날짜의 직접 입력 4건(오늘 3건 + 이것 4건 = 7건, 화면은 앞 5건만)
+  const daysAgo = (n) => new Date(Date.parse(`${today}T00:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
+  const EXTRA = [1, 2, 3, 4].map((n) => ({ instrument: `합성종목라${n}${tag}`, side: n % 2 ? 'buy' : 'sell', word: n % 2 ? '매수' : '매도', source: 'manual', date: daysAgo(n) }));
+  for (const item of EXTRA) {
+    const r = await api('POST', '/api/trades', { date: item.date, instrument: item.instrument, side: item.side, quantity: null, price: null, amount: null,
+      realized_pnl: null, asset_id: null, note: '' });
+    assert.equal(r.status, 200, `합성 거래 만들기 실패 ${JSON.stringify(r).slice(0, 200)}`);
+  }
+  report.seed = { assets: 2, trades: '오늘: 자동 인식 매수 1(캡처), 직접 입력 매수 1(캡처 연결), 직접 입력 매도 1(캡처 없음) / 지난 4일: 직접 입력 4',
     numbers: '모든 거래의 수량·단가·금액·실현손익 null' };
   collectConsole = true;
   const ALL = [BUY, SELL, AUTO];
+  // 정렬(계약): 날짜 내림차순, 같은 날은 만든 시각 내림차순 → 오늘 3건(만든 역순) 다음 지난 날짜 순. 화면은 앞 5건만.
+  const TOP5 = [SELL, BUY, AUTO, EXTRA[0], EXTRA[1]];
+  const BEYOND = [EXTRA[2], EXTRA[3]];
 
-  await check('홈 최근 거래: 세 줄 모두 맨 앞 매수/매도, 썸네일은 자동 인식 줄에만(캡처 연결 직접 입력 줄에도 없음)', async () => {
+  await check('홈 최근 거래: 앞 5건만(날짜·만든 시각 내림차순), 6·7번째는 안 보임, 아래에 전체 보기', async () => {
     await open('#/home');
     await until(() => cdp.eval(visibleText(AUTO.instrument)), '홈에 합성 거래가 보이지 않음');
-    const info = await inspectUntil(inspectNamed, { heading: '최근 거래', items: ALL }, '홈 최근 거래', autoThumbReady(ALL));
+    const names = [...TOP5, ...BEYOND].map((t) => t.instrument);
+    const r = await inspectUntil(recentScope, { heading: '최근 거래', names: TOP5.map((t) => t.instrument), all: names }, '홈 최근 거래 구역', (v) => !v.error);
+    report.notes.push(`최근 거래 구역: ${JSON.stringify(r)}`);
+    assert.deepEqual(r.order, TOP5.map((t) => t.instrument), `최근 거래에 보이는 거래와 순서(계약 285행: recent 앞 5건) — ${JSON.stringify(r.order)}`);
+    assert.equal(r.rowCount, 5, `최근 거래 줄 수 ${r.rowCount}(5여야 함)`);
+    assert(r.more, "최근 거래 구역 아래 '전체 보기'가 없음");
+    assert(r.moreBelow, "'전체 보기'가 최근 거래 줄들 아래에 있지 않음");
+    await snap(`home-recent5-${WIDTH}`);
+  });
+
+  await check("홈 '전체 보기 (N건)': 건수는 실제 거래 수 7, 누르면 거래 내역", async () => {
+    await open('#/home');
+    await until(() => cdp.eval(visibleText(AUTO.instrument)), '홈에 합성 거래가 보이지 않음');
+    const r = await inspectUntil(recentScope, { heading: '최근 거래', names: TOP5.map((t) => t.instrument), all: [] }, '홈 최근 거래 구역', (v) => !v.error && v.more);
+    const n = /\((\d+)\s*건\)/.exec(r.more)?.[1];
+    report.notes.push(`전체 보기 글자: "${r.more}"`);
+    assert(n !== undefined, `'전체 보기' 옆에 건수가 없음(총괄 확인 항목: 5건보다 많으면 건수) — "${r.more}"`);
+    assert.equal(Number(n), 7, `'전체 보기' 건수 ${n} — 합성 거래는 7건`);
+    await clickAt(`[...document.querySelectorAll('a,button,[role=link],[role=button]')].find(e=>(e.textContent||'').replace(/\\s+/g,' ').trim().startsWith('전체 보기')&&e.getBoundingClientRect().width>0&&!e.closest('[inert],[hidden]'))`, "'전체 보기'");
+    await until(async () => (await cdp.eval('location.hash')).startsWith('#/trades'), `'전체 보기'를 눌러도 거래 내역이 아님(${await cdp.eval('location.hash')})`);
+  });
+
+  await check('홈 최근 거래: 줄마다 맨 앞 매수/매도, 썸네일 없음(자동 인식 줄도), 자동 인식 표시는 그대로', async () => {
+    await open('#/home');
+    await until(() => cdp.eval(visibleText(AUTO.instrument)), '홈에 합성 거래가 보이지 않음');
+    const info = await inspectUntil(inspectNamed, { heading: '최근 거래', items: ALL }, '홈 최근 거래', rowsReady());
     report.notes.push(`홈 줄: ${JSON.stringify(info.rows)}`);
     ALL.forEach((item, i) => assertRow(info.rows[i], item, `홈 ${item.source} ${item.word} 줄`));
     assert((await overflow()) <= 0, `${WIDTH}px 가로 넘침`);
     await snap(`home-recent-${WIDTH}`);
   });
 
-  await check('홈 최근 거래: 자동 인식 줄의 썸네일을 누르면 사진 상세, 상세의 거래 줄도 맨 앞 매수', async () => {
-    await open('#/home');
-    await until(() => cdp.eval(visibleText(AUTO.instrument)), '홈에 합성 거래가 보이지 않음');
-    const before = await cdp.eval('location.hash');
-    const src = `/api/assets/${AUTO.asset}/thumbnail`;
-    await clickAt(`(()=>{const own=e=>[...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join('').trim();
-      const h=[...document.querySelectorAll('body *')].find(e=>own(e).startsWith('최근 거래')&&own(e).length<=13&&e.getBoundingClientRect().width>0);
-      const hit=s=>[...s.querySelectorAll('img')].find(i=>(i.currentSrc||i.src||'').includes(${JSON.stringify(src)})&&i.getBoundingClientRect().width>0);
-      for(let s=h&&h.parentElement;s;s=s.parentElement){const i=hit(s);if(i)return i;}return null;})()`, '최근 거래의 자동 인식 썸네일');
-    await until(async () => (await cdp.eval('location.hash')) !== before, '썸네일을 눌러도 화면이 바뀌지 않음');
-    await settle();
-    const hash = await cdp.eval('location.hash');
-    report.notes.push(`썸네일 누른 뒤 주소: ${hash}`);
-    assert(hash.includes(AUTO.asset), `그 캡처의 사진 상세가 아님: ${hash}`);
-    const info = await inspectUntil(inspectNamed, { items: [{ ...AUTO, asset: null }] }, '사진 상세(자동 인식 캡처)', () => true);
-    report.notes.push(`사진 상세(자동) 줄: ${JSON.stringify(info.rows)}`);
-    assert(info.rows[0].startsWithSide && info.rows[0].labelVisible && info.rows[0].leftOf.length === 0, `사진 상세 줄: ${JSON.stringify(info.rows[0])}`);
-    await snap(`capture-detail-auto-${WIDTH}`);
-  });
+  // 근거 캡처는 줄을 눌러 여는 수정 시트의 근거 캡처 링크에서 본다(계약 287행). 홈은 최근 거래 구역 안의 이름을 누른다(종목별 표와 섞이지 않게).
+  const nameExpr = (name, heading) => `(()=>{const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'&&!e.closest('[inert],[hidden]')};
+    const own=e=>[...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join('').trim();
+    let s=[...document.querySelectorAll('main')].find(vis)||document.body;
+    ${heading ? `const h=[...document.querySelectorAll('body *')].find(e=>vis(e)&&own(e).startsWith(${JSON.stringify(heading)})&&own(e).length<=${heading.length + 8});
+    if(!h)return null;s=h.parentElement;while(s&&!(s.innerText||'').includes(${JSON.stringify(name)}))s=s.parentElement;if(!s)return null;` : ''}
+    return [...s.querySelectorAll('*')].find(e=>vis(e)&&own(e).includes(${JSON.stringify(name)}))||null;})()`;
+  for (const [label, item, where, heading] of [['자동 인식', AUTO, '#/home', '최근 거래'], ['직접 입력·캡처 연결', BUY, '#/trades', null]]) {
+    await check(`수정 시트(${label}, ${where}): 줄을 누르면 수정 시트, '근거 캡처 보기'로 그 캡처 상세(사진이 읽힘)`, async () => {
+      await open(where);
+      await until(() => cdp.eval(visibleText(item.instrument)), `${where}에 합성 거래가 보이지 않음`);
+      await clickAt(nameExpr(item.instrument, heading), `${item.instrument} 줄`);
+      const linkExpr = `[...document.querySelectorAll('a,button,[role=link],[role=button]')].find(e=>(e.textContent||'').replace(/\\s+/g,' ').trim().startsWith('근거 캡처')&&e.getBoundingClientRect().width>0&&getComputedStyle(e).visibility!=='hidden'&&!e.closest('[inert],[hidden]'))`;
+      const text = await until(() => cdp.eval(`(()=>{const e=${linkExpr};return e?e.textContent.replace(/\\s+/g,' ').trim():null})()`), "줄을 눌러도 수정 시트의 '근거 캡처' 링크가 보이지 않음");
+      report.notes.push(`수정 시트(${label}) 링크: "${text}"`);
+      await snap(`sheet-${item.source}-${WIDTH}`);
+      await clickAt(linkExpr, "'근거 캡처' 링크");
+      await until(async () => (await cdp.eval('location.hash')).includes(item.asset), `'근거 캡처'를 눌러도 그 캡처(${item.asset}) 상세가 아님: ${await cdp.eval('location.hash')}`);
+      await settle();
+      const shown = await until(() => cdp.eval(`[...document.querySelectorAll('img')].some(i=>(i.currentSrc||i.src||'').includes('/api/assets/${item.asset}/')&&i.complete&&i.naturalWidth>0&&i.getBoundingClientRect().width>0&&!i.closest('[inert],[hidden]'))`),
+        '캡처 상세에 그 사진이 보이지 않음');
+      assert(shown);
+      await snap(`sheet-to-capture-${item.source}-${WIDTH}`);
+    });
+  }
 
-  await check('사진 상세(직접 입력 근거 캡처): 연결 거래 줄 맨 앞 매수(원래 썸네일을 쓰지 않는 곳, 그대로)', async () => {
-    await open(`#/asset/${BUY.asset}`);
-    await until(() => cdp.eval(visibleText(BUY.instrument)), '사진 상세에 연결된 거래가 보이지 않음');
-    const info = await inspectUntil(inspectNamed, { items: [{ ...BUY, asset: null }] }, '사진 상세(직접 입력 캡처)', () => true);
-    report.notes.push(`사진 상세(직접) 줄: ${JSON.stringify(info.rows)}`);
-    assert(info.rows[0].startsWithSide && info.rows[0].labelVisible && info.rows[0].leftOf.length === 0, `사진 상세 줄: ${JSON.stringify(info.rows[0])}`);
-    await snap(`capture-detail-manual-${WIDTH}`);
-  });
+  for (const [label, item] of [['자동 인식', AUTO], ['직접 입력', BUY]]) {
+    await check(`사진 상세(${label} 근거 캡처): 연결 거래 줄 맨 앞 매수`, async () => {
+      await open(`#/asset/${item.asset}`);
+      await until(() => cdp.eval(visibleText(item.instrument)), '사진 상세에 연결된 거래가 보이지 않음');
+      const info = await inspectUntil(inspectNamed, { items: [{ ...item, asset: null }] }, `사진 상세(${label})`, () => true);
+      report.notes.push(`사진 상세(${label}) 줄: ${JSON.stringify(info.rows)}`);
+      assert(info.rows[0].startsWithSide && info.rows[0].labelVisible && info.rows[0].leftOf.length === 0, `사진 상세 줄: ${JSON.stringify(info.rows[0])}`);
+      await snap(`capture-detail-${item.source}-${WIDTH}`);
+    });
+  }
 
-  await check('거래 내역(#/trades): 세 줄 모두 맨 앞 매수/매도, 썸네일은 자동 인식 줄에만', async () => {
+  await check('거래 내역(#/trades): 줄마다 맨 앞 매수/매도, 썸네일 없음, 자동 인식 표시', async () => {
     await open('#/trades');
     await until(() => cdp.eval(visibleText(AUTO.instrument)), '거래 내역에 합성 거래가 보이지 않음');
-    const info = await inspectUntil(inspectNamed, { items: ALL }, '거래 내역', autoThumbReady(ALL));
+    const items = [...ALL, ...EXTRA];
+    const info = await inspectUntil(inspectNamed, { items }, '거래 내역', rowsReady());
     report.notes.push(`거래 내역 줄: ${JSON.stringify(info.rows)}`);
-    ALL.forEach((item, i) => assertRow(info.rows[i], item, `거래 내역 ${item.source} ${item.word} 줄`));
+    items.forEach((item, i) => assertRow(info.rows[i], item, `거래 내역 ${item.source} ${item.instrument} 줄`));
     assert((await overflow()) <= 0, `${WIDTH}px 가로 넘침`);
     await snap(`trades-${WIDTH}`);
   });
 
-  await check('달력 그날: 직접 입력 두 줄 맨 앞 매수/매도, 캡처 연결 줄에도 썸네일 없음', async () => {
+  await check('달력 그날: 세 줄 맨 앞 매수/매도, 썸네일 없음(자동 인식 줄도)', async () => {
     await open('#/calendar');
     const day = `^${Y}년\\s*${M}월\\s*${D}일`;
     await clickAt(`[...document.querySelectorAll('button,[role=gridcell],a')].find(e=>{const n=(e.getAttribute('aria-label')||e.textContent||'').trim().replace(/\\s+/g,' ');const r=e.getBoundingClientRect();return new RegExp(${JSON.stringify(day)}).test(n)&&r.width>0&&!e.closest('[inert],[aria-hidden="true"]')})`, `${today} 칸`);
     await until(() => cdp.eval(visibleText(SELL.instrument)), '그날의 거래가 보이지 않음');
-    const info = await inspectUntil(inspectNamed, { items: [BUY, SELL] }, '달력 그날', () => true);
+    const info = await inspectUntil(inspectNamed, { items: ALL }, '달력 그날', () => true);
     report.notes.push(`달력 그날 줄: ${JSON.stringify(info.rows)}`);
-    [BUY, SELL].forEach((item, i) => assertRow(info.rows[i], item, `달력 ${item.word} 줄`));
+    ALL.forEach((item, i) => assertRow(info.rows[i], item, `달력 ${item.source} ${item.word} 줄`));
     assert((await overflow()) <= 0, `${WIDTH}px 가로 넘침`);
     await snap(`calendar-day-${WIDTH}`);
   });
 
   for (const item of [BUY, AUTO]) {
-    await check(`종목 화면(${item.source === 'auto' ? '자동 인식' : '직접 입력·캡처 연결'}): 줄 맨 앞 매수, 썸네일 ${item.source === 'auto' ? '있음' : '없음'}`, async () => {
+    await check(`종목 화면(${item.source === 'auto' ? '자동 인식' : '직접 입력·캡처 연결'}): 줄 맨 앞 매수, 썸네일 없음`, async () => {
       await open('#/instruments');
       const before = await cdp.eval('location.hash');
       // 이름을 품은 누를 수 있는 것 중 가장 안쪽(문서 순서에서 마지막)을 누른다.
@@ -380,7 +454,7 @@ try {
       await until(async () => (await cdp.eval('location.hash')) !== before || (await cdp.eval(visibleText('거래 내역에서 보기'))), '종목 화면으로 들어가지 못함');
       await settle();
       const info = await inspectUntil(inspectSection, { heading: '거래', word: item.word, asset: item.asset }, `종목 화면 ${item.instrument}`,
-        (r) => r.count === 1 && (item.source !== 'auto' || r.rows[0].thumbLoaded));
+        (r) => r.count === 1);
       report.notes.push(`종목 화면(${item.source}) 줄 ${info.count}개: ${JSON.stringify(info.rows)}`);
       assert.equal(info.count, 1, `종목 화면의 거래 줄 수 ${info.count}(1이어야 함)`);
       assertRow(info.rows[0], item, `종목 화면 ${item.source} 줄`);
