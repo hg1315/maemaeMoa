@@ -498,3 +498,62 @@
 
 - **바꾸지 않은 것:** 8765, NAS, 메인 폴더의 Git 상태·`app/`·`web/`, 메인 `.venv`, f17-runtime, 8780 설정, `dist`의 파일. 실제 GitHub 이슈·쓰기와 앱 시험 제보는 없다.
 - **확인하지 못한 것:** 로그인한 화면의 F19 달력·캡처 탭과 지도 설정 기억(UI는 검증 담당이 후보에서 확인), 실기기.
+
+# 0.14.0 출시: Android APK 0.14.0 배포와 8780 0.14.0 반영 (2026-11-30 UTC, 2026-12-01 KST)
+
+- **대상:** main `6f9c93b`(서버·웹 0.14.0, 서비스 워커 `moa-shell-v30`, 안드로이드 0.14.0 / versionCode 5 소스 `e2d5684`).
+  - `app/`과 `requirements.lock.txt`는 0.13.0(`dfd5c86`)과 같다.
+- **반영 전 검증(검증 담당 보고, 원장은 다시 돌리지 않음, `docs/reviews/0.14.0.md`):** APK 독립 점검 결함 후보 0, `+` 메뉴 28/28, F18 회귀 18/18, 안드로이드 단위 시험 203/203(Gradle 결과를 읽음). `--latest` 대조는 미확인으로 남겨 원장이 했다(아래 B-4).
+- 계정·기본 서버 주소·토큰은 출력하지도 적지도 않았다.
+
+## A. APK 0.14.0 배포
+
+- **helper:** 0.11.0 helper를 복사해 판 값(0.14.0 / code 5, 서명 기준 0.11.0 APK, 노트가 설명하는 `e2d5684`)을 바꿨다.
+  - Release 단계는 태그 대상을 고정 커밋 `6f9c93b`로만 받는다. 원격 main이 그 커밋을 포함하는지 본다(0.11.0 때의 태그 대상 어긋남을 막는다).
+- **실행:** 셸에만 `JAVA_HOME`=`~/.jdks/jbr-21.0.11`을 지정했다. Release는 Bash 도구에서 GCM 자격 증명으로 했다.
+
+| 단계 | 결과 |
+|---|---|
+| Check | 원본 SHA-256 `2ee1b3b5ff77afd64d116f64c69ba4b5fb5fd4df8e9a66120e3f79bd42de40c2` 일치, `com.maemaemoa.app` / code 5 / 0.14.0, 0.11.0 APK와 같은 서명. 3,258,132바이트 |
+| Copy | Git 밖 `dist/maemae-moa-0.14.0-debug.apk`(임시 이름 → 이동)가 기대값과 같음. 복사본 `apksigner verify` 통과, `SHA256.txt` 작성. 기존 0.7.0~0.11.0 APK는 그대로 |
+| Release | 대상 = 고정 커밋 `6f9c93b`(직접 지정), 원격 main이 포함, dist APK = 기대값 = `SHA256.txt`, 기존 태그·Release 없음 확인 뒤 `v0.14.0` 생성 |
+| Verify | 공개 주소에서 인증 없이 받은 APK와 `SHA256.txt`가 기대값·staging 사본과 같음. 공개 API로 draft·prerelease 아님, 첨부 정확히 두 개, 태그 `v0.14.0` → `6f9c93b` |
+| Latest | `dist/latest.json` = `{"version_name": "0.14.0", "version_code": 5, "file": "maemae-moa-0.14.0-debug.apk", "sha256": <APK 값>, "size": 3258132, "published_at": "2026-11-30T16:04:11Z"}`. 임시 파일 → 교체로 썼다. 별도 검사(BOM 없음, 키 여섯 개, 정수 code, 이름 규칙, 크기·SHA, UTC `Z`, 잔재 없음) 모두 참 |
+
+- **게시 결과:** [GitHub v0.14.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.14.0).
+  - 첨부: `maemae-moa-0.14.0-debug.apk`(SHA-256 `2ee1b3b5…40c2`), `SHA256.txt`(SHA-256 `26bc4a10892267b52aeb289787250c60bbb47dee41ce00a5b246746b9b1ef929`, APK 값 한 줄).
+  - 본문(한국어): 설치(0.11.0 위 덮어 설치, 새 권한 없음), 바뀐 것(캡처 분류하기·`maemaemoa` 폴더·확대/자르기·공유로 정리, Android 판별), 실기기에서 아직 확인하지 않은 것. 주소·계정·DB·사진·거래 정보는 없다.
+- **도중에 고친 것(원장 helper, 원격·`dist`에는 영향 없음):** Latest 단계가 처음 두 번 실패했다.
+  1. 기존 `latest.json`을 바꾸는 `[IO.File]::Replace(tmp, latest, $null)`에서 PowerShell이 `$null`을 빈 문자열로 넘겨 경로 오류가 났다. 0.11.0 때는 파일이 없어 이 길을 타지 않았다. `[NullString]::Value`로 고쳤다.
+  2. 고칠 때 줄 중간에 넣은 주석 때문에 파서 오류가 났고, 실행되지 않았다. 주석을 뺐다.
+  - 두 번 모두 교체 전에 멈춰 `latest.json`은 0.11.0 그대로 온전했고, 임시 파일도 남지 않았다. 세 번째에 성공했다.
+
+## B. 8780 0.14.0 반영 (원장 실행·확인, 16:05~16:07 UTC)
+
+- **helper:** 0.13.0 helper의 복사본에서 대상(`6f9c93b`)·되돌리기(`dfd5c86`)·판·캐시 이름, F18 기대값(0.14.0 / code 5)을 바꿨다.
+- **되돌리기 사본(고치기 전에 만듦, 반영 내내 해시 불변):** `.team/start_8780_f17_dfd5c86.ps1`(`dfd5c86`·0.13.0), `.team/f17-demo-settings_dfd5c86.json`(지금 설정과 같음). 기동 스크립트 `.team/start_8780_f17.ps1`은 `6f9c93b`·0.14.0을 고정 확인한다.
+- **메모리:** 시작 전 여유 물리 메모리는 1,710~1,812 MB, java 없음.
+
+1. **preflight(읽기만, 모두 참):** lock 같음, f17-runtime freeze = 대상 lock, 메인 `.venv` freeze = F17 기록. 데이터 판 4, `github_links` 1행, 번호 없는 unknown·sending 0건. 8765·메인 폴더(`feac98f`, 깨끗함) 기준. 반영 전 8780은 `dfd5c86`·f17-runtime. 되돌리기 사본이 0.13.0 스크립트·지금 설정과 같다.
+2. **중지·백업·기준표·전환:**
+   - 8765가 8780 트리 밖인지 확인한 뒤 8780만 중지했다.
+   - 백업 파일 4개, SHA-256 같음(`.team/f140-backup-path.txt`). 기준표 판 4, 표 21개.
+   - runtime을 `6f9c93b`로 분리 체크아웃했다(깨끗함, VERSION 0.14.0, junction 그대로, 메인 폴더 그대로).
+3. **시작과 verify(로그인 없이, 모두 참):**
+   - WMI로 시작해 16:06:29 UTC에 listener를 확인했다. 1분 안쪽 멈췄다.
+   - listener 실행 폴더가 runtime이고, 부모가 f17-runtime python이다. 런처 시작 전 확인 6개가 참이다.
+   - `/api/auth/status` 200, `/api/version` 401, `/sw.js` `moa-shell-v30`.
+   - 기존 표 21개 행 해시와 파일이 기준표와 같다.
+   - 8765 PID·실행 폴더, 메인 폴더 HEAD·`app/`·`web/`·깨끗함, 메인 `.venv` freeze, f16 파일·되돌리기 사본·런처·설정·F17 핀이 같다.
+   - 다른 셸 호출에서도 같은 PID로 살아 있다. 이번 시작 뒤 서버 기록에 오류 0줄이다.
+4. **F18 조회와 `--latest` 대조(모두 참):**
+   - 같은 코드·같은 설정의 별도 프로세스에서 `AndroidReleases`를 조회했다. 기능 켜짐, available 참, `latest.version_name` 0.14.0이고, 크기·SHA-256이 `dist\latest.json`·dist APK와 같다. 조회·서버 기록에 F18 경고가 없다.
+   - `tests/check_android.py --src android --apk <dist 0.14.0> --expect-version 0.14.0 --expect-code 5 --baseline-apk <dist 0.11.0> --latest <dist latest.json>`(f17-test python, `-I -B -X utf8`, 표준 라이브러리 + SDK aapt2·apksigner)의 결과:
+     - 판 0.14.0 / code 5 맞음.
+     - 0.11.0 대비 권한 더함·뺌 없음. 서명 인증서 SHA-256 `57f0e060…867f`로 기준과 같음.
+     - `latest.json`의 version_name·version_code·size·sha256·file 다섯 가지가 모두 APK와 같음.
+     - 결함 후보 0줄. Git에 커밋되면 안 되는 것 0.
+     - "확인 필요" 줄은 검증 담당 보고와 같은 종류(눈으로 볼 곳, 주입한 기본 주소)다. 출력에 사설 주소 값은 없다.
+
+- **바꾸지 않은 것:** 8765, NAS, 메인 폴더의 Git 상태·`app/`·`web/`, 메인 `.venv`, f17-runtime, 8780 설정, 옛 APK. `README.md`의 앱 받기 링크는 총괄이 고친다. 실제 GitHub 이슈와 앱 시험 제보는 만들지 않았다.
+- **확인하지 못한 것:** 실제 폰 설치와 0.11.0 위 덮어 설치, F20 실기기 항목(`docs/reviews/0.14.0.md` 4절), 로그인한 화면의 `+` 메뉴와 0.11.0 앱의 새 앱 띠, 실제 앱의 받기(DownloadManager).
