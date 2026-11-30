@@ -154,7 +154,9 @@ class FakeGitHub:
         self.lock = threading.Lock()
         # F17 "F16 공통 수정" 시험용 조절 손잡이(기본값은 F16 때와 같은 동작).
         self.page_size = None     # 정수면 per_page와 무관하게 그 길이로 쪽을 자른다(중간 쪽이 짧은 GitHub, B1)
-        self.link_mode = "normal"  # normal | endless | no_rel | garbage | skip_page | no_page | repositories_path
+        # normal | endless | no_rel | garbage | skip_page | no_page | repositories_path | unquoted | unquoted_mixed
+        # | superscript_page | fullwidth_page
+        self.link_mode = "normal"
         self.drop_create_labels = False   # 생성 때 라벨을 무시한다(push 권한 없는 생성, F3)
 
     # ---- 준비 ----
@@ -366,13 +368,19 @@ class FakeGitHub:
                 return self._json(200, [self._issue_json(repository, i) for i in chunk], {"link": "next page please"})
             if mode == "skip_page":
                 links.append(f'<{url(page + 2)}>; rel="next"')
+            elif mode in ("unquoted", "unquoted_mixed"):        # RFC 8288: rel 값은 따옴표 없이 올 수 있다(원장 K1)
+                links.append(f'<{url(page + 1)}>; rel=next')
+            elif mode == "superscript_page":                     # page=²(ASCII 숫자 아님, int()로도 못 읽음)
+                links.append(f'<{API}/repos/{repository}/issues?state={state}&per_page={per_page}&page=%C2%B2>; rel="next"')
+            elif mode == "fullwidth_page":                       # page=２(ASCII 숫자 아님, int()는 2로 읽는다)
+                links.append(f'<{API}/repos/{repository}/issues?state={state}&per_page={per_page}&page=%EF%BC%92>; rel="next"')
             elif mode == "no_page":
                 links.append(f'<{API}/repos/{repository}/issues?state={state}&per_page={per_page}&after=Y3Vyc29yOnYy>; rel="next"')
             elif mode == "repositories_path":
                 links.append(f'<{url(page + 1, f"{API}/repositories/424242/issues")}>; rel="next"')
             else:
                 links.append(f'<{url(page + 1)}>; rel="next"')
-            if mode != "endless":
+            if mode not in ("endless", "unquoted"):
                 links.append(f'<{url(last)}>; rel="last"')
         if page > 1:     # GitHub는 마지막 쪽에도 prev·first를 준다. link가 있다고 다음 쪽이 있는 것은 아니다.
             links.append(f'<{url(page - 1)}>; rel="prev"')
@@ -1275,6 +1283,64 @@ class ListEndChecks:
                 self.assert_stopped_without_create(response, 0, f"link {mode}")
                 self.assertEqual([page_of(c) for c in self.list_calls(before)], [1], f"{mode}: 다음 쪽을 추측해 요청했습니다")
                 self.assertFalse([c for c in self.github.calls[before:] if "after=" in c["url"]], "next URL을 따라갔습니다")
+
+    def test_unquoted_rel_next_is_not_the_end(self):
+        """원장 K1·계약 F17: 끝은 rel="next"가 없을 때다. 따옴표 없는 rel=next(RFC 8288, 홀로 또는 rel="last"와 섞임)를
+        끝으로 보면 다음 쪽의 내 표지를 못 보고 새로 만든다. 다음 쪽(page=N+1)을 읽거나 invalid_response로 멈춰야 하고,
+        어느 쪽이든 생성 POST는 0이다."""
+        space = self.space_of()
+        author = self.github.poster()
+        for mode in ("unquoted_mixed", "unquoted"):
+            with self.subTest(mode):
+                self.github.page_size, self.github.link_mode = None, "normal"
+                self.target = target = self.new_issue(title=f"따옴표 없는 rel {mode}")
+                existing = self.github.seed(REPO_NAME, "예전 글", f"요약\n\n<!-- maemaemoa:{space}:{target['id']} -->", author=author)
+                for index in range(3):     # 더 새 글이 첫 쪽을 채워 표지는 둘째 쪽에 있다
+                    self.github.seed(REPO_NAME, f"다른 글 {mode} {index}", "관계없음", author=author)
+                preview = self.preview_ok(target["id"], "제목", "요약")
+                self.github.page_size, self.github.link_mode = 2, mode
+                creates, before = len(self.github.creates()), len(self.github.calls)
+                response = self.publish(target["id"], "제목", "요약", preview["preview_hash"])
+                pages = [page_of(c) for c in self.list_calls(before)]
+                self.assertEqual(len(self.github.creates()), creates, f"{mode}: 따옴표 없는 rel=next를 목록 끝으로 보고 새로 만들었습니다")
+                if response.status_code == 502:
+                    self.assert_safe_error(response, 502, mode)
+                    self.assertEqual(pages, [1], f"{mode}: 멈췄으면 다음 쪽을 요청하지 않는다")
+                    self.status_after_stop(mode, "invalid_response")
+                else:
+                    self.assertIn(response.status_code, (OK, 409), f"{mode}: {response.text[:300]}")
+                    self.assertEqual(pages[:2], [1, 2], f"{mode}: 다음 쪽은 page=N+1")
+                    if response.status_code == OK:
+                        self.assertEqual(response.json()["number"], existing, f"{mode}: 둘째 쪽의 내 표지에 연결")
+
+    def test_non_ascii_page_number_is_invalid_response(self):
+        """원장 K1·계약 F17: next URL의 page가 ASCII 숫자가 아니면(위첨자 ², 전각 ２) page=N+1로 볼 수 없으므로 invalid_response로
+        멈춘다. 첫 등록은 생성 0·unknown 아님, 미확인 복구(refresh)는 unknown 유지. 둘 다 HTTP 500이 아니라 502다."""
+        author = self.github.poster()
+        for index in range(3):
+            self.github.seed(REPO_NAME, f"다른 글 {index}", "관계없음", author=author)
+        for mode in ("superscript_page", "fullwidth_page"):
+            with self.subTest(f"{mode} 첫 등록"):
+                self.github.page_size, self.github.link_mode = 1, mode
+                self.target = target = self.new_issue(title=f"page {mode}")
+                preview = self.preview_ok(target["id"], "제목", "요약")
+                creates, before = len(self.github.creates()), len(self.github.calls)
+                response = self.publish(target["id"], "제목", "요약", preview["preview_hash"])
+                self.assert_stopped_without_create(response, creates, f"page {mode}")
+                self.assertEqual([page_of(c) for c in self.list_calls(before)], [1], f"{mode}: 다음 쪽을 요청했습니다")
+            with self.subTest(f"{mode} 복구"):
+                self.github.page_size, self.github.link_mode = None, "normal"
+                lost_issue = self.new_issue(title=f"page {mode} 복구")
+                self.lose_create(lost_issue["id"])
+                for index in range(2):     # 더 새 글이 첫 쪽을 채워 잃은 글은 다음 쪽에 있다
+                    self.github.seed(REPO_NAME, f"복구 뒤 글 {mode} {index}", "관계없음", author=author)
+                self.github.page_size, self.github.link_mode = 1, mode
+                creates = len(self.github.creates())
+                response = self.refresh(lost_issue["id"])
+                self.assert_safe_error(response, 502, f"page {mode} 복구")
+                state = self.status(lost_issue["id"])
+                self.assertEqual((state["state"], state["number"]), ("unknown", None), f"{mode}: 멈춰도 unknown 유지")
+                self.assertEqual(len(self.github.creates()), creates, f"{mode}: 복구가 새로 만들었습니다")
 
     def test_unknown_stays_unknown_when_next_is_unreadable(self):
         target = self.new_issue(title="읽을 수 없는 link의 복구")

@@ -27,6 +27,7 @@
   상대 경로 키는 계약이 어느 쪽인지 정하지 않아 author_kind를 보지 않는다.
 - F17-A5: 첫 생성 작성자 자기 확인(R5)의 고정 문장은 정해지지 않아 "일치·불일치 실행의 서버 기록이 서로 다르고, 같은 프로세스의
   두 번째 생성에는 되풀이되지 않으며, id·토큰이 없다"만 본다. 서버 기록은 Python logging으로 남는다고 본다.
+  앱에 기록 설정이 없어 실제로 나가는 것은 루트 WARNING 이상이므로 그 수준으로 모은다(원장 K2, 총괄 2026-11-30).
 - F17-A6: 잠금 뒤 남은 1분 확인은 "묶음을 쥔 채 다른 흐름의 잠금을 기다리는" 흐름을 붙잡기 두 번으로 만들어 본다.
   그 흐름이 sending(전송 권한)이 되면 묶음을 이미 얻은 것으로 본다(계약: 묶음은 _claim 전). 스레드 순서 때문에 못 만들면
   다시 시도한다(최대 3번). 남은 시간은 요청이 가짜에 들어온 순간(붙잡기 전)으로 잰다.
@@ -422,7 +423,9 @@ class AppCase(F16Case):
         return response
 
     # ---- 보조 ----
-    def collect_logs(self):
+    def collect_logs(self, level=logging.DEBUG):
+        """루트 기록기에 수집기를 단다. level=WARNING이면 기록 설정이 없는 서버(uvicorn 기본 설정은 루트를 건드리지 않아
+        루트 WARNING)에서 실제로 나가는 것만 모인다(원장 K2)."""
         records = []
         formatter = logging.Formatter("%(levelname)s %(name)s %(message)s")
 
@@ -433,11 +436,11 @@ class AppCase(F16Case):
                 except Exception:     # noqa: BLE001 - 시험 수집기는 형식 오류로 멈추지 않는다
                     records.append(str(record.msg))
 
-        handler = Collect(level=logging.DEBUG)
+        handler = Collect(level=level)
         root = logging.getLogger()
         old_level = root.level
         root.addHandler(handler)
-        root.setLevel(logging.DEBUG)
+        root.setLevel(level)
         self.addCleanup(root.removeHandler, handler)
         self.addCleanup(root.setLevel, old_level)
         return records
@@ -802,8 +805,10 @@ class AppMarkerTests(AppCase):
 
 class AppSelfCheckTests(AppCase):
     def test_first_create_author_check_is_logged_without_ids(self):
-        """프로세스에서 처음 성공한 생성 응답의 작성자가 봇 id와 같은지 참/거짓만 고정 문장으로 남긴다(F17-A5)."""
-        records = self.collect_logs()
+        """프로세스에서 처음 성공한 생성 응답의 작성자가 봇 id와 같은지 참/거짓만 고정 문장으로 서버 기록에 남긴다(F17-A5).
+        원장 K2: 일치·불일치 모두 실제 서버 기록에 나가야 한다. 앱에 기록 설정이 없으므로 루트 WARNING(기본 설정)으로 모은다:
+        INFO로 남기면 서버 기록에 나가지 않아 여기서도 모이지 않는다."""
+        records = self.collect_logs(level=logging.WARNING)
 
         def lines(start):
             return {re.sub(r"\d+", "0", line) for line in records[start:]}
@@ -825,8 +830,8 @@ class AppSelfCheckTests(AppCase):
         number = max(n for (r, n) in self.github.issues if r == REPO_NAME)
         self.assertEqual((state["state"], state["number"]), ("published", number), "불일치여도 번호는 저장된다")
         only_match, only_mismatch = matched - mismatched, mismatched - matched
-        self.assertTrue(only_match, "일치일 때의 고정 문장이 서버 기록에 없습니다")
-        self.assertTrue(only_mismatch, "불일치일 때의 고정 문장이 서버 기록에 없습니다")
+        self.assertTrue(only_match, "일치일 때의 고정 문장이 서버 기록(WARNING 이상, 기본 기록 설정)에 없습니다")
+        self.assertTrue(only_mismatch, "불일치일 때의 고정 문장이 서버 기록(WARNING 이상, 기본 기록 설정)에 없습니다")
         self.assertFalse(only_match & later, "자기 확인은 프로세스에서 처음 성공한 생성 한 번만")
         for value in self.secret_values() + [str(FOREIGN_USER["id"])]:
             self.assertFalse([line for line in records if value in line], "서버 기록에 id·토큰·키 정보")
