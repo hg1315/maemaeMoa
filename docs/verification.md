@@ -557,3 +557,13 @@
 
 - **바꾸지 않은 것:** 8765, NAS, 메인 폴더의 Git 상태·`app/`·`web/`, 메인 `.venv`, f17-runtime, 8780 설정, 옛 APK. `README.md`의 앱 받기 링크는 총괄이 고친다. 실제 GitHub 이슈와 앱 시험 제보는 만들지 않았다.
 - **확인하지 못한 것:** 실제 폰 설치와 0.11.0 위 덮어 설치, F20 실기기 항목(`docs/reviews/0.14.0.md` 4절), 로그인한 화면의 `+` 메뉴와 0.11.0 앱의 새 앱 띠, 실제 앱의 받기(DownloadManager).
+
+# 0.15.0 반영: 8780 서버·웹 0.15.0 (2026-12-01 UTC, 2026-12-02 KST, Copilot 팀)
+
+- **대상:** main `eff188b`(서버·웹 0.15.0, 서비스 워커 `moa-shell-v31`). F22 거래 내역 `order=desc|asc`(앱 제보 5), F23 종목 구분 `category`(stock|etf)를 `/api/instruments`·`/api/instruments/map`에 더함(앱 제보 4·6). 안드로이드 네이티브 변화 없음 → APK 재빌드 없음(0.14.0 유지). `requirements.lock.txt`는 0.14.0과 같아 f17-runtime 그대로.
+- **통합:** `work/integration-0150` = origin/main `c128c10` + `work/claude-f22-f23-server`(15404b7) + `work/claude-f22-f23-mobile`(4ae1e8f) + VERSION 0.15.0 + 시험 갱신(38aade0) + `work/copilot-ledger`(331dc1b, 원장 F22 정렬·F23 지도 category). 원장 커밋은 별도 code-review 에이전트가 계약 F22·F23 대조로 검토, 지적 없음.
+- **반영 전 검증(통합 후보에서 순서대로):** 전체 Python `MOA_OCR=off` 728개 OK(건너뜀 43), `node --check` web JS 38개 통과, 임시 데이터 폴더·8772 기동 `/` 200·`/api/auth/status` 200.
+- **8780 반영:** 되돌리기 사본 `.team/start_8780_f17_6f9c93b.ps1`·`.team/f17-demo-settings_6f9c93b.json`(0.14.0) 작성 → 8780만 중지 → 데이터 백업 6개 파일 SHA-256 일치(`.team/f150-backup-path.txt`) → runtime `eff188b` 분리 체크아웃(깨끗함, VERSION 0.15.0) → `.team/start_8780_f17.ps1`(0.15.0·`eff188b` 고정 확인)로 WMI 시작.
+- **확인(로그인 없이, 모두 참):** `/api/auth/status` 200, `/api/version` 401, `/sw.js` `moa-shell-v31`, 런처 시작 전 확인 6개 참, listener 부모가 f17-runtime python, 기존 제보 5건 보존. 앱 제보 4·5·6은 `tools/issues.py close --fixed-in 0.15.0-eff188b`로 처리됨.
+- **8765:** 반영 중 herdr `매매모아 서버` 탭이 닫혀 8765가 꺼져 있었다. 코드·데이터는 바꾸지 않고 같은 메인 폴더(`feac98f`)·같은 명령(127.0.0.1)으로 숨김 재시작만 했다(`setup_required` false로 계정 보존 확인). 8765 업그레이드는 여전히 별도 사용자 결정이다.
+- **확인하지 못한 것:** 로그인한 화면의 정렬 단추·개별주/ETF 전환(브라우저·실기기), 실제 GitHub 이슈 쓰기.
