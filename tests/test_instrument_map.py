@@ -13,7 +13,7 @@ from test_ledger import LedgerCase  # noqa: E402
 
 ITEM_KEYS = {
     "name", "market", "type", "group", "trades", "buy_amount", "sell_amount", "realized_pnl", "return_rate",
-    "quantity", "cost", "avg_price", "complete", "last_date",
+    "quantity", "cost", "avg_price", "complete", "last_date", "category",
 }
 GROUP_NAMES = {"KOSPI 주식", "KOSDAQ 주식", "ETF", "기타"}
 
@@ -73,7 +73,8 @@ class InstrumentMapTests(MapCase):
             {k: items["기아"][k] for k in ITEM_KEYS},
             {"name": "기아", "market": "KOSPI", "type": "stock", "group": "KOSPI 주식", "trades": 2,
              "buy_amount": 1000, "sell_amount": 500, "realized_pnl": 100, "return_rate": 0.25,
-             "quantity": 6, "cost": 600, "avg_price": 100, "complete": True, "last_date": "2026-01-10"},
+             "quantity": 6, "cost": 600, "avg_price": 100, "complete": True, "last_date": "2026-01-10",
+             "category": "stock"},
         )
         self.assertEqual(
             {k: items["KODEX 200"][k] for k in ("group", "trades", "buy_amount", "sell_amount", "realized_pnl",
@@ -142,8 +143,40 @@ class InstrumentMapTests(MapCase):
                           "cost": 1000})
         self.assertEqual(self.by_name(self.instrument_map())["기아"]["quantity"], 6, "기본 scope는 all")
 
+    def test_category_field(self):
+        """F23: 사전에 있으면 사전 구분, 없으면 ETF·ETN 글자·운용사 상표 규칙, 그 밖은 stock."""
+        self.trade(date="2026-01-11", side="buy", instrument="지어낸테마 ETN", quantity=1, amount=100)
+        self.trade(date="2026-01-11", side="buy", instrument="KODEX 지어낸테마", quantity=1, amount=100)
+        cats = {item["name"]: item["category"] for item in self.instrument_map()["items"]}
+        self.assertEqual(cats, {"KODEX 200": "etf", "기아": "stock", "현대자동차": "stock", "알테오젠": "stock",
+                                "미지종목": "stock", "지어낸테마 ETN": "etf", "KODEX 지어낸테마": "etf"})
+
+    def test_category_filter(self):
+        everything = self.by_name(self.instrument_map())
+        etf = self.instrument_map(category="etf")
+        self.assertEqual([item["name"] for item in etf["items"]], ["KODEX 200"])
+        self.assertEqual(etf["groups"], [{"name": "ETF", "instruments": 1}], "groups도 거른 종목으로 센다")
+        self.assertEqual(etf["items"][0], everything["KODEX 200"], "거른 종목의 값은 전체 보기와 같다")
+        stock = self.instrument_map(category="stock")
+        self.assertEqual([item["name"] for item in stock["items"]], ["기아", "현대자동차", "알테오젠", "미지종목"],
+                         "정렬 규칙은 그대로")
+        self.assertNotIn("ETF", [group["name"] for group in stock["groups"]])
+        self.assertEqual(sum(group["instruments"] for group in stock["groups"]), 4)
+        for item in stock["items"]:
+            self.assertEqual(item, everything[item["name"]])
+        self.assertEqual(self.instrument_map(category="")["items"], self.instrument_map()["items"], "빈 값은 전체")
+
+    def test_category_with_period_and_scope(self):
+        body = self.instrument_map(category="stock", from_="2026-01-06", to="2026-01-07", scope="confirmed")
+        names = [item["name"] for item in body["items"]]
+        self.assertNotIn("KODEX 200", names)
+        unfiltered = self.by_name(self.instrument_map(from_="2026-01-06", to="2026-01-07", scope="confirmed"))
+        self.assertEqual(body["items"], [unfiltered[name] for name in names])
+        self.assertEqual(set(names), {name for name, item in unfiltered.items() if item["category"] == "stock"})
+
     def test_invalid_query_and_login(self):
-        for params in ({"from": "2026-02-30"}, {"to": "2026/01/01"}, {"scope": "auto"}):
+        for params in ({"from": "2026-02-30"}, {"to": "2026/01/01"}, {"scope": "auto"}, {"category": "bond"},
+                       {"category": "ETF"}, {"category": "all"}):
             with self.subTest(str(params)):
                 self.assert_error(self.client.get("/api/instruments/map", params=params), 422)
         self.forget_cookies()

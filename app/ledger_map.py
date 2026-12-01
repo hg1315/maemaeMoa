@@ -4,7 +4,8 @@
 - 기간 합계(trades·buy_amount·sell_amount·realized_pnl): 대시보드 by_instrument와 같은 ledger.instrument_totals.
 - 실현 수익률: 통계 by_instrument와 같은 ledger_stats.instrument_return_rates.
 - 보유(quantity·cost·avg_price·complete): 보유 추정과 같은 ledger_stats.positions. 기준일은 to(없으면 오늘).
-시장·구분은 종목명 사전(app/suggest.py의 market_of)에서 찾는다.
+시장·구분은 종목명 사전(app/suggest.py의 market_of)에서 찾는다. 개별주·ETF 구분(category, 계약 F23)과 그 거르기는
+사진 종목 API와 같은 app/suggest.py의 category_of·parse_category를 쓴다. 거르면 groups도 거른 종목으로 센다.
 
 지도에 오르는 종목: 기간 안에 거래가 있는 종목, 그리고 기간 안 거래는 없어도 기준일에 보유 중인(수량 > 0) 종목.
 """
@@ -19,7 +20,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from . import ledger, ledger_stats
-from .suggest import market_of
+from .suggest import category_of, market_of, parse_category
 
 _SEOUL = ZoneInfo("Asia/Seoul")
 OTHER_GROUP = "기타"
@@ -42,6 +43,7 @@ def _without_instrument(connection: sqlite3.Connection, lower: str | None, upper
 def instrument_map(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict[str, Any]:
     lower, upper = ledger.bounds(params, with_day=False)
     scope = ledger.parse_scope(params)
+    wanted = parse_category(params)
     as_of = upper or datetime.now(_SEOUL).date().isoformat()
 
     totals = {row["key"]: row for row in ledger.instrument_totals(connection, lower, upper, scope) if row["key"] is not None}
@@ -56,11 +58,15 @@ def instrument_map(connection: sqlite3.Connection, params: Mapping[str, str]) ->
         name = row["name"] if row is not None else position["name"]
         found = market_of(name)
         market, kind = found if found else (None, None)
+        category = category_of(name)
+        if wanted is not None and category != wanted:
+            continue
         items.append(
             {
                 "name": name,
                 "market": market,
                 "type": kind,
+                "category": category,
                 "group": group_name(market, kind),
                 "trades": row["trades"] if row is not None else 0,
                 "buy_amount": row["buy_amount"] if row is not None else None,
