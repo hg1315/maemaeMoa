@@ -470,7 +470,7 @@ class DeleteTests(MoaTestCase):
         stats = self.get_json("/api/stats")
         self.assertEqual((stats["assets"], stats["latest_date"]), (1, "2026-02-02"))
         instruments = self.get_json("/api/instruments")["items"]
-        self.assertIn({"name": "기아", "count": 1, "latest_date": "2026-02-02"}, instruments)
+        self.assertIn({"name": "기아", "count": 1, "latest_date": "2026-02-02", "category": "stock"}, instruments)
 
     def test_delete_everything_returns_to_empty_state(self):
         assets = [self.make_asset(dates=["2026-02-02"], status="confirmed"), self.make_asset()]

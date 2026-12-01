@@ -174,7 +174,7 @@ class InstrumentListTests(MoaTestCase):
         body = self.get_json("/api/instruments")
         self.assertEqual(set(body), {"items"})
         for item in body["items"]:
-            self.assertEqual(set(item), {"name", "count", "latest_date"})
+            self.assertEqual(set(item), {"name", "count", "latest_date", "category"})   # category: F23
             self.assertIs(type(item["count"]), int)
         return [(item["name"], item["count"], item["latest_date"]) for item in body["items"]]
 
@@ -190,6 +190,20 @@ class InstrumentListTests(MoaTestCase):
                 ("NAVER", 1, None),
             ],
         )
+
+    def test_category_field_and_filter(self):
+        """F23: 종목마다 category(stock|etf), category=stock|etf로 거르기, 모르는 값 422."""
+        body = self.get_json("/api/instruments")
+        cats = {item["name"]: item["category"] for item in body["items"]}
+        self.assertEqual(cats["KODEX 레버리지"], "etf")
+        self.assertEqual(cats["기아"], "stock")
+        self.assertEqual(cats["NAVER"], "stock")
+        etf = self.get_json("/api/instruments?category=etf")["items"]
+        self.assertEqual([item["name"] for item in etf], ["KODEX 레버리지"])
+        stock = self.get_json("/api/instruments?category=stock")["items"]
+        self.assertEqual(len(stock), len(body["items"]) - 1)
+        self.assertTrue(all(item["category"] == "stock" for item in stock))
+        self.assertEqual(self.client.get("/api/instruments?category=bond").status_code, 422)
 
     def test_count_matches_instrument_search(self):
         """실자료 시나리오 3: 같은 종목이 여러 사진에 반복된다."""
