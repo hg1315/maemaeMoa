@@ -415,6 +415,33 @@ class TradeListTests(LedgerCase):
         body = self.trades()
         self.assertEqual((len(body["items"]), body["total"]), (100, 101))
 
+    def test_order(self):
+        """F22: order=desc(기본, 지금 정렬)|asc(날짜 오름차순, 같은 날은 만든 시각 오름차순)."""
+        newest = self.ids(self.t5, self.t4, self.t3, self.t2, self.t1)
+        self.assertEqual(self.trade_ids(order="desc"), newest)
+        self.assertEqual(self.trade_ids(order=""), newest, "빈 값은 보내지 않은 것과 같다")
+        self.assertEqual(self.trade_ids(order="asc"), self.ids(self.t1, self.t2, self.t3, self.t4, self.t5))
+
+    def test_order_with_filters_and_paging(self):
+        body = self.trades(order="asc", date="2026-02-01")
+        self.assertEqual([item["id"] for item in body["items"]], self.ids(self.t2, self.t3))
+        self.assertEqual(body["total"], 2)
+        body = self.trades(order="asc", side="buy")
+        self.assertEqual([item["id"] for item in body["items"]], self.ids(self.t1, self.t3, self.t4))
+        pages = [self.trades(order="asc", limit=2, offset=offset) for offset in (0, 2, 4)]
+        self.assertEqual([page["total"] for page in pages], [5, 5, 5])
+        self.assertEqual([item["id"] for page in pages for item in page["items"]],
+                         self.ids(self.t1, self.t2, self.t3, self.t4, self.t5), "이어 불러오기도 같은 순서")
+
+    def test_unknown_order_is_422(self):
+        for value in ("ASC", "newest", "date", "1"):
+            with self.subTest(value):
+                self.assert_error(self.client.get("/api/trades", params={"order": value}), 422, value)
+
+    def test_dashboard_recent_ignores_order(self):
+        recent = self.get_json("/api/dashboard", order="asc")["recent"]
+        self.assertEqual([t["id"] for t in recent], self.ids(self.t5, self.t4, self.t3, self.t2, self.t1))
+
 
 # ---------------------------------------------------------------------------
 # 대시보드

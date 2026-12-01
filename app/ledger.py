@@ -167,6 +167,8 @@ DISPLAY_JOIN = "LEFT JOIN instruments i ON i.name_key = t.instrument_key"
 _SELECT = f"SELECT t.*, COALESCE(i.name, t.instrument) AS display FROM trades t {DISPLAY_JOIN}"
 _ORDER = "t.date DESC, t.created_at DESC, t.seq DESC"
 ORDER_ASC = "t.date, t.created_at, t.seq"
+# GET /api/trades의 order(계약 F22). 기본 desc이고, 대시보드 recent는 늘 최신순이다.
+ORDERS = ("desc", "asc")
 
 
 # ── 이름 ─────────────────────────────────────────────────────────────
@@ -431,6 +433,7 @@ class TradeQuery:
     tag_key: str | None
     limit: int
     offset: int
+    ascending: bool = False
 
 
 def flag(params: Mapping[str, str], name: str) -> bool:
@@ -470,6 +473,7 @@ def parse_trade_query(params: Mapping[str, str], paged: bool = True) -> TradeQue
         tag_key=(tag_key(tag) or None) if tag is not None else None,
         limit=_integer(params, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT, "limit") if paged else -1,
         offset=min(_integer(params, "offset", 0, 0, None, "offset"), _MAX_OFFSET) if paged else 0,
+        ascending=paged and _choice(params, "order", ORDERS, "거래 순서(order)") == "asc",
     )
 
 
@@ -944,7 +948,8 @@ def search_trades(connection: sqlite3.Connection, query: TradeQuery) -> tuple[li
     condition, values = _trade_filter(query)
     total = connection.execute(f"SELECT COUNT(*) FROM trades t{condition}", values).fetchone()[0]
     rows = connection.execute(
-        f"{_SELECT}{condition} ORDER BY {_ORDER} LIMIT ? OFFSET ?", [*values, query.limit, query.offset]
+        f"{_SELECT}{condition} ORDER BY {ORDER_ASC if query.ascending else _ORDER} LIMIT ? OFFSET ?",
+        [*values, query.limit, query.offset],
     ).fetchall()
     return hydrate(connection, rows), int(total)
 
