@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import MAX_TEXT_LENGTH, NAMES_FILE
-from .metadata import MAX_DATES, MAX_NAMES, name_key
+from .metadata import MAX_DATES, MAX_NAMES, _choice, name_key
 
 logger = logging.getLogger("moa")
 
@@ -378,3 +378,82 @@ def market_of(name: str) -> tuple[str, str] | None:
             _markets = _load_markets(NAMES_FILE)
         markets = _markets
     return markets.get(name_key(name))
+
+
+# ── 종목 구분: 개별주·ETF (계약 F23) ─────────────────────────────────
+# 사전에 있으면 사전의 구분 열(stock|etf)을 따른다(market_of와 같은 대조). 사전에 없으면 아래 규칙만 본다(네트워크 없음).
+#  1. 이름에 ETF·ETN 글자가 있다(대소문자 무시, 앞뒤가 영문자가 아닐 때만: 'Vietnam'의 etn은 아니다).
+#  2. 첫 낱말이 사전 ETF 이름들의 첫 낱말(운용사 상표: KODEX·TIGER 같은 것)과 같다(대소문자 무시).
+#  3. 영문·숫자로만 된 상표는 띄어 쓰지 않은 이름도 본다. 네 글자 이상 상표는 바로 뒤가 영문자가 아니면('KODEX200',
+#     'TIGER미국…'), 세 글자 이하 상표(ACE·SOL·BNK·DS 같은 것)는 바로 뒤가 숫자일 때만('ACE200') ETF로 본다.
+#     짧은 상표 뒤에 한글이 붙은 이름은 개별주에도 흔하기 때문이다(사전에도 있다). 한글 상표는 띄어 쓴 첫 낱말일 때만 본다.
+# ETN은 ETF 쪽에 넣는다. 그 밖은 stock이다. 사전 파일은 바꾸지 않는다.
+
+CATEGORIES = ("stock", "etf")
+_ETF_MARK = re.compile(r"(?<![a-z])et[fn](?![a-z])", re.IGNORECASE)
+_brand_lock = threading.Lock()
+_brands: tuple[frozenset[str], tuple[str, ...]] | None = None
+
+
+def _load_brands(path: Path) -> tuple[frozenset[str], tuple[str, ...]]:
+    """사전 ETF 이름들의 첫 낱말(NFKC·소문자). 둘째 값은 영문·숫자로만 된 상표(긴 것부터)."""
+    brands: set[str] = set()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("#") or not line.strip():
+                    continue
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) < 4 or parts[2].strip() != "etf":
+                    continue
+                words = unicodedata.normalize("NFKC", parts[3]).split()
+                if words:
+                    brands.add(words[0].casefold())
+    except OSError:
+        return frozenset(), ()
+    latin = tuple(sorted((b for b in brands if b.isascii() and b.isalnum()), key=len, reverse=True))
+    return frozenset(brands), latin
+
+
+def _etf_brands() -> tuple[frozenset[str], tuple[str, ...]]:
+    global _brands
+    with _brand_lock:
+        if _brands is None:
+            _brands = _load_brands(NAMES_FILE)
+        return _brands
+
+
+def category_of(name: str) -> str:
+    """종목 구분 "stock" | "etf"(계약 F23). 사전 → ETF·ETN 글자 → 상표 순서로 본다."""
+    found = market_of(name)
+    if found is not None:
+        return "etf" if found[1] == "etf" else "stock"
+    return rule_category(name)
+
+
+def rule_category(name: str) -> str:
+    """사전에 없는 이름의 구분(규칙 1~3만)."""
+    text = " ".join(unicodedata.normalize("NFKC", name).split())
+    if not text:
+        return "stock"
+    if _ETF_MARK.search(text):
+        return "etf"
+    brands, latin = _etf_brands()
+    folded = text.casefold()
+    if folded.split(" ")[0] in brands:
+        return "etf"
+    for brand in latin:
+        if folded.startswith(brand):
+            following = folded[len(brand):len(brand) + 1]
+            if not following:
+                return "etf"
+            if len(brand) >= 4 and not ("a" <= following <= "z"):
+                return "etf"
+            if len(brand) < 4 and following.isascii() and following.isdigit():
+                return "etf"
+    return "stock"
+
+
+def parse_category(params: Any) -> str | None:
+    """쿼리 category=stock|etf. 보내지 않았거나 빈 값이면 None(전체, 다른 쿼리와 같은 규칙), 모르는 값은 422."""
+    return _choice(params, "category", CATEGORIES, "종목 구분(category)")
