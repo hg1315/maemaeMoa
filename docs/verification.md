@@ -567,3 +567,11 @@
 - **확인(로그인 없이, 모두 참):** `/api/auth/status` 200, `/api/version` 401, `/sw.js` `moa-shell-v31`, 런처 시작 전 확인 6개 참, listener 부모가 f17-runtime python, 기존 제보 5건 보존. 앱 제보 4·5·6은 `tools/issues.py close --fixed-in 0.15.0-eff188b`로 처리됨.
 - **8765:** 반영 중 herdr `매매모아 서버` 탭이 닫혀 8765가 꺼져 있었다. 코드·데이터는 바꾸지 않고 같은 메인 폴더(`feac98f`)·같은 명령(127.0.0.1)으로 숨김 재시작만 했다(`setup_required` false로 계정 보존 확인). 8765 업그레이드는 여전히 별도 사용자 결정이다.
 - **확인하지 못한 것:** 로그인한 화면의 정렬 단추·개별주/ETF 전환(브라우저·실기기), 실제 GitHub 이슈 쓰기.
+# 0.15.0 APK 출시 (2026-12-01 UTC, 2026-12-02 KST, Copilot 팀)
+
+- **대상:** main `e826050`(안드로이드 versionCode 6 / 0.15.0, 판만 서버와 맞춤, 네이티브 기능 변화 없음).
+- **APK:** SHA-256 `ae847c4e48c25f791bb89cb23412e2a9e4d6ff26c29a8dc451401696cdc32b94`, 3,254,630바이트, 0.11.0·0.14.0과 같은 서명(`57f0e060…867f`), `apksigner verify` 통과.
+- **check_android.py:** 판 0.15.0 / code 6 맞음, 0.11.0 대비 권한 변화 없음, 결함 후보 0, `--latest` 다섯 항목 일치.
+- **dist:** `maemae-moa-0.15.0-debug.apk`(임시 이름 → 이동), `latest.json` 원자 교체(키 6개, BOM 없음).
+- **Release:** [v0.15.0](https://github.com/hg1315/maemaeMoa/releases/tag/v0.15.0), 태그 → `e826050`, draft·prerelease 아님, 첨부 두 개(APK, SHA256.txt), 공개 주소에서 받은 APK 해시 일치.
+- **확인하지 못한 것:** 실기기 설치(0.14.0·0.11.0 위 덮어 설치), 앱 안 F22·F23 화면.
