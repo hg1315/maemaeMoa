@@ -575,3 +575,13 @@
 - **dist:** `maemae-moa-0.15.0-debug.apk`(임시 이름 → 이동), `latest.json` 원자 교체(키 6개, BOM 없음).
 - **Release:** [v0.15.0](https://github.com/hg1315/maemaeMoa/releases/tag/v0.15.0), 태그 → `e826050`, draft·prerelease 아님, 첨부 두 개(APK, SHA256.txt), 공개 주소에서 받은 APK 해시 일치.
 - **확인하지 못한 것:** 실기기 설치(0.14.0·0.11.0 위 덮어 설치), 앱 안 F22·F23 화면.
+
+# 0.16.0 반영: 서버·웹·APK 0.16.0 (2026-12-03 UTC, 2026-12-04 KST, Copilot 팀)
+
+- **대상:** main `2fbb5af`. F24 배당금 기록(`/api/dividends`, 대시보드 `dividends`·`dividend_amount`, 앱 제보 7), F25 종목 목록 최근 거래순/처음 거래순과 `by_instrument.first_date`·종목 상세 거래 정렬(앱 제보 8), F26 처음 쓰는 사람 안내(`docs/guide.md`, 웹 `#/help`, 홈 `처음 오셨나요?`, 갤럭시 연결 화면 3단계). 서비스 워커 `moa-shell-v32`. `requirements.lock.txt`는 0.15.0과 같아 f17-runtime 그대로.
+- **구현·검증 분담(Copilot):** 계약 `066a692` → 원장 `dc8aef4`, 검증(계약만 보고 쓴 시험) `ddb5f16`, 프런트 `08635b3`·`db0ec3c`, 갤럭시 `d1a8ea1`. 별도 code-review 에이전트가 통합 diff를 검토, 지적 없음. 프런트는 임시 서버(8773)에서 헤드리스 Edge로 배당금 입력·목록·정렬·종목 날짜순·사용 안내·시작 카드를 확인.
+- **반영 전 검증(통합본에서):** 전체 Python `MOA_OCR=off` 757개 OK(건너뜀 43), web JS `node --check` 오류 0, 임시 서버 8772 `/` 200·`/api/dividends` 401(로그인 필요)·새 JS 200·`moa-shell-v32`. 안드로이드: 단위 시험 204개(실패 0), lint 통과, assembleDebug, `check_android.py` 결함 0.
+- **8780 반영:** 되돌리기 사본 `.team/start_8780_f17_eff188b.ps1`·`.team/f17-demo-settings_eff188b.json`(0.15.0) → 8780만 중지 → 데이터 백업 10개 파일 해시 일치(`.team/f160-backup-path.txt`) → runtime `2fbb5af` 분리 체크아웃 → `.team/start_8780_f17.ps1`(0.16.0·`2fbb5af` 고정)로 시작. 시작 전 확인 6개 참, `/api/auth/status` 200, LAN 주소 200. 기존 거래·사진·계정·제보 수가 백업과 같고 `dividends` 표만 새로 생김(빈 표).
+- **APK:** 0.16.0 / versionCode 7, SHA-256 `f042bc5b9114041e7872ec054e99538b8e310400157054a8f5636460059bfb5b`, 3,255,814바이트, 서명 `57f0e060…867f`(기존과 같음). `dist\latest.json` 교체(8780이 F18로 새 판을 알림), [v0.16.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.16.0)(Latest, 첨부 APK·SHA256.txt, 공개 주소에서 받은 해시 일치). README의 SHA-256 줄이 0.15.0 때 잘못 적혀 있던 것도 이번 값으로 바로잡음.
+- **앱 제보:** 7·8 처리됨(`--fixed-in 0.16.0-2fbb5af`).
+- **확인하지 못한 것:** 실기기 설치·연결 화면 문구 잘림, 앱 안 배당금 입력·종목 날짜순, 예전 서버(배당금 API 없음)에 붙은 새 웹의 동작, 배당금 '지난해' 거르기·지우기(헤드리스에서 미확인).

@@ -8,9 +8,9 @@
 
 ## 갤럭시 앱 받기
 
-- **최신 APK: [maemae-moa-0.15.0-debug.apk 내려받기](https://github.com/hg1315/maemaeMoa/releases/download/v0.15.0/maemae-moa-0.15.0-debug.apk)** (앱 0.15.0, versionCode 6 — 서버 0.15.0과 판 맞춤, 앱 기능은 0.14.0과 같음)
-- 배포 페이지: [v0.15.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.15.0) · 항상 최신: [Releases/latest](https://github.com/hg1315/maemaeMoa/releases/latest) · [지난 판 모두](https://github.com/hg1315/maemaeMoa/releases)
-- SHA-256 `2ee1b3b5ff77afd64d116f64c69ba4b5fb5fd4df8e9a66120e3f79bd42de40c2` (Release의 `SHA256.txt`와 같다)
+- **최신 APK: [maemae-moa-0.16.0-debug.apk 내려받기](https://github.com/hg1315/maemaeMoa/releases/download/v0.16.0/maemae-moa-0.16.0-debug.apk)** (앱 0.16.0, versionCode 7 — 연결 화면에 처음 쓰는 사람용 3단계 안내, 서버 0.16.0과 판 맞춤)
+- 배포 페이지: [v0.16.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.16.0) · 항상 최신: [Releases/latest](https://github.com/hg1315/maemaeMoa/releases/latest) · [지난 판 모두](https://github.com/hg1315/maemaeMoa/releases)
+- SHA-256 `f042bc5b9114041e7872ec054e99538b8e310400157054a8f5636460059bfb5b` (Release의 `SHA256.txt`와 같다)
 - 기존 앱(0.9.0·0.11.0 등) 위에 지우지 않고 덮어 설치한다(같은 서명). 0.11.0 앱은 서버 0.12.0부터 새 판을 앱 안에서 알린다. 처음 설치할 때는 폰에서 "출처를 알 수 없는 앱 설치 허용"이 필요할 수 있다.
 - 앱 화면은 연결한 서버에서 받아 오므로, 서버만 바뀐 기능은 APK를 새로 받지 않아도 보인다. 0.11.0 앱부터는 서버가 새 APK를 앱 안에서 알린다(F18, 서버 0.12.0부터).
 
@@ -22,10 +22,11 @@
 - **보유 추정**: 기록된 거래로 계산한 종목별 수량·평균 단가(이동평균법). 시세와 평가손익은 없다.
 - **월 달력**: 날마다 실현손익과 거래 수, 그날의 거래와 사진.
 - **거래 직접 입력·수정·삭제**, 거래 내역 필터, 태그·메모.
+- **배당금 기록**: 받은 날·종목·수량·금액을 기록하고 목록·홈·종목 상세에서 실현손익과 따로 모아 본다.
 - **CSV 내보내기·가져오기**, 전체 백업 zip, 비밀번호 변경.
 - **홈 화면 설치(PWA)**와 밝게·어둡게 테마.
 
-검증 결과와 아직 확인하지 못한 것은 [docs/verification.md](docs/verification.md). 현재 버전과 실제 반영 상태는 [docs/handover.md](docs/handover.md) 1절에 있다. 데모 8780은 2026-12-02 서버 0.15.0(F22: 거래 내역 최신순/오래된순 전환 / F23: 종목 탭·지도 개별주/ETF 나누기 / F20: 캡처 분류하기 / F19: 달력 하나로·캡처 올린 순·지도 설정 기억 / F17: GitHub App 봇으로 로그인 없이 제보 등록, 모든 거래 줄 맨 앞 매수/매도 / F18: 새 APK를 앱 안에서 알리고 같은 서버에서 받기)으로 반영됐고(별도 실행 폴더), 사용자 서버 8765는 0.9.0 그대로다. 갤럭시 앱 0.15.0(versionCode 6)은 2026-12-02 [GitHub v0.15.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.15.0)로 배포했다.
+검증 결과와 아직 확인하지 못한 것은 [docs/verification.md](docs/verification.md). 현재 버전과 실제 반영 상태는 [docs/handover.md](docs/handover.md) 1절에 있다. 데모 8780은 2026-12-04 서버 0.16.0(F24: 배당금 기록 / F25: 종목 목록 최근 거래순·처음 거래순 / F26: 사용 안내·첫 화면 시작 안내 / F22: 거래 내역 최신순/오래된순 전환 / F23: 종목 탭·지도 개별주/ETF 나누기 / F20: 캡처 분류하기 / F19: 달력 하나로·캡처 올린 순·지도 설정 기억 / F17: GitHub App 봇으로 로그인 없이 제보 등록, 모든 거래 줄 맨 앞 매수/매도 / F18: 새 APK를 앱 안에서 알리고 같은 서버에서 받기)으로 반영됐고(별도 실행 폴더), 사용자 서버 8765는 0.9.0 그대로다. 갤럭시 앱 0.16.0(versionCode 7)은 2026-12-04 [GitHub v0.16.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.16.0)로 배포했다.
 
 ## 팀
 
