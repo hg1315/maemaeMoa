@@ -442,6 +442,8 @@ FEATURES = {
     "same_trade": "같은 거래를 두 번 세지 않기(L7)가 main에 없다: Trade.asset_ids·conflict_with, POST /api/trades/{id}/merge",
     "same_trade_rules": "같은 거래 판정 세부(계약 81485a2: 같은 시각은 기존 값 유지, 근거 순서 유지, updated_trades 모양, "
                         "없는 into는 404)의 Ledger 수정이 main에 없다. 판정은 합치기의 없는 into가 404인지로 한다",
+    "dividends": "배당금 기록(F24)이 main에 없다: GET /api/dividends, 대시보드 totals.dividends·dividend_amount",
+    "instrument_first_date": "종목별 처음 거래 날짜(F25)가 main에 없다: 대시보드 by_instrument[].first_date",
 }
 
 # 체결 내역 화면처럼 보이는 인식 글자(지어낸 숫자). 단가 × 수량 = 금액, 매도 수익률 = 50 ÷ (400 − 50) = 14.29%.
@@ -467,6 +469,7 @@ _ROUTE_FEATURES = {
     "pwa": ("GET", "/manifest.webmanifest"),
     "collections": ("GET", "/api/collections"),
     "bulk_edit": ("POST", "/api/assets/bulk"),
+    "dividends": ("GET", "/api/dividends"),
 }
 _detected = None
 
@@ -525,6 +528,9 @@ def _probe_features():
                 missing = client.post(f"/api/trades/{trade.json()['id']}/merge", json={"into": str(uuid.uuid4())})
                 if missing.status_code == 404:
                     found.add("same_trade_rules")
+            rows = client.get("/api/dashboard").json().get("by_instrument") or []
+            if rows and "first_date" in rows[0]:
+                found.add("instrument_first_date")
             invalid = client.post("/api/trades", json={"date": "2026-01-02", "side": "buy", "quantity": 0})
             if invalid.status_code == 422 and "field" in invalid.json():
                 found.add("trade_error_field")
@@ -608,6 +614,18 @@ def _is_trade_validation(response):
     if not _TRADE_PATH.fullmatch(path) or path.rsplit("/", 1)[-1] in ("confirm", "stats", "tags"):
         return False
     return (request.method == "POST") == (path == "/api/trades")
+
+
+def _is_dividend_validation(response):
+    """F24: POST /api/dividends·PATCH /api/dividends/{id}의 422도 거래처럼 detail과 field를 둔다."""
+    request = response.request
+    if response.status_code != 422 or request.method not in ("POST", "PATCH"):
+        return False
+    path = request.url.path
+    return path == "/api/dividends" if request.method == "POST" else bool(_DIVIDEND_ITEM_PATH.fullmatch(path))
+
+
+_DIVIDEND_ITEM_PATH = re.compile(r"/api/dividends/[^/]+")
 
 
 def requires(*names):
@@ -816,8 +834,8 @@ class MoaTestCase(unittest.TestCase):
         except ValueError:
             self.fail(f"오류 본문이 JSON이 아닙니다. {where}")
         self.assertIsInstance(body, dict, where)
-        if _is_trade_validation(response) and has_feature("trade_error_field"):
-            # 계약 68037aa: 거래 검증 오류(422)는 detail과 함께 field(필드 이름 또는 null)
+        if (_is_trade_validation(response) and has_feature("trade_error_field")) or _is_dividend_validation(response):
+            # 계약 68037aa: 거래 검증 오류(422)는 detail과 함께 field(필드 이름 또는 null). F24 배당금도 같다.
             self.assertEqual(set(body), {"detail", "field"}, where)
             self.assertTrue(body["field"] is None or isinstance(body["field"], str), where)
         else:
