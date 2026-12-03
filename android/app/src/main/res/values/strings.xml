@@ -4,7 +4,9 @@
 
     <!-- 연결 -->
     <string name="pair_title">서버에 연결</string>
-    <string name="pair_intro">NAS에서 돌고 있는 매매모아 서버에 이 폰을 연결합니다. 비밀번호는 연결할 때 한 번만 쓰고 폰에 저장하지 않습니다.</string>
+    <string name="pair_intro">사용하는 매매모아 서버에 이 폰을 연결합니다. 비밀번호는 연결할 때 한 번만 쓰고 폰에 저장하지 않습니다.</string>
+    <string name="pair_steps">① 운영자에게 서버 주소와 아이디·비밀번호를 받습니다.\n② 아래에 적고 <b>연결</b>을 누릅니다.\n③ 연결 뒤 올릴 증권 앱과 자동 올리기를 고릅니다.</string>
+    <string name="pair_guide_hint">자세한 사용 안내는 연결 뒤 앱의 설정 › 사용 안내에서 볼 수 있습니다.</string>
     <string name="pair_notice_disconnected">서버와의 연결이 끊겼습니다(연결 해제 또는 비밀번호 변경). 다시 연결해 주세요.</string>
     <string name="pair_server">서버 주소</string>
     <string name="pair_server_hint">https://nas.example.ts.net</string>

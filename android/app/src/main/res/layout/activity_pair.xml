@@ -31,6 +31,18 @@
             android:text="@string/pair_intro" />
 
         <TextView
+            android:id="@+id/steps"
+            style="@style/Moa.Body"
+            android:layout_marginTop="12dp"
+            android:lineSpacingExtra="4dp"
+            android:text="@string/pair_steps" />
+
+        <TextView
+            style="@style/Moa.Muted"
+            android:layout_marginTop="8dp"
+            android:text="@string/pair_guide_hint" />
+
+        <TextView
             android:id="@+id/notice"
             style="@style/Moa.Body"
             android:layout_marginTop="16dp"
