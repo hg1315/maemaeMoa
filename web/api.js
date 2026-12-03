@@ -146,6 +146,12 @@ export const api = {
   mergeTrade: (id, into) => request('POST', `/api/trades/${encodeURIComponent(String(id))}/merge`, { body: { into } }),
   keepBothTrades: (id) => request('POST', `/api/trades/${encodeURIComponent(String(id))}/keep-both`),
 
+  // 배당금(계약 F24). 거래와 따로 저장하고 손익 합계에 섞지 않는다.
+  listDividends: (query) => request('GET', '/api/dividends', { query }),
+  createDividend: (body) => request('POST', '/api/dividends', { body }),
+  patchDividend: (id, patch) => request('PATCH', `/api/dividends/${encodeURIComponent(String(id))}`, { body: patch }),
+  deleteDividend: (id) => request('DELETE', `/api/dividends/${encodeURIComponent(String(id))}`),
+
   // 통계·보유·태그(계산값은 응답에서만 만든다)
   tradeStats: (query) => request('GET', '/api/trades/stats', { query }),
   tradeTags: () => request('GET', '/api/trades/tags'),

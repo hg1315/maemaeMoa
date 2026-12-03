@@ -400,6 +400,12 @@ export async function renderSettings(container, route, ctx) {
         h('button', { type: 'button', class: 'icon-btn', 'aria-label': '뒤로', onclick: () => ctx.back('#/home') }, icon('back')),
         h('h1', { class: 'view-title' }, '설정'),
       ),
+      // 처음 쓰는 사람을 위한 안내(F26). 맨 위에 둔다.
+      card(
+        '사용 안내',
+        h('p', { class: 'hint' }, '설치·연결부터 올리기·확인·보기·백업까지 차례대로 봅니다.'),
+        h('div', { class: 'settings-actions' }, h('a', { class: 'btn', href: '#/help' }, '사용 안내 보기')),
+      ),
       themeCard(),
       csvCard(),
       backupCard(),

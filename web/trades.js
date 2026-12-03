@@ -296,14 +296,14 @@ export function tradePager({ query, pageSize = 50, groupByDate = false, rowOpts 
 // ---------- 입력·수정 시트 ----------
 
 /** '1,523,000' / '1523000원' → 1523000, 빈 칸 → null, 숫자가 아니면 NaN. */
-function parseDigits(text) {
+export function parseDigits(text) {
   const raw = String(text).replace(/[,\s]/g, '').replace(/[원주]$/, '');
   if (!raw) return null;
   if (!/^\d+$/.test(raw)) return Number.NaN;
   return Number(raw);
 }
 
-function numberInput(value, label) {
+export function numberInput(value, label) {
   const input = h('input', {
     type: 'text',
     class: 'input num-input',
