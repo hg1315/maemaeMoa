@@ -1,4 +1,5 @@
-// 날짜별(#/calendar): 일·월·년 세 단계(F12). 달력은 하나다(F19): 거래/사진·기록일/업로드일 전환이 없고 사진은 기록일 기준만 쓴다.
+// 날짜별(#/calendar): 일·월·년·누적 네 단계(F12·F27). 달력은 하나다(F19): 거래/사진·기록일/업로드일 전환이 없고 사진은 기록일 기준만 쓴다.
+// - 누적(unit=all, F27): 격자 없이 전체 기간 종합과 연도별 누적 표. 오가는 전환은 확대·축소 없이 바로 바뀐다.
 // - 일: 월 달력과 고른 날의 거래(위)·캡처(아래). 월: 한 해 12개월(3×4). 년: 10년(3×4, 마지막 두 칸은 비움).
 // - 일 칸: 그날 실현손익 줄임값과 거래 수. 거래 없이 사진만 있는 날은 작은 점(접근성 이름에 '사진 N장').
 // - 칸의 초록은 사진(기록일) 또는 거래(거래일)가 한 건 이상 있는 기간이다.
@@ -29,6 +30,7 @@ import {
 import { openTradeDialog, pnlNode, tradePager } from './trades.js';
 import { tradesHash } from './view-trades.js';
 import { emptyPeriod, openMonthPicker, overviewMetrics, overviewMissing } from './calendar-overview.js';
+import { dataTable } from './table.js';
 import {
   MAX_YEAR,
   MIN_YEAR,
@@ -45,7 +47,8 @@ import {
 // 달력의 사진은 기록일 기준 하나다(F19).
 const PHOTO_BASIS = 'record';
 
-const LEVELS = ['day', 'month', 'year'];
+const LEVELS = ['day', 'month', 'year', 'all'];
+const LEVEL_NAMES = ['일', '월', '년', '누적'];
 
 function num(n) {
   return isNum(n) ? n : null;
@@ -84,7 +87,7 @@ export async function renderDates(container, route, ctx) {
   let month = inRangeMonth(params.get('month')) ? params.get('month') : selMonth;
   let viewYear = yearParam(params.get('year'), () => true) ?? yearOfMonth(selMonth);
   let viewDecade = yearParam(params.get('decade'), (y) => y % 10 === 0) ?? decadeOf(yearOfMonth(selMonth));
-  let unit = params.get('unit') === 'month' || params.get('unit') === 'year' ? params.get('unit') : 'day';
+  let unit = LEVELS.includes(params.get('unit')) ? params.get('unit') : 'day';
   // 달에 들어갔는데 고를 날짜를 아직 정하지 못한 상태: null | 'pending' | 'failed'
   let restoreState = null;
   let restoreToken = 0;
@@ -184,9 +187,24 @@ export async function renderDates(container, route, ctx) {
   const sumActions = h('div', { class: 'period-sum-actions' });
   const periodSum = h('section', { class: 'card period-sum', 'aria-labelledby': sumTitleId }, sumTitle, sumBody, sumActions);
 
+  // 누적 보기(F27): 전체 기간 종합과 연도별 누적 표. 값은 서버 응답 그대로다(화면에서 통화를 더하지 않는다).
+  const allTitleId = uid('all-sum');
+  const allBody = h('div', { class: 'period-sum-body' });
+  const allYearsTitleId = uid('all-years');
+  const allYears = h('div', { class: 'all-years-body' });
+  const allBoard = h(
+    'div',
+    { class: 'calendar-all' },
+    h('section', { class: 'card period-sum', 'aria-labelledby': allTitleId },
+      h('h2', { id: allTitleId, class: 'section-title', tabindex: '-1' }, '전체 기간 종합'), allBody),
+    h('section', { class: 'card period-sum', 'aria-labelledby': allYearsTitleId },
+      h('h2', { id: allYearsTitleId, class: 'section-title' }, '연도별 누적'), allYears),
+  );
+  let allToken = 0;
+
   const levelButtons = LEVELS.map((value, i) =>
-    h('button', { type: 'button', class: 'seg-btn', onclick: () => setUnit(value) }, ['일', '월', '년'][i]));
-  const levelSwitch = h('div', { class: 'segmented segmented-fill calendar-levels', role: 'group', 'aria-label': '일·월·년 보기' }, levelButtons);
+    h('button', { type: 'button', class: 'seg-btn', onclick: () => setUnit(value) }, LEVEL_NAMES[i]));
+  const levelSwitch = h('div', { class: 'segmented segmented-fill calendar-levels', role: 'group', 'aria-label': '일·월·년·누적 보기' }, levelButtons);
   const root = h(
     'section',
     { class: 'view' },
@@ -199,7 +217,7 @@ export async function renderDates(container, route, ctx) {
   );
   container.replaceChildren(root);
 
-  // ----- 좌우 밀기: 왼쪽으로 일→월→년, 오른쪽으로 년→월→일 -----
+  // ----- 좌우 밀기: 왼쪽으로 일→월→년→누적, 오른쪽으로 누적→년→월→일 -----
   const SWIPE_MIN = 50;
   const SWIPE_RATIO = 1.5;
   const EDGE = 24;
@@ -275,12 +293,22 @@ export async function renderDates(container, route, ctx) {
     for (const [i, btn] of levelButtons.entries()) btn.setAttribute('aria-pressed', String(LEVELS[i] === unit));
     monthSum.hidden = unit !== 'day';
     day.hidden = unit !== 'day';
-    periodSum.hidden = unit === 'day';
+    periodSum.hidden = unit === 'day' || unit === 'all';
   }
 
   // ----- 단계 바꾸기(확대·축소) -----
   function setUnit(value) {
     if (unit === value || !LEVELS.includes(value)) return;
+    if (value === 'all') {
+      goAll();
+      return;
+    }
+    if (unit === 'all') {
+      // 누적에서 나가는 전환은 확대·축소 없이 바로 바뀐다(F27).
+      if (value === 'day') enterMonth(selMonth);
+      else goLevel(value);
+      return;
+    }
     const zoom = LEVELS.indexOf(value) > LEVELS.indexOf(unit) ? 'out' : 'in';
     const yearCell = String(selYear());
     if (value === 'day') {
@@ -313,11 +341,100 @@ export async function renderDates(container, route, ctx) {
     loadPeriodSum();
   }
 
-  /** 년 판에서 해를 고른다: 그해의 월 판으로 확대. 다른 해면 같은 달(월)을 그해에서 고른다. */
-  function pickYear(year) {
+  /** 년 판(또는 누적 표)에서 해를 고른다: 그해의 월 판으로 간다. 다른 해면 같은 달(월)을 그해에서 고른다. */
+  function pickYear(year, { zoom = 'in' } = {}) {
     if (!(year >= MIN_YEAR && year <= MAX_YEAR)) return;
     if (year !== selYear()) selMonth = `${String(year).padStart(4, '0')}-${selMonth.slice(5, 7)}`;
-    goLevel('month', { zoom: 'in', cell: String(year) });
+    goLevel('month', zoom ? { zoom, cell: String(year) } : {});
+  }
+
+  /** 누적 보기로 간다(F27). 고른 날·달은 그대로 둔다. */
+  function goAll() {
+    restoreToken += 1;
+    boardToken += 1;
+    sumToken += 1;
+    unit = 'all';
+    renderMode();
+    stage.show(allBoard, { focus: () => allBoard.querySelector('.section-title') });
+    syncRoute();
+    loadAll();
+  }
+
+  async function loadAll() {
+    if (unit !== 'all') return;
+    const token = ++allToken;
+    allBody.replaceChildren(h('p', { class: 'list-status', role: 'status' }, '전체 기간 종합을 불러오는 중…'));
+    allYears.replaceChildren();
+    try {
+      const [data, dash] = await Promise.all([
+        getCalendarOverview('year', ''),
+        // 배당금 줄은 있을 때만 보인다. 대시보드를 읽지 못해도 누적 보기는 그대로 보인다.
+        getDashboard({}).catch(() => null),
+      ]);
+      if (token !== allToken || unit !== 'all' || !root.isConnected) return;
+      const items = overviewItems(data, 'year');
+      const totals = data.totals && typeof data.totals === 'object' ? data.totals : emptyPeriod('');
+      const empty = !(totals.record_assets > 0 || totals.trades > 0) && !items.some((row) => row.trades > 0 || row.record_assets > 0);
+      if (empty) {
+        allBody.replaceChildren(
+          h('p', { class: 'hint' }, '아직 기록이 없습니다.'),
+          h(
+            'div',
+            { class: 'empty-actions' },
+            h('a', { class: 'btn btn-primary', href: '#/upload' }, '캡처 올리기'),
+            h('button', { type: 'button', class: 'btn', onclick: () => openTradeDialog({ onSaved: () => loadAll() }) }, '거래 직접 입력'),
+          ),
+        );
+        allYears.replaceChildren(h('p', { class: 'hint' }, '기록이 있는 해가 없습니다.'));
+        return;
+      }
+      const dividend = dash && dash.totals && isNum(dash.totals.dividend_amount) ? dash.totals.dividend_amount : null;
+      allBody.replaceChildren(
+        ...[
+          overviewMetrics(totals),
+          dividend !== null
+            ? h('dl', { class: 'sum-rows overview-metrics' },
+              sumRow('배당금', h('a', { class: 'sum-link num', href: '#/dividends' }, formatWon(dividend), h('span', { 'aria-hidden': 'true' }, ' ›'))))
+            : null,
+          dividend !== null ? h('p', { class: 'hint' }, '배당금은 실현손익에 더하지 않고 따로 보입니다.') : null,
+          overviewMissing(totals),
+        ].filter(Boolean),
+      );
+      const rows = items.slice().sort((a, b) => a.period.localeCompare(b.period));
+      const hasCumulative = rows.some((row) => Object.prototype.hasOwnProperty.call(row, 'cumulative_realized_pnl'));
+      allYears.replaceChildren(
+        ...[
+          rows.length
+            ? dataTable({
+              caption: '연도별 누적 실현손익(연도 오름차순)',
+              columns: [
+                {
+                  label: '연도',
+                  cell: (row) => h('button', {
+                    type: 'button',
+                    class: 'btn btn-small all-year-link',
+                    'aria-label': `${row.period}년 월별 보기`,
+                    onclick: () => pickYear(Number(row.period), { zoom: null }),
+                  }, `${row.period}년`),
+                },
+                { label: '거래', cls: 'num', cell: (row) => formatCount(num(row.trades), '건') },
+                { label: '그해 실현손익', cls: 'num', cell: (row) => pnlNode(num(row.realized_pnl)) },
+                { label: '누적 실현손익', cls: 'num', cell: (row) => pnlNode(num(row.cumulative_realized_pnl)) },
+              ],
+              rows,
+            })
+            : h('p', { class: 'hint' }, '기록이 있는 해가 없습니다.'),
+          rows.length && !hasCumulative ? h('p', { class: 'hint' }, '이 서버는 누적 실현손익을 아직 주지 않아 —로 표시합니다.') : null,
+          rows.length ? h('p', { class: 'hint' }, '누적 실현손익은 처음 해부터 그해까지 실현손익을 더한 값입니다. 연도를 누르면 그해의 월별 보기로 갑니다.') : null,
+        ].filter(Boolean),
+      );
+    } catch (err) {
+      if (token !== allToken || unit !== 'all' || !root.isConnected) return;
+      allBody.replaceChildren(
+        h('p', { class: 'list-status is-error', role: 'alert' }, `전체 기간 종합을 불러오지 못했습니다. ${(err && err.message) || ''}`.trim()),
+        h('button', { type: 'button', class: 'btn', onclick: () => loadAll() }, '다시 조회'),
+      );
+    }
   }
 
   /**
@@ -494,7 +611,7 @@ export async function renderDates(container, route, ctx) {
 
   // ----- 선택한 달·해 종합 -----
   async function loadPeriodSum() {
-    if (unit === 'day') return;
+    if (unit === 'day' || unit === 'all') return;
     const token = ++sumToken;
     const kind = unit;
     const year = selYear();
@@ -525,7 +642,7 @@ export async function renderDates(container, route, ctx) {
   }
 
   function paintSumActions() {
-    if (unit === 'day') {
+    if (unit === 'day' || unit === 'all') {
       sumActions.replaceChildren();
       return;
     }
@@ -908,6 +1025,10 @@ export async function renderDates(container, route, ctx) {
       loadDaySummary();
       return;
     }
+    if (unit === 'all') {
+      loadAll();
+      return;
+    }
     if (unit === 'month') loadMonthBoard();
     else loadYearBoard();
     loadPeriodSum();
@@ -926,6 +1047,11 @@ export async function renderDates(container, route, ctx) {
     paintYearRange();
     stage.show(yearBoard.el);
     loadPeriodSum();
+    return;
+  }
+  if (unit === 'all') {
+    stage.show(allBoard);
+    loadAll();
     return;
   }
   if (selMonth !== monthOf(selected)) {

@@ -3604,7 +3604,17 @@ body.is-selecting .tabbar {
 
 /* 기록 있는 달의 초록 음영과 선택·초점 표시는 서로 구분한다. */
 .calendar-levels {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* 누적 보기(F27): 전체 기간 종합과 연도별 누적 표. */
+.calendar-all {
+  display: grid;
+  gap: var(--s3);
+}
+
+.all-year-link {
+  font-weight: 600;
 }
 
 .calendar-year-form {
