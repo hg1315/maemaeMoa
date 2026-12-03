@@ -58,6 +58,17 @@ class ScreensTest : RoboTestBase() {
     }
 
     @Test
+    fun pairScreenShowsThreeStepGuide() {
+        val pair = Robolectric.buildActivity(PairActivity::class.java).setup().get()
+        val steps = pair.text(R.id.steps)
+        assertTrue(pair.visible(R.id.steps))
+        assertTrue(steps.contains("① 운영자에게 서버 주소와 아이디·비밀번호를 받습니다"))
+        assertTrue(steps.contains("② 아래에 적고 연결"))
+        assertTrue(steps.contains("③ 연결 뒤 올릴 증권 앱과 자동 올리기를 고릅니다"))
+        assertFalse(pair.getString(R.string.pair_intro).contains("NAS"))
+    }
+
+    @Test
     fun publicHttpIsRefusedBeforeAnyRequest() {
         grant(Manifest.permission.READ_MEDIA_IMAGES)
         val pair = Robolectric.buildActivity(PairActivity::class.java).setup().get()
