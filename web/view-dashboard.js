@@ -16,7 +16,9 @@ import { renderHoldings } from './view-holdings.js';
 import { icon } from './icons.js';
 import { reviewHash } from './view-review.js';
 import { updateBand } from './app-update.js';
+import { dividendsHash } from './view-dividends.js';
 
+const WELCOME_KEY = 'moa-welcome-dismissed';
 const PERIOD_KEYS = PERIODS.map(([key]) => key);
 const CHART_MONTHS = 24;
 const DASH_VIEWS = [
@@ -174,6 +176,73 @@ function section(title, ...children) {
   return h('section', { class: 'card dash-section' }, h('h2', { class: 'section-title' }, title), ...children);
 }
 
+/** 배당금 목록 주소: 홈의 기간이 올해면 올해로 연다(배당금 목록에는 이번 달·최근 3개월 전환이 없다). */
+function dividendsLink(period) {
+  return dividendsHash({ period: period === 'year' ? 'year' : undefined });
+}
+
+/** 거래가 없을 때 배당금만 따로 한 줄(F24). dividend_amount가 없으면(옛 서버·기록 없음) 없다. */
+function dividendRowCard(t, period) {
+  if (!t || !isNum(t.dividend_amount)) return null;
+  const count = num(t.dividends);
+  return h(
+    'section',
+    { class: 'card list-card' },
+    h(
+      'a',
+      { class: 'row-link has-avatar', href: dividendsLink(period) },
+      h('span', { class: 'row-avatar div-avatar', 'aria-hidden': 'true' }, '배당'),
+      h(
+        'span',
+        { class: 'row-main' },
+        h('span', { class: 'row-title' }, '배당금'),
+        h('span', { class: 'row-sub' }, isNum(count) ? `${groupDigits(count)}건 · 실현손익과 따로 모읍니다` : '실현손익과 따로 모읍니다'),
+      ),
+      h('span', { class: 'row-end' }, h('span', { class: 'row-end-main num' }, formatWon(t.dividend_amount))),
+      h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
+    ),
+  );
+}
+
+function welcomeDismissed() {
+  try {
+    return localStorage.getItem(WELCOME_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** 처음 오셨나요?(F26): 닫으면 이 기기에 기억한다. 저장소를 못 쓰면 이번 화면에서만 닫힌다. */
+function welcomeCard() {
+  if (welcomeDismissed()) return null;
+  const titleId = 'welcome-title';
+  const card = h(
+    'section',
+    { class: 'card welcome-card', 'aria-labelledby': titleId },
+    h('h2', { class: 'section-title', id: titleId }, '처음 오셨나요?'),
+    h(
+      'ol',
+      { class: 'welcome-steps' },
+      h('li', null, '캡처 올리기 또는 갤럭시 앱 연결'),
+      h('li', null, '자동 인식 결과 확인'),
+      h('li', null, '대시보드·달력에서 보기'),
+    ),
+  );
+  const closeBtn = h('button', { type: 'button', class: 'btn' }, '닫기');
+  closeBtn.addEventListener('click', () => {
+    try {
+      localStorage.setItem(WELCOME_KEY, '1');
+    } catch {
+      // 저장소를 못 쓰면 이번 화면에서만 닫는다.
+    }
+    const next = card.parentElement && card.parentElement.querySelector('.dash-views a');
+    card.remove();
+    if (next) next.focus();
+  });
+  card.append(h('div', { class: 'welcome-actions' }, h('a', { class: 'btn btn-primary', href: '#/help' }, '사용 안내'), closeBtn));
+  return card;
+}
+
 /** 처음 limit줄만 보이고 '모두 보기'로 펼치는 줄 목록. */
 function limitedRows(rows, render, unit, limit = ROW_LIMIT) {
   const list = h('div', { class: 'row-list' });
@@ -194,7 +263,7 @@ function limitedRows(rows, render, unit, limit = ROW_LIMIT) {
 }
 
 /** 맨 위 카드: 실현손익(가장 큰 숫자)과 매수·매도 금액, 거래 수, 종목 수, 거래 내역·거래 입력. */
-function summaryCard(t, listHash, ctx) {
+function summaryCard(t, listHash, ctx, period) {
   const buyCount = num(t.buy_count);
   const sellCount = num(t.sell_count);
   let pnlHint;
@@ -220,6 +289,13 @@ function summaryCard(t, listHash, ctx) {
       tile('매도 금액', h('span', { class: 'num' }, formatWon(num(t.sell_amount)))),
       tile(`거래 (매수 ${isNum(buyCount) ? groupDigits(buyCount) : NONE} · 매도 ${isNum(sellCount) ? groupDigits(sellCount) : NONE})`, tradeValue),
       tile('종목', formatCount(num(t.instruments), '개')),
+      // 배당금(F24): 실현손익과 따로. 손익이 아니므로 색 없이 보인다. 옛 서버(값 없음)면 칸이 없다.
+      isNum(t.dividend_amount)
+        ? tile(
+            isNum(num(t.dividends)) ? `배당금 (${groupDigits(t.dividends)}건)` : '배당금',
+            h('a', { class: 'sum-link num', href: dividendsLink(period) }, formatWon(t.dividend_amount), h('span', { 'aria-hidden': 'true' }, ' ›')),
+          )
+        : null,
     ),
     h(
       'div',
@@ -290,7 +366,7 @@ function capturesRow(assets) {
   );
 }
 
-function emptyAll(ctx, assets) {
+function emptyAll(ctx, assets, t = null, period = 'all') {
   return h(
     'div',
     { class: 'dash-body' },
@@ -308,6 +384,7 @@ function emptyAll(ctx, assets) {
       ),
     ),
     capturesRow(assets),
+    dividendRowCard(t, period),
   );
 }
 
@@ -357,6 +434,8 @@ export async function renderDashboard(container, route, ctx) {
       h('h1', { class: 'visually-hidden' }, '홈'),
       // 앱 안에서 새 APK가 있을 때만 채워진다(계약 F18). 그 밖에는 숨긴 빈 자리.
       updateBand(),
+      // 처음 쓰는 사람에게 시작 안내(F26). 닫으면 다시 보이지 않는다. 빈 화면 안내는 그대로 둔다.
+      welcomeCard(),
       viewNav,
       periodNav,
       rangeText,
@@ -407,7 +486,7 @@ export async function renderDashboard(container, route, ctx) {
   // 거래가 하나도 없다: 0을 늘어놓지 않는다.
   if (!firstDate && !(num(t.trades) > 0)) {
     periodNav.hidden = true;
-    body.replaceChildren(emptyAll(ctx, data.assets));
+    body.replaceChildren(emptyAll(ctx, data.assets, t, period));
     return;
   }
 
@@ -449,11 +528,12 @@ export async function renderDashboard(container, route, ctx) {
         period !== 'all' ? h('a', { class: 'btn', href: dashboardHash('all', scope) }, '전체 기간 보기') : null,
       ),
     );
-    body.replaceChildren(...nodes);
+    nodes.push(dividendRowCard(t, period));
+    body.replaceChildren(...nodes.filter(Boolean));
     return;
   }
 
-  nodes.unshift(summaryCard(t, listHash, ctx));
+  nodes.unshift(summaryCard(t, listHash, ctx, period));
   // 직접 입력한 거래만 있고 캡처는 한 장도 없으면 맨 위에 캡처 올리기를 둔다.
   const assets = data && data.assets && typeof data.assets === 'object' ? data.assets : null;
   if (assets && isNum(assets.total) && assets.total === 0) nodes.unshift(firstCaptureCard());

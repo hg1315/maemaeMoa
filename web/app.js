@@ -41,6 +41,9 @@ import { renderAsset } from './view-asset.js';
 import { icon } from './icons.js';
 import { openIssueSheet, renderIssues } from './issues.js';
 import { renderReview } from './view-review.js';
+import { renderDividends } from './view-dividends.js';
+import { renderHelp, renderHelpPage } from './view-help.js';
+import { openDividendDialog } from './dividends.js';
 import {
   addUploadFiles,
   clearUploads,
@@ -59,6 +62,7 @@ const els = {
   bootMsg: $('boot-msg'),
   bootRetry: $('boot-retry'),
   auth: $('auth'),
+  guide: $('guide'),
   authLead: $('auth-lead'),
   loginForm: $('login-form'),
   setupForm: $('setup-form'),
@@ -84,10 +88,12 @@ const VIEWS = {
   settings: renderSettings,
   issues: renderIssues,
   review: renderReview,
+  dividends: renderDividends,
+  help: renderHelp,
 };
 const TAB_NAMES = ['home', 'calendar', 'captures', 'instruments'];
-// 탭이 아닌 화면이 강조할 탭. 거래 내역은 홈에서 들어오는 화면이다. 없으면 강조하지 않는다.
-const TAB_OF = { trades: 'home', settings: null, issues: null, review: null };
+// 탭이 아닌 화면이 강조할 탭. 거래 내역·배당금은 홈에서 들어오는 화면이다. 없으면 강조하지 않는다.
+const TAB_OF = { trades: 'home', dividends: 'home', settings: null, issues: null, review: null, help: null };
 
 /**
  * 뒤로 단추가 있는 하위 화면인지. 하위 화면에서는 상단 바(로고·제보·설정)를 숨기고 화면 머리가 대신한다.
@@ -96,7 +102,7 @@ const TAB_OF = { trades: 'home', settings: null, issues: null, review: null };
 function isSubScreen(r, where) {
   if (where === 'detail') return true;
   if (where === 'upload') return false;
-  if (r.name === 'trades' || r.name === 'settings' || r.name === 'issues' || r.name === 'review') return true;
+  if (['trades', 'settings', 'issues', 'review', 'dividends', 'help'].includes(r.name)) return true;
   if (r.name === 'instruments' && r.args.length) return true;
   if (r.name === 'captures' && r.args[0] === 'c') return true;
   return false;
@@ -237,7 +243,7 @@ function updateNav(routeName) {
   }
   const mark = (el, on) => (on ? el.setAttribute('aria-current', 'page') : el.removeAttribute('aria-current'));
   mark(els.recordLink, shown === 'upload');
-  mark(els.settingsLink, routeName === 'settings' || routeName === 'issues');
+  mark(els.settingsLink, routeName === 'settings' || routeName === 'issues' || routeName === 'help');
 }
 
 /** 제보에 넣는 오류 설명. 서버 오류는 상태 번호만, 화면 코드 오류는 종류와 문장만(화면 내용·금액·종목은 넣지 않는다). */
@@ -500,6 +506,7 @@ function openRecordChooser() {
     left > 0 ? `올리는 중인 사진 ${left}장이 있습니다.` : '올리면 날짜·종목·거래를 자동으로 읽습니다.',
   );
   const tradeBtn = choice('is-sub', 'pen', '거래 직접 입력', '캡처 없이 직접 적습니다.');
+  const dividendBtn = choice('is-sub', 'plus', '배당금 입력', '받은 배당금을 적습니다.');
   // 캡처 올리기 바로 아래(계약 F20 '웹 + 메뉴'): 앱 판에 따라 분류 화면 열기·새 앱 안내, 앱 밖이면 항목 없음.
   // 창을 닫아 방문 기록을 되돌린 뒤 앱 전용 주소를 연다(거래 시트처럼 되돌리기가 이동을 지우지 않게).
   const classifyItem = classifyMenuItem({
@@ -514,7 +521,7 @@ function openRecordChooser() {
     'dialog',
     { class: 'dialog dialog-sheet chooser', 'aria-labelledby': titleId },
     h('h2', { class: 'dialog-title', id: titleId }, '무엇을 기록할까요?'),
-    h('div', { class: 'choice-list' }, uploadBtn, classifyItem, tradeBtn),
+    h('div', { class: 'choice-list' }, uploadBtn, classifyItem, tradeBtn, dividendBtn),
     cancelBtn,
   );
   const close = openModal(dialog);
@@ -533,6 +540,20 @@ function openRecordChooser() {
       defaults,
       onSaved: () => {
         // 보고 있던 목록 화면에 새 거래를 반영한다. 상세·올리기 화면은 입력 중일 수 있으므로 건드리지 않는다.
+        if (shown === 'main') ctx.reload();
+      },
+    });
+  });
+  dividendBtn.addEventListener('click', () => {
+    close();
+    const r = parseHash();
+    const defaults = {};
+    if (shown === 'main' && r.name === 'calendar' && isValidYmd(r.params.get('date'))) defaults.date = r.params.get('date');
+    // 종목 상세에서 열면 그 종목으로 시작한다.
+    if (shown === 'main' && r.name === 'instruments' && r.args.length === 1) defaults.instrument = r.args[0];
+    openDividendDialog({
+      defaults,
+      onSaved: () => {
         if (shown === 'main') ctx.reload();
       },
     });
@@ -890,7 +911,50 @@ function showAuth(mode, lead) {
   let first = form.elements.username.value ? form.elements.password : form.elements.username;
   if (mode === 'setup' && setupCodeRequired && !$('setup-code').value) first = $('setup-code');
   // 휴대폰에서는 자판이 갑자기 화면을 덮지 않게 바로 초점을 주지 않는다(누르면 그때).
+  if (syncPublicHelp()) return;
   if (!hasCoarsePointer()) first.focus();
+}
+
+// ---------- 로그인 전 사용 안내(#/help, 계약 F26) ----------
+// 로그인하지 않았을 때 주소가 #/help면 로그인·불러오기 화면 대신 정적 안내를 보인다(링크 없이 글만).
+
+/** 안내를 보여야 하면 보이고 true. 아니면 안내를 걷고 밑의 화면(로그인·불러오기)을 되돌린다. */
+function syncPublicHelp() {
+  if (!active && parseHash().name === 'help') {
+    if (els.guide.hidden) {
+      renderHelpPage(els.guide, { loggedIn: false, onBack: leavePublicHelp });
+      els.guide.hidden = false;
+      window.scrollTo(0, 0);
+      const title = els.guide.querySelector('.view-title');
+      if (title) title.focus({ preventScroll: true });
+    }
+    els.auth.hidden = true;
+    els.boot.hidden = true;
+    return true;
+  }
+  if (!els.guide.hidden) {
+    els.guide.hidden = true;
+    els.guide.replaceChildren();
+    if (!active) {
+      if (els.auth.dataset.mode) els.auth.hidden = false;
+      else els.boot.hidden = false;
+    }
+  }
+  return false;
+}
+
+function leavePublicHelp() {
+  if (historyIndex > 0) {
+    history.back();
+    return;
+  }
+  history.replaceState({ idx: historyIndex }, '', '#/home');
+  syncPublicHelp();
+  const heading = $('auth-heading');
+  if (!els.auth.hidden && heading) {
+    heading.setAttribute('tabindex', '-1');
+    heading.focus({ preventScroll: true });
+  }
 }
 
 function enterApp(username) {
@@ -900,6 +964,8 @@ function enterApp(username) {
   session.username = username;
   els.auth.hidden = true;
   els.boot.hidden = true;
+  els.guide.hidden = true;
+  els.guide.replaceChildren();
   els.app.hidden = false;
   els.loginForm.reset();
   els.setupForm.reset();
@@ -1100,6 +1166,7 @@ async function checkStatus() {
   els.boot.hidden = false;
   els.bootRetry.hidden = true;
   els.bootMsg.textContent = '불러오는 중…';
+  syncPublicHelp();
   let status;
   try {
     status = await api.authStatus();
@@ -1108,6 +1175,7 @@ async function checkStatus() {
     els.bootMsg.textContent =
       err.status === 0 ? '서버에 연결할 수 없습니다. 네트워크와 서버가 켜져 있는지 확인한 뒤 다시 시도하세요.' : err.message;
     els.bootRetry.hidden = false;
+    syncPublicHelp();
     return;
   }
   setupCodeRequired = Boolean(status.setup_required && status.setup_code_required === true);
@@ -1140,6 +1208,10 @@ function boot() {
   window.addEventListener('hashchange', () => {
     const before = historyIndex;
     syncHistoryIndex();
+    if (!active) {
+      syncPublicHelp();
+      return;
+    }
     route({ nav: historyIndex < before ? 'back' : 'forward' });
   });
 

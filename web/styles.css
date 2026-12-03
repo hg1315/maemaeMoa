@@ -5705,3 +5705,91 @@ html[data-nav="back"]::view-transition-new(root) {
   white-space: nowrap;
   cursor: pointer;
 }
+
+/* ================= 배당금(F24) ================= */
+
+/* 배당금은 손익이 아니므로 빨강·파랑 대신 무채색 표시 */
+.div-avatar {
+  background: var(--fill);
+  color: var(--text-2);
+}
+
+.dividend-summary .summary-hero {
+  color: var(--text);
+}
+
+/* ================= 사용 안내(F26) ================= */
+
+.auth-help {
+  text-align: center;
+}
+
+.auth-help a {
+  display: inline-block;
+  padding: var(--s2) var(--s3);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* 로그인 전 안내: 앱 틀(상단 바·탭) 없이 혼자 보인다 */
+.guide {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: calc(var(--s3) + env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right))
+    calc(var(--s8) + env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+}
+
+.help-section {
+  display: grid;
+  gap: var(--s2);
+}
+
+.help-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--fs-md, 1.0625rem);
+  font-weight: 700;
+}
+
+.help-step {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-sm);
+}
+
+.help-text {
+  color: var(--text-2);
+  line-height: 1.6;
+}
+
+.help-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+/* 처음 오셨나요? 카드(대시보드 위) */
+.welcome-card {
+  display: grid;
+  gap: var(--s3);
+}
+
+.welcome-steps {
+  display: grid;
+  gap: var(--s1);
+  padding-left: 1.4em;
+  color: var(--text-2);
+}
+
+.welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}

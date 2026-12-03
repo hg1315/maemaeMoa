@@ -23,11 +23,11 @@ const STATUS_OPTIONS = [
 const SIDE_TEXT = { buy: '매수', sell: '매도' };
 const STATUS_TEXT = { needs_review: '확인 전', confirmed: '확인됨' };
 const ORDERS = ['desc', 'asc'];
-const ORDER_TEXT = { desc: '최신순', asc: '오래된순' };
+export const ORDER_TEXT = { desc: '최신순', asc: '오래된순' };
 const ORDER_KEY = 'moa-trades-order';
 
-/** 이 기기에 기억한 순서. 없거나 모르는 값·저장소 오류면 null. */
-function rememberedOrder() {
+/** 이 기기에 기억한 순서. 없거나 모르는 값·저장소 오류면 null. 종목 상세의 거래 목록(F25)도 같은 값을 쓴다. */
+export function rememberedOrder() {
   try {
     const value = localStorage.getItem(ORDER_KEY);
     return ORDERS.includes(value) ? value : null;
@@ -36,7 +36,7 @@ function rememberedOrder() {
   }
 }
 
-function rememberOrder(value) {
+export function rememberOrder(value) {
   if (!ORDERS.includes(value)) return;
   try {
     localStorage.setItem(ORDER_KEY, value);
@@ -330,7 +330,14 @@ export async function renderTrades(container, route, ctx) {
         { class: 'view-head is-sub' },
         h('button', { type: 'button', class: 'icon-btn', 'aria-label': '뒤로', onclick: () => ctx.back('#/home') }, icon('back')),
         h('h1', { class: 'view-title' }, '거래 내역'),
-        h('div', { class: 'head-actions' }, reportButton(), h('button', { type: 'button', class: 'btn btn-small btn-primary', onclick: addTrade }, '거래 입력')),
+        h(
+          'div',
+          { class: 'head-actions' },
+          reportButton(),
+          // 배당금은 거래가 아니라 따로 본다(F24).
+          h('a', { class: 'btn btn-small', href: '#/dividends' }, '배당금'),
+          h('button', { type: 'button', class: 'btn btn-small btn-primary', onclick: addTrade }, '거래 입력'),
+        ),
       ),
       periodNav,
       quick,
