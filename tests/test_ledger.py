@@ -30,8 +30,21 @@ LIMIT = 10**13  # 각 숫자의 절댓값은 이보다 작아야 한다
 
 
 def totals_of(expected):
-    """기대 totals. 같은 거래 기능이 들어오면 conflicts(conflict_with가 있는 거래 수)가 붙는다. 여기 거래는 모두 0이다."""
-    return {**expected, "conflicts": 0} if has_feature("same_trade") else expected
+    """기대 totals. 같은 거래 기능이 들어오면 conflicts(conflict_with가 있는 거래 수)가 붙는다. 여기 거래는 모두 0이다.
+
+    F24가 들어오면 dividends·dividend_amount가 붙는다. 여기에는 배당금이 없으므로 0과 null이다.
+    """
+    result = {**expected, "conflicts": 0} if has_feature("same_trade") else dict(expected)
+    if has_feature("dividends"):
+        result.update(dividends=0, dividend_amount=None)
+    return result
+
+
+def instrument_rows(rows, first_dates):
+    """F25가 들어오면 by_instrument 줄마다 first_date(범위 안 그 종목의 가장 이른 거래 날짜)가 붙는다."""
+    if not has_feature("instrument_first_date"):
+        return rows
+    return [{**row, "first_date": first} for row, first in zip(rows, first_dates, strict=True)]
 
 
 class LedgerCase(MoaTestCase):
@@ -95,6 +108,8 @@ class LedgerCase(MoaTestCase):
         self.assertEqual(set(body), DASHBOARD_KEYS)
         self.assertEqual(set(body["range"]), {"from", "to", "first_date", "last_date"})
         totals_keys = TOTALS_KEYS | {"conflicts"} if has_feature("same_trade") else TOTALS_KEYS
+        if has_feature("dividends"):
+            totals_keys = totals_keys | {"dividends", "dividend_amount"}
         self.assertEqual(set(body["totals"]), totals_keys)
         if "conflicts" in totals_keys:
             self.assertIs(type(body["totals"]["conflicts"]), int)
@@ -103,8 +118,9 @@ class LedgerCase(MoaTestCase):
             self.assertEqual(set(row), PERIOD_KEYS | {"month"})
         for row in body["by_date"]:
             self.assertEqual(set(row), PERIOD_KEYS | {"date"})
+        instrument_keys = INSTRUMENT_KEYS | {"first_date"} if has_feature("instrument_first_date") else INSTRUMENT_KEYS
         for row in body["by_instrument"]:
-            self.assertEqual(set(row), INSTRUMENT_KEYS, "종목별에 계약에 없는 값(평균 단가·보유량 등)")
+            self.assertEqual(set(row), instrument_keys, "종목별에 계약에 없는 값(평균 단가·보유량 등)")
         self.assertEqual(set(body["assets"]), {"total", "undated", "needs_review", "analysis_pending"})
         for row in body["recent"]:
             self.assert_trade_shape(row)
@@ -519,14 +535,29 @@ class DashboardTests(LedgerCase):
         ])
 
     def test_by_instrument_with_null_group_last(self):
-        self.assertEqual(self.dashboard()["by_instrument"], [
+        self.assertEqual(self.dashboard()["by_instrument"], instrument_rows([
             {"name": "기아", "trades": 3, "buy_quantity": 3, "buy_amount": 200, "sell_quantity": 1,
              "sell_amount": 150, "realized_pnl": 50, "last_date": "2026-03-01"},
             {"name": "현대차", "trades": 2, "buy_quantity": 3, "buy_amount": None, "sell_quantity": 1,
              "sell_amount": 20, "realized_pnl": None, "last_date": "2026-03-01"},
             {"name": None, "trades": 1, "buy_quantity": None, "buy_amount": None, "sell_quantity": 5,
              "sell_amount": 500, "realized_pnl": -30, "last_date": "2026-02-15"},
+        ], ["2026-01-31", "2026-02-01", "2026-02-15"]))
+
+    def test_by_instrument_first_date(self):
+        """F25: 각 줄의 first_date는 범위(그리고 scope) 안 그 종목의 가장 이른 거래 날짜. 정렬과 다른 값은 그대로."""
+        rows = self.dashboard()["by_instrument"]
+        self.assertEqual([(r["name"], r.get("first_date"), r["last_date"]) for r in rows], [
+            ("기아", "2026-01-31", "2026-03-01"), ("현대차", "2026-02-01", "2026-03-01"), (None, "2026-02-15", "2026-02-15"),
         ])
+        rows = self.dashboard(from_="2026-02-01", to="2026-02-28")["by_instrument"]
+        self.assertEqual([(r["name"], r.get("first_date"), r["last_date"]) for r in rows], [
+            ("기아", "2026-02-01", "2026-02-01"), ("현대차", "2026-02-01", "2026-02-01"), (None, "2026-02-15", "2026-02-15"),
+        ], "범위 안의 날짜만 본다(기아의 01-31은 범위 밖). 종목 없는 줄은 맨 뒤")
+        rows = self.dashboard(scope="confirmed")["by_instrument"]
+        self.assertEqual([(r["name"], r.get("first_date")) for r in rows],
+                         [("기아", "2026-01-31"), ("현대차", "2026-03-01"), (None, "2026-02-15")],
+                         "scope=confirmed면 확인 전 거래(현대차 02-01)는 집계하지 않는다")
 
     def test_recent_uses_trade_list_order(self):
         recent = self.dashboard()["recent"]
