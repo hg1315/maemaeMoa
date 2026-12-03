@@ -4,6 +4,8 @@
 
 `D:\project\maemae-moa`(Codex 총괄 + Copilot 3인)의 설계에서 출발해 Claude Code 에이전트 팀으로 다시 구현한 저장소다. 원래 저장소와 그 worktree는 변경하지 않는다.
 
+> **처음 쓰시나요?** 설치부터 연결·기록·보기까지 [사용 설명서](docs/guide.md)를 따라 하세요. 서버 주소와 계정은 운영자에게 받습니다.
+
 ## 갤럭시 앱 받기
 
 - **최신 APK: [maemae-moa-0.15.0-debug.apk 내려받기](https://github.com/hg1315/maemaeMoa/releases/download/v0.15.0/maemae-moa-0.15.0-debug.apk)** (앱 0.15.0, versionCode 6 — 서버 0.15.0과 판 맞춤, 앱 기능은 0.14.0과 같음)
