@@ -80,7 +80,7 @@ export async function renderDividends(container, route, ctx) {
 
   const periodNav = h(
     'div',
-    { class: 'segmented segmented-fill', role: 'group', 'aria-label': '기간' },
+    { class: 'segmented segmented-fill seg-3', role: 'group', 'aria-label': '기간' },
     PERIOD_OPTIONS.map(([key, label]) =>
       h(
         'button',
