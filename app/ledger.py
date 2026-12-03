@@ -300,6 +300,9 @@ def initialize(database: Database) -> None:
         _move_evidence(connection)
         _fill_read_at(connection)
         _rekey(connection)
+        from . import ledger_dividends  # 이 모듈을 불러 쓰는 모듈이라 여기서 불러온다.
+
+        ledger_dividends.initialize(connection)
 
 
 # ── 검증 ─────────────────────────────────────────────────────────────
@@ -1019,7 +1022,7 @@ def instrument_totals(
         "SUM(CASE WHEN t.side = 'sell' THEN t.quantity END) AS sell_quantity, "
         "SUM(CASE WHEN t.side = 'sell' THEN t.amount END) AS sell_amount, "
         "SUM(CASE WHEN t.side = 'sell' THEN t.realized_pnl END) AS realized_pnl, "
-        "MAX(t.date) AS last_date "
+        "MIN(t.date) AS first_date, MAX(t.date) AS last_date "
         f"FROM trades t {DISPLAY_JOIN}{picked} "
         "GROUP BY t.instrument_key ORDER BY t.instrument_key IS NULL, last_date DESC, name",
         values,
@@ -1060,6 +1063,9 @@ def dashboard(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict
             "realized_pnl", "unconfirmed", "conflicts", "missing_amount", "missing_pnl",
         )
     }
+    from . import ledger_dividends
+
+    totals.update(ledger_dividends.dashboard_totals(connection, lower, upper))
     first_date, last_date = overall_dates(connection)
 
     def grouped(column: str, label: str) -> list[dict[str, Any]]:
@@ -1076,7 +1082,7 @@ def dashboard(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict
             key: row[key]
             for key in (
                 "name", "trades", "buy_quantity", "buy_amount", "sell_quantity", "sell_amount",
-                "realized_pnl", "last_date",
+                "realized_pnl", "last_date", "first_date",
             )
         }
         for row in instrument_rows
@@ -1123,10 +1129,11 @@ async def _field_error(request: Request, exc: Exception) -> JSONResponse:
 
 def register(app: FastAPI, runtime: Runtime) -> None:
     """거래·대시보드·통계·보유·CSV·달력 경로. 인증·Origin·본문 크기는 GuardMiddleware가 검사한다."""
-    from . import ledger_calendar, ledger_io, ledger_map, ledger_stats  # 이 모듈을 불러 쓰는 모듈들이라 여기서 불러온다.
+    from . import ledger_calendar, ledger_dividends, ledger_io, ledger_map, ledger_stats  # 이 모듈을 불러 쓰는 모듈들이라 여기서 불러온다.
 
     # FieldError는 ApiError보다 구체적인 형이라 이 처리기가 먼저 잡는다. 다른 경로의 오류 형태는 그대로다.
     app.add_exception_handler(FieldError, _field_error)
+    ledger_dividends.register(app, runtime)
 
     @app.get("/api/calendar/months")
     def calendar_months(request: Request) -> JSONResponse:
