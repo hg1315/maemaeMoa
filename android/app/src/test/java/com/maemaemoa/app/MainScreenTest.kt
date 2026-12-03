@@ -45,6 +45,22 @@ class MainScreenTest : RoboTestBase() {
     }
 
     @Test
+    fun classifyLinkOpensTheNativeScreenOnlyForTheExactAppLink() {
+        val (main, web) = open(server())
+        val client = shadowOf(web).webViewClient
+        // 화면을 여는 사이 사진 권한 요청 같은 다른 화면도 시작될 수 있어, 시작된 것 전부에서 찾는다.
+        fun started(): List<Intent> = generateSequence { shadowOf(main).nextStartedActivity }.toList()
+        fun classify(intents: List<Intent>) = intents.filter { it.component?.className == ClassifyActivity::class.java.name }
+        started()
+        assertTrue(client.shouldOverrideUrlLoading(web, request(ClassifyActivity.LINK)))
+        assertEquals(1, classify(started()).size)
+        // 다른 앱 전용 주소는 열지 않는다(막기만 한다): 분류 화면도, 외부 앱도 열리지 않는다.
+        assertTrue(client.shouldOverrideUrlLoading(web, request("maemaemoa://somewhere")))
+        val after = started()
+        assertTrue("$after", classify(after).isEmpty() && after.none { it.data?.scheme == "maemaemoa" })
+    }
+
+    @Test
     fun webViewIsLockedDown() {
         val (_, web) = open(server())
         val settings = web.settings
@@ -57,6 +73,11 @@ class MainScreenTest : RoboTestBase() {
         assertEquals("원격 디버깅 꺼짐", false, RecordingShadowWebView.debugging)
         assertFalse(CookieManager.getInstance().acceptThirdPartyCookies(web))
         assertTrue(settings.userAgentString.contains("MaemaeMoaAndroid/1"))
+        // 0.11.0: 기존 표식 바로 뒤에 공백으로 구분한 앱 버전 토큰(웹 판별식 (?:^|\s)MaemaeMoaAndroid/1(?=\s|$)이 그대로 맞는다).
+        val ua = settings.userAgentString
+        assertTrue(ua, ua.endsWith(" MaemaeMoaAndroid/1 MaemaeMoaApp/${BuildConfig.VERSION_NAME}"))
+        assertTrue(ua, Regex("""(?:^|\s)MaemaeMoaAndroid/1(?=\s|$)""").containsMatchIn(ua))
+        assertEquals(ua, 1, Regex("""MaemaeMoaAndroid/""").findAll(ua).count())
     }
 
     @Test fun nativeMenuKeepsUploadSettingsAndKnownWebDestinations() {

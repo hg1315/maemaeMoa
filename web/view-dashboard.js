@@ -15,6 +15,7 @@ import { renderStats } from './view-stats.js';
 import { renderHoldings } from './view-holdings.js';
 import { icon } from './icons.js';
 import { reviewHash } from './view-review.js';
+import { updateBand } from './app-update.js';
 
 const PERIOD_KEYS = PERIODS.map(([key]) => key);
 const CHART_MONTHS = 24;
@@ -147,6 +148,7 @@ function monthChart(byMonth) {
 // ---------- 화면 조각 ----------
 
 const ROW_LIMIT = 6;
+const RECENT_LIMIT = 5;
 
 function notice(text, action) {
   return h('div', { class: 'notice notice-row' }, h('p', null, text), action || null);
@@ -353,6 +355,8 @@ export async function renderDashboard(container, route, ctx) {
       { class: 'view dashboard' },
       // 로고·이름·제보·설정은 모든 탭에 공통인 상단 바(index.html)에 있다.
       h('h1', { class: 'visually-hidden' }, '홈'),
+      // 앱 안에서 새 APK가 있을 때만 채워진다(계약 F18). 그 밖에는 숨긴 빈 자리.
+      updateBand(),
       viewNav,
       periodNav,
       rangeText,
@@ -459,8 +463,8 @@ export async function renderDashboard(container, route, ctx) {
   if (num(t.missing_pnl) > 0) missing.push(`실현손익이 적히지 않은 매도 ${groupDigits(t.missing_pnl)}건은 실현손익 합계에서 빠졌습니다.`);
   if (missing.length) nodes.push(h('div', { class: 'notice notice-soft' }, missing.map((m) => h('p', null, m))));
 
-  // 최근 거래
-  const recent = Array.isArray(data.recent) ? data.recent : [];
+  // 최근 거래: API의 recent(10건) 중 앞 5건만 보인다(계약 "최근 거래", 0.12.1 사용자 결정). 나머지는 '전체 보기'.
+  const recent = Array.isArray(data.recent) ? data.recent.slice(0, RECENT_LIMIT) : [];
   if (recent.length) {
     nodes.push(
       section(
@@ -470,7 +474,6 @@ export async function renderDashboard(container, route, ctx) {
           { class: 'trade-list' },
           recent.map((trade) =>
             tradeRow(trade, {
-              thumb: true,
               onEdit: (tr) => openTradeDialog({ trade: tr, onSaved: () => ctx.reload(), onDeleted: () => ctx.reload() }),
             }),
           ),

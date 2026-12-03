@@ -160,9 +160,38 @@ CREATE TABLE IF NOT EXISTS asset_origins (
     path TEXT
 );
 CREATE INDEX IF NOT EXISTS asset_origins_by_device ON asset_origins (device_id);
+
+-- 4판(계약 F16): 이 데이터 공간의 임의 UUID(key = 'space_uuid'). 이름·주소와 무관하고 한 번 만들면 바꾸지 않는다.
+-- 백업 zip의 DB에 함께 들어가므로 복원해도 같은 값이다. migrations.py가 만든다.
+CREATE TABLE IF NOT EXISTS moa_instance (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- 제보 ↔ GitHub 이슈 대응(계약 F16). 대응 키는 이 DB의 space_uuid + issue_id + repository.
+-- 행이 없으면 unpublished. 토큰·인증 헤더·원래 제보 제목/본문/처리 메모·context·첨부는 넣지 않는다.
+-- title·summary는 사용자가 확인하고 등록을 누른 공개 입력, url은 저장소와 번호로 만든 주소다.
+-- attempt는 진행 중인 전송 한 건의 권한 표(sending일 때만 값이 있다).
+CREATE TABLE IF NOT EXISTS github_links (
+    issue_id INTEGER PRIMARY KEY REFERENCES issues(id) ON DELETE CASCADE,
+    repository TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('sending', 'published', 'failed', 'unknown')),
+    attempt TEXT,
+    number INTEGER,
+    url TEXT,
+    remote_state TEXT,
+    remote_state_reason TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    synced_kind TEXT,
+    synced_status TEXT,
+    synced_at TEXT,
+    error_code TEXT,
+    updated_at TEXT NOT NULL
+);
 """
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DATABASE_NAME = "moa.sqlite3"
 
 

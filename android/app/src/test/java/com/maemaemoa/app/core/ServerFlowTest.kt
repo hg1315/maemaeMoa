@@ -50,7 +50,7 @@ class ServerFlowTest {
         // 올리기: origin을 함께 보낸다. 서버는 device에 기기 이름을 채운다.
         val shot = ScreenshotCandidate(1, "Screenshot_20261128_021500_M-STOCK.png", "DCIM/Screenshots/", System.currentTimeMillis())
         val origin1 = UploadPolicy.origin(shot, ZoneId.of("Asia/Seoul"))
-        val first = api.upload(shot.displayName, "image/png", ByteArrayInputStream(png(run + 1)), origin1)
+        val first = api.upload(shot.displayName, "image/png", ByteArrayInputStream(png(run + 1)), origin1, null)
         val assetId = first.assetId
         assertNotNull(assetId)
         assertFalse(first.duplicate)
@@ -60,7 +60,7 @@ class ServerFlowTest {
         assertTrue(api.analysisStatus().containsKey("pending"))
 
         // 같은 파일은 중복으로 돌아온다(새 사진 id 없음).
-        val again = api.upload("again.png", "image/png", ByteArrayInputStream(png(run + 1)), null)
+        val again = api.upload("again.png", "image/png", ByteArrayInputStream(png(run + 1)), null, null)
         assertNull(again.assetId)
         assertTrue(again.duplicate)
 

@@ -1,5 +1,7 @@
 // 거래 내역(#/trades): 기간·종목·매수/매도·확인 상태 필터, 날짜별 묶음, 더 보기. 줄을 누르면 수정 시트.
-// 조건은 주소에 남긴다(#/trades?from=&to=&instrument=&no_instrument=1&side=&status=).
+// 조건은 주소에 남긴다(#/trades?from=&to=&instrument=&no_instrument=1&side=&status=&order=).
+// 순서(F22): '최신순 ↓ / 오래된순 ↑' 한 단추. GET /api/trades?order=asc|desc, 날짜 묶음도 같은 순서(서버 순서대로 묶는다).
+// 주소의 order가 우선이고 이 기기에 기억한다. 주소에 없으면 기억한 값(없으면 최신순)으로 열고, 오래된순이면 주소에 싣는다.
 
 import { h } from './dom.js';
 import { groupDigits, normalizeName } from './format.js';
@@ -20,8 +22,33 @@ const STATUS_OPTIONS = [
 ];
 const SIDE_TEXT = { buy: '매수', sell: '매도' };
 const STATUS_TEXT = { needs_review: '확인 전', confirmed: '확인됨' };
+const ORDERS = ['desc', 'asc'];
+const ORDER_TEXT = { desc: '최신순', asc: '오래된순' };
+const ORDER_KEY = 'moa-trades-order';
 
-/** 거래 내역 주소. q: {from, to, instrument, no_instrument, side, status} */
+/** 이 기기에 기억한 순서. 없거나 모르는 값·저장소 오류면 null. */
+function rememberedOrder() {
+  try {
+    const value = localStorage.getItem(ORDER_KEY);
+    return ORDERS.includes(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberOrder(value) {
+  if (!ORDERS.includes(value)) return;
+  try {
+    localStorage.setItem(ORDER_KEY, value);
+  } catch {
+    // 저장소를 못 써도 주소의 순서로 그대로 동작한다.
+  }
+}
+
+/**
+ * 거래 내역 주소. q: {from, to, instrument, no_instrument, side, status, tag, order}.
+ * 순서는 오래된순일 때만 싣는다(order=asc, 계약 F22). 없으면 기억한 순서로 열리므로, 최신순으로 바꿀 때는 먼저 기억한다.
+ */
 export function tradesHash(q = {}) {
   const p = new URLSearchParams();
   if (isValidYmd(q.from)) p.set('from', q.from);
@@ -31,6 +58,7 @@ export function tradesHash(q = {}) {
   if (q.side === 'buy' || q.side === 'sell') p.set('side', q.side);
   if (q.status === 'needs_review' || q.status === 'confirmed') p.set('status', q.status);
   if (q.tag) p.set('tag', q.tag);
+  if (q.order === 'asc') p.set('order', 'asc');
   const s = p.toString();
   return s ? `#/trades?${s}` : '#/trades';
 }
@@ -46,6 +74,7 @@ function readQuery(params) {
   if (STATUS_TEXT[params.get('status')]) q.status = params.get('status');
   const tag = normalizeName(params.get('tag') || '').slice(0, 20);
   if (tag) q.tag = tag;
+  if (ORDERS.includes(params.get('order'))) q.order = params.get('order');
   return q;
 }
 
@@ -66,11 +95,19 @@ function selectField(id, label, options, value, onChange) {
 export async function renderTrades(container, route, ctx) {
   const q = readQuery(route.params);
   const today = todayYmd();
+  // 순서: 주소 → 기억 → 최신순. 주소 값은 기억하고, 기억으로 열었으면(최신순이 아니면) 주소에도 싣는다.
+  const askedOrder = q.order || null;
+  const order = askedOrder || rememberedOrder() || 'desc';
+  q.order = order;
+  if (askedOrder) rememberOrder(askedOrder);
+  else if (order !== 'desc' && ctx.replaceRoute) ctx.replaceRoute(tradesHash(q));
 
   function apply(next) {
     ctx.replaceRoute(tradesHash(next));
     ctx.reload();
   }
+  // 조건을 지워도 순서는 조건이 아니라 그대로 둔다.
+  const clearAll = () => apply({ order });
 
   // ----- 기간 단추 -----
   const presetOf = PERIODS.find(([key]) => {
@@ -169,7 +206,7 @@ export async function renderTrades(container, route, ctx) {
     h(
       'div',
       { class: 'filter-actions' },
-      h('button', { type: 'button', class: 'btn', onclick: () => apply({}) }, '모두 지우기'),
+      h('button', { type: 'button', class: 'btn', onclick: clearAll }, '모두 지우기'),
       h('button', { type: 'submit', class: 'btn btn-primary' }, '적용'),
     ),
   );
@@ -212,11 +249,27 @@ export async function renderTrades(container, route, ctx) {
   if (q.status) conds.push(STATUS_TEXT[q.status]);
   if (q.tag) conds.push(`#${q.tag}`);
   const countText = h('p', { class: 'trades-count', role: 'status' });
+  // 순서 한 단추: 글자는 지금 순서, 누르면 반대로. 화살표는 꾸밈이고 뜻은 접근성 이름에 쓴다.
+  const nextOrder = order === 'asc' ? 'desc' : 'asc';
+  const orderBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-small order-toggle',
+      'aria-label': `순서: ${ORDER_TEXT[order]}. 누르면 ${ORDER_TEXT[nextOrder]}으로 바꿉니다.`,
+      onclick: () => {
+        rememberOrder(nextOrder);
+        apply({ ...q, order: nextOrder });
+      },
+    },
+    ORDER_TEXT[order],
+    h('span', { 'aria-hidden': 'true' }, order === 'asc' ? ' ↑' : ' ↓'),
+  );
   const condLine = h(
     'div',
     { class: 'cond-line' },
     h('p', { class: 'hint' }, conds.length ? `조건: ${conds.join(' · ')}` : '모든 거래'),
-    conds.length ? h('button', { type: 'button', class: 'btn btn-small', onclick: () => apply({}) }, '조건 지우기') : null,
+    conds.length ? h('button', { type: 'button', class: 'btn btn-small', onclick: clearAll }, '조건 지우기') : null,
   );
 
   // ----- 목록 -----
@@ -228,12 +281,14 @@ export async function renderTrades(container, route, ctx) {
     side: q.side,
     status: q.status,
     tag: q.tag,
+    // 최신순은 서버 기본이라 보내지 않는다(옛 서버도 같은 목록). 이어 불러오기도 같은 순서다.
+    order: order === 'asc' ? 'asc' : undefined,
   };
   const pager = tradePager({
     query,
     pageSize: 50,
     groupByDate: true,
-    rowOpts: { thumb: true, confirmable: true },
+    rowOpts: { confirmable: true },
     onFirst: (total) => {
       countText.textContent = typeof total === 'number' ? `거래 ${groupDigits(total)}건` : '';
     },
@@ -243,7 +298,7 @@ export async function renderTrades(container, route, ctx) {
             'div',
             { class: 'empty' },
             h('p', null, '조건에 맞는 거래가 없습니다.'),
-            h('button', { type: 'button', class: 'btn', onclick: () => apply({}) }, '조건 지우기'),
+            h('button', { type: 'button', class: 'btn', onclick: clearAll }, '조건 지우기'),
           )
         : h(
             'div',
@@ -281,7 +336,7 @@ export async function renderTrades(container, route, ctx) {
       quick,
       custom,
       condLine,
-      countText,
+      h('div', { class: 'trades-list-head' }, countText, orderBtn),
       h('section', { class: 'card list-card' }, pager.el),
     ),
   );

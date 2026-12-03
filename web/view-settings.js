@@ -12,6 +12,7 @@ import { canPromptInstall, isStandalone, onInstallChange, promptInstall, swSuppo
 import { dataTable } from './table.js';
 import { icon } from './icons.js';
 import { getVersion, openIssueSheet, versionLabel } from './issues.js';
+import { appVersionBlock } from './app-update.js';
 
 const ERROR_ROWS = 50;
 
@@ -361,7 +362,7 @@ function installCard() {
 function reportCard() {
   return card(
     '버그 제보·기능 요청',
-    h('p', { class: 'hint' }, '쓰다가 이상한 것을 보거나 있었으면 하는 기능이 있으면 알려 주세요. 이 서버에만 저장됩니다.'),
+    h('p', { class: 'hint' }, '쓰다가 이상한 것을 보거나 있었으면 하는 기능이 있으면 알려 주세요. 제보 원문과 스크린샷은 이 서버에 저장되고, 제보 화면에서 따로 쓴 공개 요약만 직접 GitHub에 올릴 수 있습니다.'),
     h(
       'div',
       { class: 'settings-actions' },
@@ -410,6 +411,8 @@ export async function renderSettings(container, route, ctx) {
         logoutBtn,
       ),
       reportCard(),
+      // 앱 안에서만 '앱 버전 <판>'(새 판이 있으면 '최신 <판> · 받기'). 앱 밖 브라우저에서는 줄이 없다(계약 F18).
+      appVersionBlock(),
       versionLine(),
     ),
   );

@@ -10,6 +10,7 @@ import { confirmDialog, focusSheetStart, openModal, toast } from './components.j
 import { formatDateTime } from './dates.js';
 import { assetHash, formatBytes, thumbUrl } from './format.js';
 import { icon } from './icons.js';
+import { githubCard } from './issues-github.js';
 
 export const ISSUE_KIND_LABEL = { bug: '버그', request: '요청' };
 export const ISSUE_STATUS_LABEL = { open: '열림', in_progress: '처리 중', done: '처리됨', wontfix: '안 하기로 함' };
@@ -281,7 +282,13 @@ export function openIssueSheet({ kind = 'bug', title = '', body = '', assetId = 
     'div',
     { class: 'sheet-head' },
     heading,
-    editing ? null : h('p', { class: 'hint' }, '보낸 제보는 설정 › 내 제보에서 처리 상황을 볼 수 있습니다.'),
+    editing
+      ? null
+      : h(
+          'p',
+          { class: 'hint' },
+          '제보 원문과 스크린샷은 이 서버에 저장됩니다. GitHub에는 제보 화면에서 따로 쓴 공개 요약만 직접 올릴 수 있습니다. 처리 상황은 설정 › 내 제보에서 봅니다.',
+        ),
   );
   const dialog = h('dialog', { class: 'dialog dialog-sheet issue-sheet', 'aria-labelledby': titleId }, head, form);
 
@@ -715,6 +722,9 @@ async function renderIssueDetail(container, rawId, ctx) {
   let busy = false;
   const actionMsg = h('p', { class: 'form-msg', role: 'status' });
   const shotMsg = h('p', { class: 'form-msg', role: 'status' });
+  // GitHub 공개 카드(F16). 한 번 만들어 다시 그릴 때도 같은 것을 쓴다. 전송 중이면 지우기를 잠근다.
+  let painted = false;
+  const gh = githubCard(issue, { onBusyChange: () => { if (painted && body.isConnected) paint(); } });
 
   function say(el, text, isError = false) {
     el.textContent = text;
@@ -726,13 +736,15 @@ async function renderIssueDetail(container, rawId, ctx) {
     const closed = issue.status === 'done' || issue.status === 'wontfix';
     const editBtn = h('button', { type: 'button', class: 'btn', disabled: busy }, icon('edit', { size: 20 }), '고치기');
     const reopenBtn = closed ? h('button', { type: 'button', class: 'btn', disabled: busy }, icon('refresh', { size: 20 }), '다시 열기') : null;
-    const deleteBtn = h('button', { type: 'button', class: 'btn btn-danger', disabled: busy }, icon('trash', { size: 20 }), '지우기');
+    const sending = gh.isSending();
+    const deleteBtn = h('button', { type: 'button', class: 'btn btn-danger', disabled: busy || sending }, icon('trash', { size: 20 }), '지우기');
     editBtn.addEventListener('click', () =>
       openIssueSheet({
         issue,
         onSaved: (saved) => {
           issue = saved;
           paint();
+          gh.setIssue(saved); // 종류가 바뀌면 GitHub와 다른지(needs_sync) 다시 읽는다
         },
       }),
     );
@@ -781,7 +793,8 @@ async function renderIssueDetail(container, rawId, ctx) {
       ctxRows.length ? null : h('p', { class: 'hint' }, '화면 정보는 보내지 않았습니다.'),
     );
 
-    body.replaceChildren(main, shotsCard(), result, sent);
+    body.replaceChildren(main, gh.el, shotsCard(), result, sent);
+    painted = true;
   }
 
   function dateTime(label, iso) {
@@ -885,6 +898,7 @@ async function renderIssueDetail(container, rawId, ctx) {
       issue = await api.patchIssue(issue.id, { status: 'open' });
       busy = false;
       paint();
+      gh.setIssue(issue);
       say(actionMsg, '다시 열었습니다.');
     } catch (err) {
       busy = false;
@@ -895,23 +909,32 @@ async function renderIssueDetail(container, rawId, ctx) {
 
   async function remove() {
     if (busy) return;
+    if (gh.isSending()) {
+      say(actionMsg, 'GitHub에 보내는 중이라 지금은 지울 수 없습니다. 끝난 뒤 다시 시도해 주세요.', true);
+      return;
+    }
+    // 일반 제보는 기존 문구 그대로. GitHub에 연결됐거나 미확인이면 GitHub 글이 남는다고 덧붙인다(계약 F16).
+    const note = gh.deleteNote();
     const ok = await confirmDialog({
       title: `제보 #${issue.id}를 지울까요?`,
-      message: '붙인 스크린샷도 함께 지워지고 되돌릴 수 없습니다.',
+      message: note ? `붙인 스크린샷도 함께 지워지고 되돌릴 수 없습니다. ${note}` : '붙인 스크린샷도 함께 지워지고 되돌릴 수 없습니다.',
       confirmLabel: '지우기',
       danger: true,
     });
-    if (!ok || busy) return;
+    if (!ok || busy || gh.isSending()) return;
     busy = true;
     paint();
     try {
       await api.deleteIssue(issue.id);
+      gh.dispose();
       toast(`제보 #${issue.id}를 지웠습니다.`);
       ctx.back('#/issues');
     } catch (err) {
       busy = false;
       paint();
       say(actionMsg, err.message, true);
+      // 409: 그사이 GitHub 전송이 시작됐다. 상태를 다시 읽어 지우기를 잠근다.
+      if (err.status === 409) gh.setIssue(issue);
     }
   }
 

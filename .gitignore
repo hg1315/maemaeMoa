@@ -37,3 +37,9 @@ Thumbs.db
 
 # Built app packages
 /dist/
+
+# Local issue exports may contain private report text
+/issues/
+
+# GitHub App 개인 키 (F17)
+*.pem

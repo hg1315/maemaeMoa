@@ -20,3 +20,6 @@ tzdata==2026.6
 uvicorn==0.54.0
 pytesseract==0.3.13
 packaging==26.3
+cryptography==50.0.2
+cffi==2.1.1
+pycparser==3.12

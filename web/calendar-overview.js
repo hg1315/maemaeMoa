@@ -42,7 +42,8 @@ function yearControl(year, change) {
   return el;
 }
 
-export function openMonthPicker({ month, basis = 'record', onSelect }) {
+/** 달 선택 시트. 초록은 사진(기록일) 또는 거래가 있는 달이다(달력의 사진 기준은 기록일 하나, F19). */
+export function openMonthPicker({ month, onSelect }) {
   const parsed = parseMonth(month);
   let year = Math.max(1900, parsed.y);
   let token = 0;
@@ -56,7 +57,7 @@ export function openMonthPicker({ month, basis = 'record', onSelect }) {
   const control = yearControl(year, (next) => { year = next; load(); });
   const dialog = h('dialog', { class: 'dialog dialog-sheet', 'aria-labelledby': titleId },
     h('header', { class: 'sheet-head' }, title), control,
-    h('p', { class: 'hint' }, `${basis === 'upload' ? '업로드일' : '기록일'} 기준 사진 또는 거래가 있는 달을 초록색으로 표시합니다.`),
+    h('p', { class: 'hint' }, '거래 또는 사진(기록일 기준)이 있는 달을 초록색으로 표시합니다.'),
     grid, status, retry, cancel,
   );
   let stop = () => {};
@@ -82,7 +83,7 @@ export function openMonthPicker({ month, basis = 'record', onSelect }) {
     status.textContent = '기록 있는 달을 확인하는 중…';
     paint();
     try {
-      const data = await getCalendarMonths(String(year), basis);
+      const data = await getCalendarMonths(String(year), 'record');
       if (closed || mine !== token) return;
       if (!Array.isArray(data.months)) throw new Error('달 목록 응답을 읽지 못했습니다.');
       paint(data.months);
@@ -102,12 +103,11 @@ export function openMonthPicker({ month, basis = 'record', onSelect }) {
   focusSheetStart(title, null);
 }
 
-/** 선택한 기간 종합의 항목. 값은 /api/calendar/overview의 그 기간 행 그대로다. */
+/** 선택한 기간 종합의 항목. 값은 /api/calendar/overview의 그 기간 행 그대로다. 사진은 기록일 기준만 보인다(F19). */
 export function overviewMetrics(row) {
   const line = (label, value) => h('div', { class: 'sum-row' }, h('dt', null, label), h('dd', { class: 'num' }, value));
   return h('dl', { class: 'sum-rows overview-metrics' },
     line('기록한 사진', `${groupDigits(row.record_assets)}장`),
-    line('업로드한 사진', `${groupDigits(row.uploaded_assets)}장`),
     line('거래', `${groupDigits(row.trades)}건`),
     line('실현손익', pnlNode(row.realized_pnl)),
     line('매수 금액', formatWon(row.buy_amount)),

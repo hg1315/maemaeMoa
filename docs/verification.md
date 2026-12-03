@@ -182,9 +182,396 @@
 ## F15 달력 좌우 밀기 (2026-11-30, Copilot 팀)
 
 - **병합:** `2457d3b`(work/copilot-mobile: 7beee25·7d81000·12056c0·6569485), `31ae34f`(work/copilot-review: a0a3d05·2392e1b).
-- **동작:** 일·월·년 판 위에서 오른쪽으로 밀면 일→월→년, 왼쪽으로 밀면 년→월→일. 기준은 가로 50px 이상, 세로의 1.5배 이상, 화면 가장자리 24px 밖에서 시작, 손가락 하나(touch·pen). 전환 중 입력과 밀기 직후의 누름은 무시한다.
+- **동작:** 일·월·년 판 위에서 왼쪽으로 밀면 일→월→년, 오른쪽으로 밀면 년→월→일(사용자 피드백으로 뒤집은 방향, `c6e84a6`; 처음 기록은 반대였다). 기준은 가로 50px 이상, 세로의 1.5배 이상, 화면 가장자리 24px 밖에서 시작, 손가락 하나(touch·pen). 전환 중 입력과 밀기 직후의 누름은 무시한다.
 - **검토 중 고친 것:** 빠르게 민 뒤 0.4초 안의 첫 탭이 사라졌다. 가로 밀기에 남은 브라우저 관성을 다음 탭이 멈추는 데 쓰였기 때문이다. 가로로 판정된 밀기의 `touchmove`에서 `preventDefault`를 불러 고쳤다(6569485).
 - **독립 검증(copilot-reviewer):** 헤드리스 `tests/check_calendar_swipe.mjs` 25개 모두 통과. 꺾인 밀기와 판 위 세로 스크롤 항목을 포함한다. 앱 밖 출처의 CSP `unsafe-eval` 로그는 앱 오류로 세지 않았다.
 - **총괄 확인:** 병합본에서 전체 테스트 583개 통과(`MOA_OCR=off`), `web/*.js` 문법 검사 통과. 8780은 웹 파일을 디스크에서 읽으므로 재시작 없이 `moa-shell-v22`와 밀기 코드가 나가는 것을 확인했다.
 - **확인하지 못한 것:** 실제 갤럭시의 손 느낌, 안드로이드 뒤로가기 제스처와의 충돌, 펜, 360px 폭, 어두운 화면, 기록 있는 달.
 - **범위:** 웹만 바뀌어 APK 재빌드는 필요 없다. 서버 코드와 실제 사용자 자료는 바꾸지 않았다.
+
+# F16 GitHub Issues 연동 0.10.0 검증과 8780 격리 반영 (2026-11-30)
+
+- 기준: 계약 F16(`0ee8575`, `d275b86`, `7d0dcfc`, `67946ad`, `49df35c`)과 `docs/tasks/F16-github-issues.md`·`F16-resume.md`.
+- 실제 계정·토큰·사용자 이름·자료 개수와 내용·LAN 주소는 적지 않는다.
+
+## 반영 전 검증 (검증 담당 보고, 원장은 다시 돌리지 않음)
+
+| 검증 | 대상 | 결과 |
+|---|---|---|
+| 집중 Python(F16 54·issues 35·tools 10·F13 29) | 후보 `57f8224` | 128개 통과, 실패·오류·건너뜀 0(119.8초) |
+| 전체 Python | 후보 `57f8224` | 637개 통과, 실패·오류·건너뜀 0(306.0초) |
+| 실제 F16 API + 가짜 GitHub UI(행복 경로) | 후보 `b28b198` | 27/27 |
+| 같은 UI v2(초점 포함) | 후보 `f6312b8` | 32/32 |
+
+- **앞선 회차:**
+  - `53e4f1c` 집중에서 시험 바인딩 문제로 실패 1·오류 51이 났다. `997ed1e`에서 고쳤다.
+  - `11676f2`에서 123/126이었다(계약이 정하지 않은 값 3건). 계약 `49df35c` 판정으로 시험을 조정했다(`aa72e53`).
+- 프런트 CDP 모의 smoke 40/40은 서버 통합 검증으로 보지 않는다.
+- 실행 커밋 `0a6e93a`의 app·web·tests·tools·VERSION은 UI 통과 커밋 `f6312b8`과 같다(원장 확인). 차이는 검증 보고 문서뿐이다.
+- Python 637을 통과한 `57f8224`와는 app·tests·tools·VERSION이 같다. web은 초점 보완 `5c12ca8`(`web/issues-github.js`)만 다르고, 이것은 UI v2 32/32로 확인했다.
+- 상세: `docs/reviews/f16-github.md`(검증), `docs/reviews/f16-github-ops.md`(원장 교차 검토·운영 helper·반영 기록).
+
+## 8780 격리 반영 (원장 실행·확인, 2026-11-30 02:37~02:44 UTC)
+
+1. **격리 근거:** 8765와 8780은 모두 메인 폴더를 현재 폴더로 돌고 있었다. 앱의 웹 루트는 `<현재 폴더>\web`이다. 그래서 8780만 별도 영구 runtime worktree `D:\project\maemae-moa-release-8780`(분리 체크아웃 `0a6e93a`)에서 띄운다.
+2. **runtime 준비:** worktree를 만들고 `.venv`·`.tools\tessdata` junction 둘을 걸었다.
+   - `mklink` 인자가 Git Bash에서 바뀌어 실패해, PowerShell `New-Item`으로 다시 만들었다.
+3. **반영 전 확인(helper):** 모두 참이었다.
+   - preflight: 데이터 폴더 핀, 8780 핀 PID·런처, 8765·8780 실행 폴더, 메인 폴더 상태
+   - probe: GCM 비대화형 조회, 저장소 GET, `GET /user`
+   - switch: runtime = 실행 커밋, 원격 main에서 빨리감기 가능, 메인 폴더 불변
+4. **8780 중지:** 8765 부모 체인이 8780 트리 밖인지 먼저 확인한 뒤, 핀의 런처에만 중지를 걸었다.
+   - 중지 뒤 포트 확인 조회가 빈 결과를 실패로 판정해 helper가 멈췄다(PowerShell 종료 코드).
+   - 복원이나 다른 중지는 하지 않았다.
+   - 조회만 고쳤다(전체 Listen 조회 `-ErrorAction Stop` + 포트 필터). 독립 재검토 차단 0을 받고, 핀은 다시 쓰지 않고 백업부터 이어갔다.
+   - 8780은 약 5분 멈췄다.
+5. **백업:** 데이터 폴더 전체 복사본의 SHA-256이 원본과 같았다. 위치는 Git 밖 `.team/f16-backup-path.txt`에만 적었다. 기준표는 판 3이었다.
+6. **설정:** `.team/f16-demo-settings.json` = 기존 설정 + GitHub 키 셋. 토큰 값은 없고, 데이터 폴더는 절대 경로다. 기존 `.team/f11-demo-settings.json`은 그대로다.
+7. **시작:** runtime에서 숨김 시작했다. 시작 때 스키마 3→4가 일어났다. 8780 실행 폴더가 runtime임을 확인했다.
+8. **verify(모두 참):**
+   - 판 4, 외래키 정상. 기존 사용자·세션·기기·사진·거래·제보·첨부와 기타 표·파일이 보존됐다. 새 표는 정확히 `moa_instance` 1행·`github_links` 0행이다.
+   - 로그인 200·신원 일치 → `/api/version` 0.10.0 → `/api/integrations/github` enabled·available·ready·고정 저장소·public → 그 세션만 로그아웃, 옛 쿠키 인증 해제.
+   - 확인 세션·시험 제보 잔재 0.
+   - 8765 PID·실행 폴더, 메인 폴더 HEAD·`app/`·`web/` 트리·깨끗함이 반영 전과 같다.
+   - 검증용 보호 입력(사용자가 직접 준 추가 관리자 값, 현재 사용자 전용 TEMP 파일)은 verify 직후 지웠다.
+9. **원격 main:** `0f5a00b..0a6e93a`를 명시 refspec으로 빨리감기 push했다(강제 없음). 로컬 `main`은 메인 폴더 고정을 위해 `feac98f`에 남겼다.
+
+- **바꾸지 않은 것:** 8765·NAS·메인 폴더 app/web은 바꾸지 않았다. 실제 GitHub 이슈와 앱 시험 제보는 만들지 않았다.
+
+## 확인하지 못한 것
+
+- 실제 GitHub에 이슈를 만드는 쓰기. 사용자가 앱에서 처음 등록할 때 일어난다.
+- 실기기 화면.
+- runtime worktree에서의 실제 사진 인식(인식 데이터 junction만 확인).
+- 8765의 0.10 전환(하지 않았다).
+
+# F17 GitHub App(로그인 없이 등록) 0.11.0 8780 반영 (2026-11-30)
+
+- 기준: 계약 F17(`docs/api-contract.md`), 설계 `docs/design/github-app-no-login.md` 3판 11절, 총괄 배정(대상 main `f746984`, VERSION 0.11.0).
+- Client ID·키 경로·키 내용·토큰·설치 id·봇 id·계정·자료 개수와 내용은 적지 않는다. 키 위치는 폴더 경로만 적는다.
+
+## 반영 전 검증 (총괄 보고, 원장은 다시 돌리지 않음)
+
+- f17-test 가상환경에서 집중 155/155, 전체 Python 693/693(건너뜀 0).
+- UI: 거래 줄 7/7, 등록 화면 32/32·40/40, 게시자 app·token 각 11/11. 상세는 `docs/reviews/f17-github-app.md`.
+- 원장 코드 검토(`docs/reviews/f17-github-app-code.md`)의 K1·K2·C1 반영을 총괄이 확인했다.
+
+## 8780 반영 (원장 실행·확인, 2026-11-30 10:04~10:05 UTC)
+
+모든 단계는 참/거짓·개수만 출력하는 helper로 했다. 키 폴더·파일에는 `Test-Path`와 `Get-Acl`만 썼다(나열·읽기 없음).
+
+1. **f17-runtime 가상환경(설계 8.3):** `D:\project\maemae-moa-venvs\f17-runtime`.
+   - 메인 `.venv`의 기반 Python 3.12.3으로 만들었다. 설치 전 freeze는 비어 있었다.
+   - `f746984`의 `requirements.lock.txt`를 `--no-deps --only-binary=:all:`로 설치했다.
+   - freeze 집합이 lock과 같다(25줄). 메인 `.venv` freeze는 그대로다(22줄). f17-runtime에서 cryptography를 불러올 수 있다.
+2. **preflight(읽기만, 모두 참):**
+   - 키 폴더 `%LOCALAPPDATA%\MaemaeMoa\github-app\`와 키 파일이 있다. 폴더·파일 ACL 주체가 실행 사용자 하나뿐이고, 상속이 꺼져 있다.
+   - 설정의 키 경로 문자열이 그 폴더 아래이고, 저장소·worktree·runtime·통합 worktree·데이터 폴더·TEMP 밖이다(C4).
+   - 데이터 판 4. `github_links`는 0행이고, 번호 없는 unknown·sending도 0건이다.
+   - 8765 PID·실행 폴더(메인 폴더), 메인 폴더 HEAD `feac98f`·`app/`·`web/` 트리·깨끗함을 핀에 적었다.
+   - 반영 전 8780: runtime에서 돌고, listener 부모가 메인 `.venv` python이며, runtime은 `0a6e93a`·깨끗함.
+3. **설정:** `.team/f17-demo-settings.json` = `.team/f16-demo-settings.json`에서 `MOA_GITHUB_USE_GIT_CREDENTIALS`를 빼고, 총괄의 `.team/f17-github-app.json`에서 앱 두 키를 더했다.
+   - 자격 증명 키는 앱 두 키뿐이다. Client ID 형식과 키 경로가 기대값과 맞는다. 데이터 폴더는 절대 경로다.
+   - 엄격한 JSON으로 썼다. 원본 `.team/f17-github-app.json`은 경로의 홑 역슬래시 때문에 엄격한 JSON이 아니어서 메모리에서만 너그럽게 읽었다(원본은 고치지 않았다). 설명 키 `_note`는 옮기지 않았다.
+   - f16 설정·런처·스크립트는 해시가 그대로다.
+4. **probe(실제 GitHub, 서버 없음):** 통합 worktree `D:\project\maemae-moa-integration`(`f746984`, 깨끗함)에서 f17-runtime python과 f17 설정으로 연동 확인 함수(`GitHubService.integration_status`)를 한 번 불렀다.
+   - 환경은 런처와 같게 정리했다(`MOA_*`·추적·askpass 변수 제거).
+   - 결과: ready 참, `author_kind` app, reason ready, visibility public.
+   - 나간 요청은 허용된 다섯 개뿐이다: `GET /app`, `GET /repos/{owner}/{repo}/installation`, `POST /app/installations/{id}/access_tokens`, `GET /users/{slug}%5Bbot%5D`, `GET /repos/{owner}/{repo}`.
+   - 이슈·라벨 쓰기 0. 8780 PID는 probe 전후 같았다.
+5. **8780 중지:** 8765 listener와 그 부모 체인이 8780 트리 밖인지 확인한 뒤, 핀의 8780 런처에만 `taskkill /T /F`를 걸었다. 8765 PID는 그대로였다.
+6. **백업·기준표:**
+   - 데이터 폴더 전체를 복사했다(파일 3개, SHA-256 원본과 같음). 위치는 Git 밖 `.team/f17-backup-path.txt`에만 적었다.
+   - F16 helper의 행 해시 기준표를 그대로 썼다(N4). 판 4, 표 21개, DB 밖 파일 2개. 기기 `last_used_at`은 빼고, 세션은 확인 시점에 유효한 행만 대조한다.
+   - 설계 11.2 순서대로 중지 뒤에 백업했다(실행 중 SQLite 복사를 피한다).
+7. **전환·시작:**
+   - runtime worktree를 `f746984`로 분리 체크아웃했다. 깨끗하고 VERSION 0.11.0이다. `.venv`·`.tools\tessdata` junction은 그대로다(N1). 메인 폴더는 그대로다.
+   - `.team/start_8780_f17.ps1`(WMI)로 띄웠다. python은 f17-runtime 절대 경로다.
+   - 런처 `.team/run_8780_f17.py`의 시작 전 확인이 모두 참이었다(`.team/f17-launch-check.json`): 자격 증명 키가 앱 두 키뿐, `sys.prefix`가 f17-runtime(N2), cryptography 판 = lock, F17 로컬 검사(`local_check`) 방식 app·키 경로·권한 통과(N5), uvicorn 인수.
+8. **verify(로그인 없이, 모두 참):**
+   - listener의 실행 폴더가 runtime이다. listener 부모(venv 런처)의 실행 파일이 `D:\project\maemae-moa-venvs\f17-runtime\Scripts\python.exe`다(N2). listener 자신은 기반 python이다(Windows venv 동작).
+   - `/api/auth/status` 200, `/api/version` 401(인증 필요), `/sw.js` 200이고 `moa-shell-v25`를 담는다.
+   - 판 4, 외래키 정상, 표 구성이 같다. 기존 표 21개(사용자·세션·기기·사진·거래·제보·첨부·`moa_instance`·`github_links` 포함)의 행 해시와 DB 밖 파일이 기준표와 같다. `github_links` 0행, 제보 수 변화 없음.
+   - 8765 PID·실행 폴더, 메인 폴더 HEAD·`app/`·`web/` 트리·깨끗함, 메인 `.venv` freeze, f16 파일이 반영 전과 같다.
+   - 서버 기록: 시작 완료, 오류·Traceback 0줄.
+   - 다른 셸 호출(PowerShell)에서 다시 봐도 같은 PID로 살아 있고 `/api/auth/status` 200이었다.
+
+- **다시 띄우기·되돌리기:** `docs/handover.md` 7절.
+- **바꾸지 않은 것:** 8765, NAS, 메인 폴더의 Git 상태와 `app/`·`web/`, 메인 `.venv`. 실제 GitHub 이슈와 앱 시험 제보는 만들지 않았다. 앱 제보 1은 닫지 않았다(사용자 확인 뒤 총괄).
+
+## 확인하지 못한 것
+
+- 실제 GitHub 쓰기: 봇 계정의 첫 이슈 등록, 생성 라벨, 작성자 자기 확인(R5) 기록. 사용자가 앱에서 처음 등록할 때 일어난다. 그 뒤 `.team/f17-server.stderr.log`에 "작성자 확인: 일치"가 남는지 본다.
+- 로그인한 화면(`/api/version` 0.11.0 본문, 등록 화면의 게시자 표시)과 실기기. 로그인 수단(보호 입력)을 받지 않아 로그인하지 않았다.
+- 실행 중인 8780 서버 자체의 GitHub 연동. 같은 코드·같은 설정의 별도 프로세스(probe)로 확인했다.
+- 0.11.1 반영 때(10:48 UTC) 서버 기록에 작성자 확인 문장(일치·불일치)이 아직 없었다. 그때까지 실제 등록이 없었다는 뜻이다.
+
+# Android 0.11.0 APK 배포 (2026-11-30)
+
+기준은 `docs/tasks/apk-0.11.0-release.md`이고, 절차는 0.9.0과 같다. 계정·기본 서버 주소·사진·거래 값은 적지 않는다.
+
+- **변경(소스 `9a0ad3a`, 백엔드):** versionName 0.11.0, versionCode 4. WebView 사용자 에이전트에 기존 `MaemaeMoaAndroid/1` 뒤로 `MaemaeMoaApp/<versionName>`을 더했다(계약 F18 준비). 권한·동작·기본 주소 주입 방식은 그대로다.
+- **APK 독립 점검(확인됨, 검증 담당 `ae0b9d6`, `docs/reviews/apk-0.11.0-and-0111.md` 1절):** 대상 `app-debug.apk` 3,123,139바이트, SHA-256 `a656371f196a41aaefae3e974e17f83a8b17d62cc0bfe0292b25ce37f88d433a`. 차단 0.
+  - `com.maemaemoa.app` / 0.11.0 / code 4. 권한과 매니페스트(버전 줄 제외)가 0.9.0과 같고, 서명 인증서가 0.9.0과 같다.
+  - 기본 서버 주소가 승인 설정과 같다(참/거짓만). 시험 자료·계정·DB가 없다. 사용자 에이전트 토큰 둘과 웹 판별식을 확인했다.
+  - Gradle 시험·lint는 백엔드 보고값이다(검증 담당이 다시 돌리지 않음).
+- **배포 helper:** 0.9.0 helper(교차 검토 2판 통과본)를 복사해 판 값만 바꿨다. 태그·파일 이름·versionCode 4, 서명 비교 기준을 0.9.0 APK로 바꿨다.
+  - 0.9.0 검토 권고대로 외부 명령의 표준 입력은 넘겼을 때만 넘긴다.
+  - Verify에 공개 API의 Release 상태·첨부 확인과 태그 대상 확인을 더했다.
+  - F18용 Latest 단계를 더했다.
+- **배포(원장 실행·확인):** 모든 단계에 같은 기대 SHA-256을 줬다. 셸에만 `JAVA_HOME`=`~/.jdks/jbr-21.0.11`을 지정했다. Release는 Bash 도구에서 GCM 자격 증명으로 했다(0.9.0 때 PowerShell 도구에서는 실패했다).
+
+| 단계 | 결과 |
+|---|---|
+| Check | 원본 SHA-256 일치, `com.maemaemoa.app` / code 4 / 0.11.0, 0.9.0 APK와 같은 서명 |
+| Copy | Git 밖 `dist/maemae-moa-0.11.0-debug.apk`(3,123,139바이트, 임시 이름 → 이동)가 기대값과 같음. 복사본 `apksigner verify` 통과, `SHA256.txt` 작성. 기존 0.7.0·0.8.0·0.9.0 APK는 그대로(0.9.0 해시 기록과 같음) |
+| Release | 대상 = 그때의 origin/main, dist APK = 기대값 = `SHA256.txt`, 기존 태그·Release 없음 확인 뒤 `v0.11.0` 생성 |
+| Verify | 공개 주소에서 인증 없이 받은 APK와 `SHA256.txt`가 기대값·staging 사본과 같음. 공개 API로 draft·prerelease 아님, 첨부가 정확히 두 개, 태그 대상 일치 |
+| Latest | `dist/latest.json`을 임시 파일 → 교체로 씀. 별도 검사: BOM 없음, 키 여섯 개 정확, 0.11.0 / code 4(정수), 파일 이름 규칙, 크기·SHA-256이 dist APK와 같음, `published_at` = Release 게시 시각(UTC `Z`), 임시 파일 잔재 없음 |
+
+- **게시 결과:** [GitHub v0.11.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.11.0).
+  - 첨부: `maemae-moa-0.11.0-debug.apk`(SHA-256 `a656371f…8d433a`), `SHA256.txt`(SHA-256 `1fe1e6e06535870a8b0c5d23fdd51fce0977cc913aa3db7981abc18acf277dad`, APK 값 한 줄).
+  - 공개 노트에는 주소·계정·DB·사진·거래 정보가 없다.
+- **지시와 다른 점(태그 대상):** 총괄 지시는 "태그 → main `4768140`"이었는데, 태그 `v0.11.0`은 `877ff05`를 가리킨다.
+  - 원인: 원장이 helper에 대상 커밋을 `4768140`으로 직접 주지 않고, 그 순간의 `origin/main`을 넘겼다. 그 사이 원격 main이 `877ff05`로 올라가 있었다.
+  - helper의 "대상 = 원격 main" 확인은 통과했다. `877ff05`는 `4768140`의 바로 다음 커밋이고, 차이는 `docs/tasks/F18-app-update.md` 한 파일(14줄 추가)뿐이다. app·web·android·tests·tools·VERSION·requirements는 같다.
+  - 이미 공개된 태그·Release는 지우거나 옮기지 않았다. 다시 걸지는 총괄이 정한다.
+- **`latest.json`(F18 준비):** `{"version_name": "0.11.0", "version_code": 4, "file": "maemae-moa-0.11.0-debug.apk", "sha256": <APK 값>, "size": 3123139, "published_at": "2026-11-30T10:44:52Z"}`. 서버는 F18 구현 전이라 아직 이 파일을 읽지 않는다.
+- **확인하지 못한 것:** 실제 갤럭시 설치, 0.9.0 위 덮어 설치, 설치 뒤 실행·연결, 실제 WebView 사용자 에이전트, 기본 주소가 실제 서버에 닿는지.
+- **범위:** 8765, NAS, 실제 사용자 자료, 메인 폴더의 Git 상태는 바꾸지 않았다(`dist/`는 Git 밖).
+
+# 8780 0.11.1 반영 (2026-11-30, 원장 실행·확인)
+
+- **대상:** main `4768140`(VERSION 0.11.1, 서비스 워커 `moa-shell-v26`). 0.11.0(`f746984`)에서 바뀐 것은 거래 목록 줄의 썸네일을 자동 인식 거래에만 보이는 것이다(웹, 계약 286~287행).
+  - `app/`과 `requirements.lock.txt`는 `f746984`와 같다. 그래서 f17-runtime 가상환경을 그대로 쓴다(freeze = 대상 lock 25줄).
+- **반영 전 검증(검증 담당 보고, 원장은 다시 돌리지 않음):** 후보 `c4c852a`에서 거래 줄 UI 390px·360px 각 9/9(`docs/reviews/apk-0.11.0-and-0111.md` 2절).
+- **helper:** F17 반영 helper의 복사본에서 대상(`4768140`)·되돌리기(`f746984`)·판·캐시 이름만 바꿨다. preflight는 키 폴더를 보지 않는다(런처의 F17 로컬 검사가 본다).
+- **기동 스크립트:** `.team/start_8780_f17.ps1`은 runtime HEAD·VERSION을 고정 확인하므로 `4768140`·0.11.1로 고쳤다. 고치기 전 사본은 `.team/start_8780_f17_f746984.ps1`(되돌리기용, 첫 줄 설명만 다름)이다. 런처 `.team/run_8780_f17.py`는 설명 문구만 판과 무관하게 고쳤다. 설정·uvicorn 인수(`.team/f17-deploy-pin.json`)는 그대로다.
+
+1. **preflight(읽기만, 모두 참):**
+   - lock이 `f746984`와 대상에서 같다. f17-runtime freeze = 대상 lock, 메인 `.venv` freeze = F17 기록.
+   - 데이터 판 4, `github_links` 0행, 번호 없는 unknown·sending 0건.
+   - 8765 PID·실행 폴더, 메인 폴더 HEAD `feac98f`·트리·깨끗함.
+   - 반영 전 8780: runtime에서 돌고, listener 부모가 f17-runtime python이며, runtime은 `f746984`·깨끗함.
+   - 기동 스크립트가 대상 HEAD·0.11.1을, 되돌리기 사본이 `f746984`·0.11.0을 고정한다.
+2. **8780 중지:** 8765가 8780 트리 밖인지 확인한 뒤 핀의 런처에만 `taskkill /T /F`. 8765 PID 그대로.
+3. **백업·기준표:** 데이터 폴더 전체 복사(파일 3개, SHA-256 원본과 같음, 위치는 `.team/f1711-backup-path.txt`). 행 해시 기준표 판 4, 표 21개, DB 밖 파일 2개.
+4. **전환:** runtime을 `4768140`으로 분리 체크아웃했다. 깨끗하고 VERSION 0.11.1이다. junction 둘 그대로, 메인 폴더 그대로.
+5. **시작:** `.team/start_8780_f17.ps1`(WMI)로 시작. 10:47:52 UTC listener 확인. 8780은 1분 안쪽 멈췄다.
+6. **verify(로그인 없이, 모두 참):**
+   - listener 실행 폴더가 runtime이다. listener 부모(venv 런처)의 실행 파일이 f17-runtime python이다.
+   - 런처 시작 전 확인 6개(앱 두 키뿐, `sys.prefix`, cryptography 판, F17 로컬 검사 방식·키, uvicorn 인수)가 참이고, 기록이 이번 listener의 것이다.
+   - `/api/auth/status` 200, `/api/version` 401, `/sw.js` 200이고 `moa-shell-v26`을 담는다.
+   - 판 4, 외래키 정상, 표 구성 같음. 기존 표 21개 행 해시와 DB 밖 파일이 기준표와 같다. `github_links` 0행, 제보 수 변화 없음.
+   - 8765 PID·실행 폴더, 메인 폴더 HEAD·`app/`·`web/`·깨끗함, 메인 `.venv` freeze, f16 파일·되돌리기 사본·런처·설정·F17 핀이 반영 전과 같다.
+   - 다른 셸 호출(PowerShell)에서도 같은 PID로 살아 있고 `/api/auth/status` 200이다. 이번 시작 뒤 서버 기록에 시작 완료가 있고 오류·Traceback은 0줄이다.
+
+- **바꾸지 않은 것:** 8765, NAS, 메인 폴더의 Git 상태·`app/`·`web/`, 메인 `.venv`, f17-runtime. 실제 GitHub 이슈와 앱 시험 제보는 만들지 않았다.
+- **확인하지 못한 것:** 로그인한 화면의 썸네일 표시(UI는 검증 담당이 후보에서 확인), 실기기.
+
+# 8780 0.12.0(F18 앱 업데이트 알림) 반영 (2026-11-30, 원장 실행·확인)
+
+- **대상:** main `2277ae7`(VERSION 0.12.0, 서비스 워커 `moa-shell-v27`). 계약 F18: 0.11.0 앱부터 서버가 새 APK를 알리고 같은 서버에서 내려준다.
+  - `requirements.lock.txt`는 `4768140`과 같다. 그래서 f17-runtime 가상환경을 그대로 쓴다(freeze = 대상 lock 25줄).
+- **반영 전 검증(총괄 보고, 원장은 다시 돌리지 않음):**
+  - F18 집중 45/45, 전체 Python 720/720(건너뜀 0).
+  - UI: 업데이트 알림 18/18, 거래 줄 9/9, GitHub 등록 11/11. 후보는 `f75b793`이고, 그 뒤 변경은 `app/app_update.py`의 내려받기 해시 재확인과 계약·문서뿐이다.
+  - 원장 F18 코드 검토(`docs/reviews/f18-app-update-code.md`)의 K1·C1·C2·C3이 반영됐다.
+- **helper:** 0.11.1 helper의 복사본에서 대상(`2277ae7`)·되돌리기(`4768140`)·판·캐시 이름을 바꿨다. 설정 단계와 F18 확인 단계를 더했다.
+- **되돌리기 사본(고치기 전에 만듦, 반영 내내 해시 불변):**
+  - `.team/start_8780_f17_4768140.ps1`(`4768140`·0.11.1 고정, 첫 줄 설명만 다름)
+  - `.team/f17-demo-settings_4768140.json`(`MOA_APK_DIR` 없는 0.11.1 설정)
+- **기동 스크립트:** `.team/start_8780_f17.ps1`은 `2277ae7`·0.12.0을 고정 확인하도록 고쳤다. 런처·uvicorn 인수는 그대로다.
+
+1. **preflight(읽기만, 모두 참):**
+   - lock이 같다. f17-runtime freeze = 대상 lock, 메인 `.venv` freeze = F17 기록.
+   - 데이터 판 4, 번호 없는 unknown·sending 0건. `github_links`는 1행이다(사용자의 첫 실제 등록, published·번호 있음).
+   - 8765 PID·실행 폴더, 메인 폴더 HEAD `feac98f`·트리·깨끗함.
+   - 반영 전 8780: runtime에서 돌고, listener 부모가 f17-runtime python이며, runtime은 `4768140`·깨끗함.
+   - 되돌리기 사본이 지금 설정·0.11.1 스크립트와 같다. `dist`가 있고 Git 무시 대상이다.
+2. **8780 중지:** 8765가 8780 트리 밖인지 확인한 뒤 핀의 런처에만 `taskkill /T /F`. 8765 PID 그대로.
+3. **백업·기준표:**
+   - 데이터 폴더 전체를 복사했다(파일 4개, SHA-256 원본과 같음). 위치는 `.team/f120-backup-path.txt`에 있다.
+   - 행 해시 기준표: 판 4, 표 21개, DB 밖 파일 3개.
+4. **전환:** runtime을 `2277ae7`로 분리 체크아웃했다. 깨끗하고 VERSION 0.12.0이다. junction 둘 그대로, 메인 폴더 그대로.
+5. **설정:** `.team/f17-demo-settings.json` = 되돌리기 사본 + `MOA_APK_DIR`(메인 폴더 `dist`, 절대 경로).
+   - 더한 키는 이것 하나다. 자격 증명 키는 앱 두 키뿐이다. 엄격한 JSON으로 썼다.
+6. **시작:** `.team/start_8780_f17.ps1`(WMI)로 시작했다. 12:38:03 UTC에 listener를 확인했다. 8780은 1분 안쪽 멈췄다.
+7. **verify(로그인 없이, 모두 참):**
+   - listener 실행 폴더가 runtime이고, listener 부모(venv 런처)가 f17-runtime python이다.
+   - 런처 시작 전 확인 6개가 참이고, 기록이 이번 listener의 것이다.
+   - `/api/auth/status` 200, `/api/version` 401, `/sw.js` 200이고 `moa-shell-v27`을 담는다.
+   - 판 4, 외래키 정상, 표 구성 같음. 기존 표 21개(`github_links` 1행 포함) 행 해시와 DB 밖 파일이 기준표와 같다. 제보 수 변화 없음.
+   - 8765 PID·실행 폴더, 메인 폴더 HEAD·`app/`·`web/`·깨끗함, 메인 `.venv` freeze, f16 파일·되돌리기 사본·런처·F17 핀이 반영 전과 같다.
+   - 다른 셸 호출(PowerShell)에서도 같은 PID로 살아 있고 `/api/auth/status` 200이다. 이번 시작 뒤 서버 기록에 시작 완료가 있고 오류·Traceback은 0줄이다.
+8. **F18 확인(로그인 없이, 모두 참):**
+   - 같은 코드(runtime `2277ae7`)·같은 설정(런처와 같은 환경 정리)으로 별도 프로세스(f17-runtime, `-I -B`)를 띄웠다. 서버·DB와 무관하다.
+   - 그 프로세스에서 `app/runtime.py`와 같은 방식으로 `AndroidReleases(MOA_APK_DIR)`을 만들어 조회했다.
+     - 기능 켜짐, available 참, `latest.version_name` 0.11.0.
+     - 크기·SHA-256이 `dist\latest.json`과 같다. 조회 중 F18 경고 없음.
+   - 따로 `dist\latest.json`을 읽었다. 0.11.0 / code 4이고, 가리키는 APK의 크기·SHA-256이 같다.
+   - 8780 서버 기록(이번 시작 뒤)에 F18 경고가 없다. 다만 서버는 로그인한 조회가 올 때만 `latest.json`을 읽으므로, 이 항목은 시작 때의 설정 경고(상대 경로)가 없다는 뜻까지다.
+
+- **함께 확인된 것:** 반영 전 서버 기록에 F17 작성자 확인 "일치" 문장이 있고 "불일치"는 없다. 사용자의 첫 실제 GitHub 등록에서 봇 id 가정이 맞았다. F17 절의 "확인하지 못한 것" 첫 항목이 이것으로 풀렸다.
+- **운영 절차:** APK를 릴리스할 때는 `dist`의 APK, GitHub Release, `dist\latest.json`, `README.md`의 "갤럭시 앱 받기" 링크를 함께 갱신한다(`docs/handover.md` 갤럭시 앱 항목).
+- **바꾸지 않은 것:** 8765, NAS, 메인 폴더의 Git 상태·`app/`·`web/`, 메인 `.venv`, f17-runtime, `dist`의 파일. 실제 GitHub 이슈와 앱 시험 제보는 만들지 않았다.
+- **확인하지 못한 것:**
+  - 로그인한 화면의 알림 띠·설정 줄과, 실제 8780 서버 프로세스의 `/api/app/android` 응답(세션 필요).
+  - 실제 앱의 받기(DownloadManager)·설치.
+  - 지금 최신 APK가 0.11.0이라 0.11.0 앱에서는 띠가 뜨지 않는 것이 정상이다.
+
+# 8780 0.12.1 반영 (2026-11-30, 원장 실행·확인)
+
+- **대상:** main `37732cc`(VERSION 0.12.1, 서비스 워커 `moa-shell-v28`).
+  - 0.12.0(`2277ae7`)에서 바뀐 것은 웹 세 가지다: 달력 오늘 표시의 두 자리 날짜, 거래 목록 줄 캡처 썸네일 없음, 최근 거래 5건.
+  - `app/`과 `requirements.lock.txt`는 `2277ae7`과 같다. 그래서 f17-runtime과 0.12.0 설정(`MOA_APK_DIR` 포함)을 그대로 쓴다.
+- **반영 전 검증(총괄·검증 담당 보고, 원장은 다시 돌리지 않음):** 웹 관련 Python 147개 통과, 독립 UI 13/13·13/13·22/22(`docs/reviews/0.12.1.md`).
+- **helper:** 0.12.0 helper의 복사본에서 대상(`37732cc`)·되돌리기(`2277ae7`)·판·캐시 이름을 바꿨다. 설정 단계는 뺐다.
+- **되돌리기 사본(고치기 전에 만듦, 반영 내내 해시 불변):**
+  - `.team/start_8780_f17_2277ae7.ps1`(`2277ae7`·0.12.0 고정, 첫 줄 설명만 다름)
+  - `.team/f17-demo-settings_2277ae7.json`(지금 설정과 같음)
+  - 기동 스크립트 `.team/start_8780_f17.ps1`은 `37732cc`·0.12.1을 고정 확인한다.
+
+1. **preflight(읽기만, 모두 참):**
+   - lock이 같다. f17-runtime freeze = 대상 lock, 메인 `.venv` freeze = F17 기록.
+   - 데이터 판 4, `github_links` 1행, 번호 없는 unknown·sending 0건.
+   - 8765 PID·실행 폴더, 메인 폴더 HEAD `feac98f`·트리·깨끗함.
+   - 반영 전 8780: runtime에서 돌고, listener 부모가 f17-runtime python이며, runtime은 `2277ae7`·깨끗함.
+   - 되돌리기 사본이 0.12.0 스크립트·지금 설정과 같다.
+2. **8780 중지:** 8765가 8780 트리 밖인지 확인한 뒤 핀의 런처에만 `taskkill /T /F`. 8765 PID 그대로.
+3. **백업·기준표:** 데이터 폴더 전체 복사(파일 4개, SHA-256 원본과 같음, 위치는 `.team/f1201-backup-path.txt`). 행 해시 기준표 판 4, 표 21개, DB 밖 파일 3개.
+4. **전환:** runtime을 `37732cc`로 분리 체크아웃했다. 깨끗하고 VERSION 0.12.1이다. junction 둘 그대로, 메인 폴더 그대로.
+5. **시작:** `.team/start_8780_f17.ps1`(WMI). 13:09:43 UTC에 listener를 확인했다. 8780은 1분 안쪽 멈췄다.
+6. **verify(로그인 없이, 모두 참):**
+   - listener 실행 폴더가 runtime이고, listener 부모(venv 런처)가 f17-runtime python이다.
+   - 런처 시작 전 확인 6개가 참이고, 기록이 이번 listener의 것이다.
+   - `/api/auth/status` 200, `/api/version` 401, `/sw.js` 200이고 `moa-shell-v28`을 담는다.
+   - 판 4, 외래키 정상, 표 구성 같음. 기존 표 21개 행 해시와 DB 밖 파일이 기준표와 같다. 제보 수 변화 없음.
+   - 8765 PID·실행 폴더, 메인 폴더 HEAD·`app/`·`web/`·깨끗함, 메인 `.venv` freeze, f16 파일·되돌리기 사본·런처·설정·F17 핀이 반영 전과 같다.
+   - 다른 셸 호출(PowerShell)에서도 같은 PID로 살아 있고 `/api/auth/status` 200이다. 이번 시작 뒤 서버 기록에 시작 완료가 있고 오류·Traceback은 0줄이다.
+7. **F18 조회(0.12.0 절과 같은 방법, 모두 참):** 기능 켜짐, available 참, `latest.version_name` 0.11.0, 크기·SHA-256이 `dist\latest.json`과 같고, `dist\latest.json`이 dist APK와 맞는다. 조회·서버 기록에 F18 경고 없음.
+8. **앱 제보 1·2 닫기(반영 뒤, verify 다음):**
+   - 닫기 전(읽기 전용): 두 제보 모두 버그·`open`이다. 제보 2만 GitHub 링크가 있다(제목·본문은 보지 않았다).
+   - `tools/issues.py --data <8780 데이터 폴더> close <번호> --fixed-in 37732cc --note <짧은 기술 설명>`으로 닫았다. 두 번 모두 종료 코드 0이다. 서버를 켠 채 짧은 트랜잭션으로 고친다.
+     - 1: "거래 목록 줄 맨 앞 매수/매도, 목록 줄 캡처 썸네일 없음(0.11.0~0.12.1)"
+     - 2: "달력 오늘 표시가 두 자리 날짜를 자르던 문제(0.12.1)"
+   - 닫은 뒤(읽기 전용): 둘 다 `done`이다. `fixed_in`이 `37732cc`이고, 처리 메모가 위 문장과 정확히 같고, `closed_at`이 있다. 제보 수와 `github_links` 행 수는 그대로다.
+   - GitHub 쪽 상태 반영은 하지 않았다. 앱 제보 2의 링크는 앱에서 "상태 반영 필요"로 보일 것이고, 사용자가 앱에서 반영한다.
+
+- **바꾸지 않은 것:** 8765, NAS, 메인 폴더의 Git 상태·`app/`·`web/`, 메인 `.venv`, f17-runtime, 8780 설정, `dist`의 파일. 실제 GitHub 이슈·쓰기와 앱 시험 제보는 없다.
+- **확인하지 못한 것:** 로그인한 화면의 세 가지 웹 변경(UI는 검증 담당이 후보에서 확인), 앱 제보 2 링크의 "상태 반영 필요" 표시, 실기기.
+
+# 8780 0.13.0 반영 (2026-11-30, 원장 실행·확인)
+
+- **대상:** main `dfd5c86`(VERSION 0.13.0, 서비스 워커 `moa-shell-v29`).
+  - 0.12.1(`37732cc`)에서 바뀐 것은 웹이다: F19(달력 하나로·캡처 올린 순), 종목 지도 설정 기억. 그 밖은 문서·시험이다.
+  - `app/`과 `requirements.lock.txt`는 `37732cc`와 같다. 그래서 f17-runtime과 설정(`MOA_APK_DIR` 포함)을 그대로 쓴다.
+- **반영 전 검증(총괄·검증 담당 보고, 원장은 다시 돌리지 않음):** 웹 관련 Python 통과. 독립 UI는 F19 달력·캡처 18/18, 지도 설정 기억 15/15, 달력 밀기 25/25, 회귀(F18 업데이트 18/18 등) 통과(`docs/reviews/0.13.0.md`).
+- **메모리(백엔드 Gradle과 겹침):**
+  - 처음 확인 때 여유 물리 메모리는 254 MB였다(java 3개, 약 1.5 GB).
+  - 다시 볼 때는 2,164 MB(커밋 여유 4,830 MB)였다. 반영 명령 직전에는 711 MB(커밋 여유 3,274 MB, java 3개)였다.
+  - 반영은 git·파일 복사·짧은 python과 8780 재시작뿐이다. 헤드리스·전체 시험은 돌리지 않았다.
+- **helper:** 0.12.1 helper의 복사본에서 대상(`dfd5c86`)·되돌리기(`37732cc`)·판·캐시 이름만 바꿨다.
+- **되돌리기 사본(고치기 전에 만듦, 반영 내내 해시 불변):**
+  - `.team/start_8780_f17_37732cc.ps1`(`37732cc`·0.12.1 고정, 첫 줄 설명만 다름)
+  - `.team/f17-demo-settings_37732cc.json`(지금 설정과 같음)
+  - 기동 스크립트 `.team/start_8780_f17.ps1`은 `dfd5c86`·0.13.0을 고정 확인한다.
+
+1. **preflight(읽기만, 모두 참):**
+   - lock 같음, f17-runtime freeze = 대상 lock, 메인 `.venv` freeze = F17 기록.
+   - 데이터 판 4, `github_links` 1행, 번호 없는 unknown·sending 0건.
+   - 8765 PID·실행 폴더, 메인 폴더 HEAD `feac98f`·트리·깨끗함.
+   - 반영 전 8780: runtime에서 돌고, 부모가 f17-runtime python이며, runtime은 `37732cc`·깨끗함.
+   - 되돌리기 사본이 0.12.1 스크립트·지금 설정과 같다.
+2. **8780 중지:** 8765가 8780 트리 밖인지 확인한 뒤 핀의 런처에만 `taskkill /T /F`. 8765 PID 그대로.
+3. **백업·기준표:** 데이터 폴더 전체 복사(파일 4개, SHA-256 원본과 같음, 위치는 `.team/f130-backup-path.txt`). 행 해시 기준표 판 4, 표 21개, DB 밖 파일 3개.
+4. **전환:** runtime을 `dfd5c86`으로 분리 체크아웃했다. 깨끗하고 VERSION 0.13.0이다. junction 둘 그대로, 메인 폴더 그대로.
+5. **시작:** `.team/start_8780_f17.ps1`(WMI). 13:42:53 UTC에 listener를 확인했다. 8780은 1분 안쪽 멈췄다.
+6. **verify(로그인 없이, 모두 참):**
+   - listener 실행 폴더가 runtime이고, listener 부모(venv 런처)가 f17-runtime python이다.
+   - 런처 시작 전 확인 6개가 참이고, 기록이 이번 listener의 것이다.
+   - `/api/auth/status` 200, `/api/version` 401, `/sw.js` 200이고 `moa-shell-v29`를 담는다.
+   - 판 4, 외래키 정상, 표 구성 같음. 기존 표 21개 행 해시(`github_links` 1행, 닫은 제보 1·2 포함)와 DB 밖 파일이 기준표와 같다. 제보 수 변화 없음.
+   - 8765 PID·실행 폴더, 메인 폴더 HEAD·`app/`·`web/`·깨끗함, 메인 `.venv` freeze, f16 파일·되돌리기 사본·런처·설정·F17 핀이 반영 전과 같다.
+   - 다른 셸 호출(PowerShell)에서도 같은 PID로 살아 있고 `/api/auth/status` 200이다. 이번 시작 뒤 서버 기록에 시작 완료가 있고 오류·Traceback은 0줄이다.
+7. **F18 조회(0.12.0 절과 같은 방법, 모두 참):** 기능 켜짐, available 참, `latest.version_name` 0.11.0, 크기·SHA-256이 `dist\latest.json`과 같고, `dist\latest.json`이 dist APK와 맞는다. 조회·서버 기록에 F18 경고 없음.
+
+- **바꾸지 않은 것:** 8765, NAS, 메인 폴더의 Git 상태·`app/`·`web/`, 메인 `.venv`, f17-runtime, 8780 설정, `dist`의 파일. 실제 GitHub 이슈·쓰기와 앱 시험 제보는 없다.
+- **확인하지 못한 것:** 로그인한 화면의 F19 달력·캡처 탭과 지도 설정 기억(UI는 검증 담당이 후보에서 확인), 실기기.
+
+# 0.14.0 출시: Android APK 0.14.0 배포와 8780 0.14.0 반영 (2026-11-30 UTC, 2026-12-01 KST)
+
+- **대상:** main `6f9c93b`(서버·웹 0.14.0, 서비스 워커 `moa-shell-v30`, 안드로이드 0.14.0 / versionCode 5 소스 `e2d5684`).
+  - `app/`과 `requirements.lock.txt`는 0.13.0(`dfd5c86`)과 같다.
+- **반영 전 검증(검증 담당 보고, 원장은 다시 돌리지 않음, `docs/reviews/0.14.0.md`):** APK 독립 점검 결함 후보 0, `+` 메뉴 28/28, F18 회귀 18/18, 안드로이드 단위 시험 203/203(Gradle 결과를 읽음). `--latest` 대조는 미확인으로 남겨 원장이 했다(아래 B-4).
+- 계정·기본 서버 주소·토큰은 출력하지도 적지도 않았다.
+
+## A. APK 0.14.0 배포
+
+- **helper:** 0.11.0 helper를 복사해 판 값(0.14.0 / code 5, 서명 기준 0.11.0 APK, 노트가 설명하는 `e2d5684`)을 바꿨다.
+  - Release 단계는 태그 대상을 고정 커밋 `6f9c93b`로만 받는다. 원격 main이 그 커밋을 포함하는지 본다(0.11.0 때의 태그 대상 어긋남을 막는다).
+- **실행:** 셸에만 `JAVA_HOME`=`~/.jdks/jbr-21.0.11`을 지정했다. Release는 Bash 도구에서 GCM 자격 증명으로 했다.
+
+| 단계 | 결과 |
+|---|---|
+| Check | 원본 SHA-256 `2ee1b3b5ff77afd64d116f64c69ba4b5fb5fd4df8e9a66120e3f79bd42de40c2` 일치, `com.maemaemoa.app` / code 5 / 0.14.0, 0.11.0 APK와 같은 서명. 3,258,132바이트 |
+| Copy | Git 밖 `dist/maemae-moa-0.14.0-debug.apk`(임시 이름 → 이동)가 기대값과 같음. 복사본 `apksigner verify` 통과, `SHA256.txt` 작성. 기존 0.7.0~0.11.0 APK는 그대로 |
+| Release | 대상 = 고정 커밋 `6f9c93b`(직접 지정), 원격 main이 포함, dist APK = 기대값 = `SHA256.txt`, 기존 태그·Release 없음 확인 뒤 `v0.14.0` 생성 |
+| Verify | 공개 주소에서 인증 없이 받은 APK와 `SHA256.txt`가 기대값·staging 사본과 같음. 공개 API로 draft·prerelease 아님, 첨부 정확히 두 개, 태그 `v0.14.0` → `6f9c93b` |
+| Latest | `dist/latest.json` = `{"version_name": "0.14.0", "version_code": 5, "file": "maemae-moa-0.14.0-debug.apk", "sha256": <APK 값>, "size": 3258132, "published_at": "2026-11-30T16:04:11Z"}`. 임시 파일 → 교체로 썼다. 별도 검사(BOM 없음, 키 여섯 개, 정수 code, 이름 규칙, 크기·SHA, UTC `Z`, 잔재 없음) 모두 참 |
+
+- **게시 결과:** [GitHub v0.14.0 Release](https://github.com/hg1315/maemaeMoa/releases/tag/v0.14.0).
+  - 첨부: `maemae-moa-0.14.0-debug.apk`(SHA-256 `2ee1b3b5…40c2`), `SHA256.txt`(SHA-256 `26bc4a10892267b52aeb289787250c60bbb47dee41ce00a5b246746b9b1ef929`, APK 값 한 줄).
+  - 본문(한국어): 설치(0.11.0 위 덮어 설치, 새 권한 없음), 바뀐 것(캡처 분류하기·`maemaemoa` 폴더·확대/자르기·공유로 정리, Android 판별), 실기기에서 아직 확인하지 않은 것. 주소·계정·DB·사진·거래 정보는 없다.
+- **도중에 고친 것(원장 helper, 원격·`dist`에는 영향 없음):** Latest 단계가 처음 두 번 실패했다.
+  1. 기존 `latest.json`을 바꾸는 `[IO.File]::Replace(tmp, latest, $null)`에서 PowerShell이 `$null`을 빈 문자열로 넘겨 경로 오류가 났다. 0.11.0 때는 파일이 없어 이 길을 타지 않았다. `[NullString]::Value`로 고쳤다.
+  2. 고칠 때 줄 중간에 넣은 주석 때문에 파서 오류가 났고, 실행되지 않았다. 주석을 뺐다.
+  - 두 번 모두 교체 전에 멈춰 `latest.json`은 0.11.0 그대로 온전했고, 임시 파일도 남지 않았다. 세 번째에 성공했다.
+
+## B. 8780 0.14.0 반영 (원장 실행·확인, 16:05~16:07 UTC)
+
+- **helper:** 0.13.0 helper의 복사본에서 대상(`6f9c93b`)·되돌리기(`dfd5c86`)·판·캐시 이름, F18 기대값(0.14.0 / code 5)을 바꿨다.
+- **되돌리기 사본(고치기 전에 만듦, 반영 내내 해시 불변):** `.team/start_8780_f17_dfd5c86.ps1`(`dfd5c86`·0.13.0), `.team/f17-demo-settings_dfd5c86.json`(지금 설정과 같음). 기동 스크립트 `.team/start_8780_f17.ps1`은 `6f9c93b`·0.14.0을 고정 확인한다.
+- **메모리:** 시작 전 여유 물리 메모리는 1,710~1,812 MB, java 없음.
+
+1. **preflight(읽기만, 모두 참):** lock 같음, f17-runtime freeze = 대상 lock, 메인 `.venv` freeze = F17 기록. 데이터 판 4, `github_links` 1행, 번호 없는 unknown·sending 0건. 8765·메인 폴더(`feac98f`, 깨끗함) 기준. 반영 전 8780은 `dfd5c86`·f17-runtime. 되돌리기 사본이 0.13.0 스크립트·지금 설정과 같다.
+2. **중지·백업·기준표·전환:**
+   - 8765가 8780 트리 밖인지 확인한 뒤 8780만 중지했다.
+   - 백업 파일 4개, SHA-256 같음(`.team/f140-backup-path.txt`). 기준표 판 4, 표 21개.
+   - runtime을 `6f9c93b`로 분리 체크아웃했다(깨끗함, VERSION 0.14.0, junction 그대로, 메인 폴더 그대로).
+3. **시작과 verify(로그인 없이, 모두 참):**
+   - WMI로 시작해 16:06:29 UTC에 listener를 확인했다. 1분 안쪽 멈췄다.
+   - listener 실행 폴더가 runtime이고, 부모가 f17-runtime python이다. 런처 시작 전 확인 6개가 참이다.
+   - `/api/auth/status` 200, `/api/version` 401, `/sw.js` `moa-shell-v30`.
+   - 기존 표 21개 행 해시와 파일이 기준표와 같다.
+   - 8765 PID·실행 폴더, 메인 폴더 HEAD·`app/`·`web/`·깨끗함, 메인 `.venv` freeze, f16 파일·되돌리기 사본·런처·설정·F17 핀이 같다.
+   - 다른 셸 호출에서도 같은 PID로 살아 있다. 이번 시작 뒤 서버 기록에 오류 0줄이다.
+4. **F18 조회와 `--latest` 대조(모두 참):**
+   - 같은 코드·같은 설정의 별도 프로세스에서 `AndroidReleases`를 조회했다. 기능 켜짐, available 참, `latest.version_name` 0.14.0이고, 크기·SHA-256이 `dist\latest.json`·dist APK와 같다. 조회·서버 기록에 F18 경고가 없다.
+   - `tests/check_android.py --src android --apk <dist 0.14.0> --expect-version 0.14.0 --expect-code 5 --baseline-apk <dist 0.11.0> --latest <dist latest.json>`(f17-test python, `-I -B -X utf8`, 표준 라이브러리 + SDK aapt2·apksigner)의 결과:
+     - 판 0.14.0 / code 5 맞음.
+     - 0.11.0 대비 권한 더함·뺌 없음. 서명 인증서 SHA-256 `57f0e060…867f`로 기준과 같음.
+     - `latest.json`의 version_name·version_code·size·sha256·file 다섯 가지가 모두 APK와 같음.
+     - 결함 후보 0줄. Git에 커밋되면 안 되는 것 0.
+     - "확인 필요" 줄은 검증 담당 보고와 같은 종류(눈으로 볼 곳, 주입한 기본 주소)다. 출력에 사설 주소 값은 없다.
+
+- **바꾸지 않은 것:** 8765, NAS, 메인 폴더의 Git 상태·`app/`·`web/`, 메인 `.venv`, f17-runtime, 8780 설정, 옛 APK. `README.md`의 앱 받기 링크는 총괄이 고친다. 실제 GitHub 이슈와 앱 시험 제보는 만들지 않았다.
+- **확인하지 못한 것:** 실제 폰 설치와 0.11.0 위 덮어 설치, F20 실기기 항목(`docs/reviews/0.14.0.md` 4절), 로그인한 화면의 `+` 메뉴와 0.11.0 앱의 새 앱 띠, 실제 앱의 받기(DownloadManager).
+
+# 0.15.0 반영: 8780 서버·웹 0.15.0 (2026-12-01 UTC, 2026-12-02 KST, Copilot 팀)
+
+- **대상:** main `eff188b`(서버·웹 0.15.0, 서비스 워커 `moa-shell-v31`). F22 거래 내역 `order=desc|asc`(앱 제보 5), F23 종목 구분 `category`(stock|etf)를 `/api/instruments`·`/api/instruments/map`에 더함(앱 제보 4·6). 안드로이드 네이티브 변화 없음 → APK 재빌드 없음(0.14.0 유지). `requirements.lock.txt`는 0.14.0과 같아 f17-runtime 그대로.
+- **통합:** `work/integration-0150` = origin/main `c128c10` + `work/claude-f22-f23-server`(15404b7) + `work/claude-f22-f23-mobile`(4ae1e8f) + VERSION 0.15.0 + 시험 갱신(38aade0) + `work/copilot-ledger`(331dc1b, 원장 F22 정렬·F23 지도 category). 원장 커밋은 별도 code-review 에이전트가 계약 F22·F23 대조로 검토, 지적 없음.
+- **반영 전 검증(통합 후보에서 순서대로):** 전체 Python `MOA_OCR=off` 728개 OK(건너뜀 43), `node --check` web JS 38개 통과, 임시 데이터 폴더·8772 기동 `/` 200·`/api/auth/status` 200.
+- **8780 반영:** 되돌리기 사본 `.team/start_8780_f17_6f9c93b.ps1`·`.team/f17-demo-settings_6f9c93b.json`(0.14.0) 작성 → 8780만 중지 → 데이터 백업 6개 파일 SHA-256 일치(`.team/f150-backup-path.txt`) → runtime `eff188b` 분리 체크아웃(깨끗함, VERSION 0.15.0) → `.team/start_8780_f17.ps1`(0.15.0·`eff188b` 고정 확인)로 WMI 시작.
+- **확인(로그인 없이, 모두 참):** `/api/auth/status` 200, `/api/version` 401, `/sw.js` `moa-shell-v31`, 런처 시작 전 확인 6개 참, listener 부모가 f17-runtime python, 기존 제보 5건 보존. 앱 제보 4·5·6은 `tools/issues.py close --fixed-in 0.15.0-eff188b`로 처리됨.
+- **8765:** 반영 중 herdr `매매모아 서버` 탭이 닫혀 8765가 꺼져 있었다. 코드·데이터는 바꾸지 않고 같은 메인 폴더(`feac98f`)·같은 명령(127.0.0.1)으로 숨김 재시작만 했다(`setup_required` false로 계정 보존 확인). 8765 업그레이드는 여전히 별도 사용자 결정이다.
+- **확인하지 못한 것:** 로그인한 화면의 정렬 단추·개별주/ETF 전환(브라우저·실기기), 실제 GitHub 이슈 쓰기.
+# 0.15.0 APK 출시 (2026-12-01 UTC, 2026-12-02 KST, Copilot 팀)
+
+- **대상:** main `e826050`(안드로이드 versionCode 6 / 0.15.0, 판만 서버와 맞춤, 네이티브 기능 변화 없음).
+- **APK:** SHA-256 `ae847c4e48c25f791bb89cb23412e2a9e4d6ff26c29a8dc451401696cdc32b94`, 3,254,630바이트, 0.11.0·0.14.0과 같은 서명(`57f0e060…867f`), `apksigner verify` 통과.
+- **check_android.py:** 판 0.15.0 / code 6 맞음, 0.11.0 대비 권한 변화 없음, 결함 후보 0, `--latest` 다섯 항목 일치.
+- **dist:** `maemae-moa-0.15.0-debug.apk`(임시 이름 → 이동), `latest.json` 원자 교체(키 6개, BOM 없음).
+- **Release:** [v0.15.0](https://github.com/hg1315/maemaeMoa/releases/tag/v0.15.0), 태그 → `e826050`, draft·prerelease 아님, 첨부 두 개(APK, SHA256.txt), 공개 주소에서 받은 APK 해시 일치.
+- **확인하지 못한 것:** 실기기 설치(0.14.0·0.11.0 위 덮어 설치), 앱 안 F22·F23 화면.

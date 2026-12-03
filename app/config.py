@@ -20,6 +20,17 @@ ENV_OCR = "MOA_OCR"
 ENV_TESSERACT_CMD = "MOA_TESSERACT_CMD"
 ENV_TESSDATA_DIR = "MOA_TESSDATA_DIR"
 ENV_OCR_LANG = "MOA_OCR_LANG"
+# GitHub Issues 연동(계약 F16). 앱을 만들 때 한 번 읽는다. 토큰 값은 로그·응답·DB에 쓰지 않는다.
+ENV_GITHUB_ENABLED = "MOA_GITHUB_ENABLED"
+ENV_GITHUB_REPOSITORY = "MOA_GITHUB_REPOSITORY"
+ENV_GITHUB_TOKEN = "MOA_GITHUB_TOKEN"
+ENV_GITHUB_USE_GIT_CREDENTIALS = "MOA_GITHUB_USE_GIT_CREDENTIALS"
+# GitHub App 설치 토큰(계약 F17). Client ID는 비밀이 아니다. 키는 파일 경로로만 받는다(내용을 환경 변수로 받지 않는다).
+# 키 파일 경로도 비밀 대상이라 로그·응답·DB에 쓰지 않는다.
+ENV_GITHUB_APP_CLIENT_ID = "MOA_GITHUB_APP_CLIENT_ID"
+ENV_GITHUB_APP_PRIVATE_KEY_FILE = "MOA_GITHUB_APP_PRIVATE_KEY_FILE"
+# 앱 업데이트 알림(계약 F18). latest.json과 APK가 있는 Git 밖 폴더의 절대 경로. 없으면 기능이 꺼진다. 앱을 만들 때 한 번 읽는다.
+ENV_APK_DIR = "MOA_APK_DIR"
 
 DEFAULT_OCR_LANG = "kor+eng"
 OCR_MAX_EDGE = 2600

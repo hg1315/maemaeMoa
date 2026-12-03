@@ -6,9 +6,13 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.maemaemoa.app.core.ClassifyState
 import com.maemaemoa.app.core.Failure
 import com.maemaemoa.app.core.FailureNote
+import com.maemaemoa.app.core.ManualUpload
 import com.maemaemoa.app.core.MiniJson
+import com.maemaemoa.app.core.UploadKind
+import com.maemaemoa.app.core.asObject
 import com.maemaemoa.app.core.ScanStats
 import com.maemaemoa.app.core.ServerCheck
 import com.maemaemoa.app.core.UploadQueue
@@ -190,6 +194,43 @@ class AppSettings(context: Context) {
 
     fun takeRetryNowRequest(): Boolean = takeFlag("retry_now")
 
+    /**
+     * 분류·공유로 고른 올리기(F20). 대기열은 작업만 고치므로(한 번에 하나) 여기 남기고, 작업이 시작할 때 대기열에 합친다.
+     * 화면과 작업이 같은 프로세스에서 동시에 부를 수 있어 잠근다.
+     */
+    fun addPendingManual(uploads: List<ManualUpload>) = synchronized(POLICY_LOCK) {
+        if (uploads.isEmpty()) return@synchronized
+        val current = pendingManual() + uploads
+        prefs.edit().putString("pending_manual", MiniJson.write(current.map(::manualToMap))).commit()
+        Unit
+    }
+
+    fun takePendingManual(): List<ManualUpload> = synchronized(POLICY_LOCK) {
+        val current = pendingManual()
+        if (current.isNotEmpty()) prefs.edit().remove("pending_manual").commit()
+        current
+    }
+
+    private fun pendingManual(): List<ManualUpload> = runCatching {
+        (MiniJson.parse(prefs.getString("pending_manual", "[]") ?: "[]") as? List<*>).orEmpty().mapNotNull { raw ->
+            val o = raw.asObject() ?: return@mapNotNull null
+            ManualUpload(
+                mediaId = o.long("id") ?: return@mapNotNull null,
+                displayName = o.string("name") ?: "",
+                relativePath = o.string("path") ?: "",
+                dateAddedMillis = o.long("added") ?: 0,
+                dateTakenMillis = o.long("taken"),
+                kind = UploadKind.of(o.string("kind")) ?: return@mapNotNull null,
+                source = o.string("source"),
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    private fun manualToMap(upload: ManualUpload): Map<String, Any?> = mapOf(
+        "id" to upload.mediaId, "name" to upload.displayName, "path" to upload.relativePath, "added" to upload.dateAddedMillis,
+        "taken" to upload.dateTakenMillis, "kind" to upload.kind.server, "source" to upload.source,
+    )
+
     private fun takeFlag(key: String): Boolean {
         if (!prefs.getBoolean(key, false)) return false
         prefs.edit().putBoolean(key, false).commit()
@@ -259,5 +300,29 @@ class AppSettings(context: Context) {
 
     private companion object {
         val POLICY_LOCK = Any()
+    }
+}
+
+/** 캡처 분류하기(F20)의 폰 안 상태. 서버에는 보내지 않는다. 화면들이 같은 프로세스에서 고치므로 잠그고 바로 쓴다. */
+@SuppressLint("ApplySharedPref")
+class ClassifyStore(context: Context) {
+    private val prefs: SharedPreferences = context.getSharedPreferences("moa_classify", Context.MODE_PRIVATE)
+
+    fun load(): ClassifyState = synchronized(LOCK) { ClassifyState.deserialize(prefs.getString("state", null)) }
+
+    fun save(state: ClassifyState) = synchronized(LOCK) {
+        prefs.edit().putString("state", state.serialize()).commit()
+        Unit
+    }
+
+    /** 읽고 고쳐 쓰기를 한 번에. */
+    fun update(change: (ClassifyState) -> ClassifyState): ClassifyState = synchronized(LOCK) {
+        val next = change(load())
+        save(next)
+        next
+    }
+
+    private companion object {
+        val LOCK = Any()
     }
 }

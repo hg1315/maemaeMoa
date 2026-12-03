@@ -1,4 +1,4 @@
-// F12 남은 필수 확인(Claude 검증): 사진 보기 기준의 상위 유지, 임시 거래 추가·날짜 수정·삭제 뒤 갱신, 1900/9999 경계,
+// F12 남은 필수 확인(Claude 검증): 하나로 합친 달력(F19, 예전 '사진 보기 기준의 상위 유지'를 대신), 임시 거래 추가·날짜 수정·삭제 뒤 갱신, 1900/9999 경계,
 // 날짜 기억(날짜만·손상·거절)과 로그아웃, 중단·중복 모션. 계약 F12(9082614)와 합성 명세(tests/f12_calendar_fixture.json)로만
 // 기대값을 정한다. 앱 구현·전용 CSS·내부 상태는 보지 않고 공개 DOM·접근성 이름·네트워크만 쓴다.
 // 실행 슬롯에서만: node tests/check_f12_extra.mjs <Git 밖 manifest.json> --run
@@ -153,7 +153,7 @@ async function decade() {
   return until(async () => { const found = await matches(['button', 'link', 'gridcell'], /^[0-9]{4}년(?:$|,)/); return found.length === 10 && found; },
     '10년 범위 식별 실패');
 }
-// 지금 보기(거래/사진·기준)를 그대로 둔 채 년 → 그 해 → 그 달로 확대한다(navigate로 초기화하지 않는다).
+// 지금 화면을 그대로 둔 채 년 → 그 해 → 그 달로 확대한다(navigate로 초기화하지 않는다). F19 뒤로는 거래/사진·기준 전환이 없다.
 async function zoomTo(year, month = null) {
   await unit('년');
   for (let attempt = 0; attempt < 1100; attempt++) {
@@ -211,20 +211,22 @@ async function yearGrid(greenYears, label) {
 async function dayGreens(dates, expected, label) {
   for (const date of dates) await assertGreen(await dayCell(date), expected, `${label} ${date}`);
 }
-// 선택 기간 종합의 공개 글: 기록한 사진·업로드한 사진·거래·실현손익·매수 금액. "—"는 null.
+// 선택 기간 종합의 공개 글: 기록한 사진·거래·실현손익·매수 금액. "—"는 null.
+// 계약 618행(main 1d698ea): "월·년에서는 기록한 사진 수·거래 수·실현손익 … 업로드한 사진 수는 F19부터 보이지 않는다".
+// 그래서 업로드한 사진 수는 값이 아니라 '없음'을 본다(uploadShown).
 async function summary(year, month = null) {
   const title = month === null ? `${year}년\\s*종합` : `${year}년\\s*${month}월\\s*종합`;
   const heading = await until(() => find(['heading'], new RegExp(`^${title}$`), false), `선택 기간 종합 제목 없음: ${title}`);
   const text = await cdp.call(heading, `function(){let e=this.parentElement;
-    while(e&&e!==document.body){const t=e.innerText;if(/기록(?:한)?\\s*(?:사진|캡처)/.test(t)&&/업로드/.test(t))return t;e=e.parentElement;}return '';}`);
+    while(e&&e!==document.body){const t=e.innerText;if(/기록(?:한)?\\s*(?:사진|캡처)/.test(t)&&/거래/.test(t))return t;e=e.parentElement;}return '';}`);
   assert(text, '선택 기간 요약의 공개 영역을 식별할 수 없습니다.');
   const value = (label) => {
     const match = text.match(new RegExp(`${label}\\s*[:：]?\\s*([+−–—\\-]?[\\d,]+|—)`));
     assert(match, `요약 값 식별 실패: ${label}`);
     return match[1] === '—' ? null : Number(match[1].replaceAll(',', '').replace('−', '-'));
   };
-  return { record: value('기록(?:한)?\\s*(?:사진|캡처)'), upload: value('업로드(?:한)?\\s*(?:사진|캡처)'), trades: value('거래(?:\\s*수)?'),
-    pnl: value('실현손익'), buy: value('매수\\s*금액') };
+  return { record: value('기록(?:한)?\\s*(?:사진|캡처)'), trades: value('거래(?:\\s*수)?'), pnl: value('실현손익'), buy: value('매수\\s*금액'),
+    uploadShown: /업로드(?:한)?\s*(?:사진|캡처)/.test(text) };
 }
 async function expectSummary(year, month, expected, label) {
   const actual = await until(async () => {
@@ -232,11 +234,12 @@ async function expectSummary(year, month, expected, label) {
     return Object.entries(expected).every(([key, value]) => got[key] === value) ? got : null;
   }, `${label}: 선택 기간 종합이 기대와 다름`).catch(async () => summary(year, month));
   for (const [key, value] of Object.entries(expected)) assert.equal(actual[key], value, `${label}: ${key}`);
+  assert.equal(actual.uploadShown, false, `${label}: 선택 기간 종합에 '업로드한 사진' 수가 보임(계약 618행: F19부터 보이지 않음)`);
 }
-// 명세의 기간 기대값(overview_fields 순서)에서 요약 비교값을 만든다.
+// 명세의 기간 기대값(overview_fields 순서)에서 요약 비교값을 만든다. 업로드한 사진 수(values[1])는 화면에 없으므로 쓰지 않는다.
 function fromSpec(row) {
   const values = row || [0, 0, 0, null, null, null, 0, 0];
-  return { record: values[0], upload: values[1], trades: values[2], buy: values[3], pnl: values[5] };
+  return { record: values[0], trades: values[2], buy: values[3], pnl: values[5] };
 }
 async function dialog(title) { return until(() => find(['dialog'], new RegExp(`^${title}$`), false), `대화 상자 없음: ${title}`); }
 async function fill(label, text) {
@@ -305,35 +308,36 @@ try {
 
   // ---------------------------------------------------------------- 사진 보기 기준의 상위 유지
   const recordMonths = spec.months_2026.record.map((m) => Number(m.month.slice(5)));
-  const uploadMonths = spec.months_2026.upload.map((m) => Number(m.month.slice(5)));
   const yearsBy = (index) => Object.entries(spec.years.items).filter(([, row]) => row[index] > 0 || row[2] > 0).map(([y]) => Number(y));
   const dayDates = (basis) => {
     const photos = spec.assets.flatMap((a) => (basis === 'record' ? a.dates : [a.upload_date]));
     return [...new Set([...photos, ...spec.trades.map((t) => t.date)])].filter((d) => d.startsWith('2026-05'));
   };
-  await check('사진 보기 기록일 기준이 일·월·년에 이어짐', async () => {
-    await navigate(); await unit('사진');
-    if (!(await pressed('기록일'))) await unit('기록일');
-    await unit('년'); assert(await pressed('기록일'), '년 보기에서 기록일 기준이 풀림');
-    await yearGrid(yearsBy(0), '사진·기록일 년');
-    await zoomTo(2026); assert(await pressed('사진') && await pressed('기록일'), '월 보기에서 사진·기록일이 풀림');
-    await monthGrid(2026, recordMonths, '사진·기록일 월');
+  // F19(main d659626): 거래/사진·기록일/업로드일 전환을 없애고 달력의 사진은 기록일 기준만 쓴다. 초록은 거래 또는 사진(기록일)이 있는 기간이다.
+  //   예전 주소의 view=photos·basis=upload는 무시하고 같은 날짜로 연다. (예전 세 점검 '사진 보기 기록일/업로드일 기준이 이어짐'·'거래 보기의
+  //   사진 기준은 기록일'을 대신한다. 기대값은 그대로 합성 명세에서: 기록일 기준 = yearsBy(0)·recordMonths·dayDates('record').)
+  const uploadOnlyDays = dayDates('upload').filter((d) => !dayDates('record').includes(d));      // 업로드일에만 있는 날(5월 7일)
+  const uploadOnlyYears = yearsBy(1).filter((y) => !yearsBy(0).includes(y));                     // 업로드일에만 있는 해(2027·2031)
+  const TOGGLES = ['거래', '사진', '기록일', '업로드일'];
+  const toggleNames = async () => (await matches(controlRoles, new RegExp(`^(?:${TOGGLES.join('|')})$`))).map(name);
+  await check('F19 하나로 합친 달력: 전환 없음, 일·월·년 초록은 거래 또는 사진(기록일), 업로드일에만 있는 날·해는 초록 아님', async () => {
+    await navigate();
+    assert.deepEqual(await toggleNames(), [], '거래/사진·기록일/업로드일 전환이 남아 있음');
+    assert(uploadOnlyDays.length && uploadOnlyYears.length, '판정 전제: 업로드일에만 있는 날·해가 명세에 있음');
+    await unit('년'); assert.deepEqual(await toggleNames(), [], '년 보기에 전환이 남아 있음');
+    await yearGrid(yearsBy(0), '년(기록일·거래)');
+    await zoomTo(2026); assert.deepEqual(await toggleNames(), [], '월 보기에 전환이 남아 있음');
+    await monthGrid(2026, recordMonths, '월(기록일·거래)');
     await press(await period(2026, 5)); await settle();
-    assert(await pressed('사진') && await pressed('기록일'), '일 보기에서 사진·기록일이 풀림');
-    await dayGreens(dayDates('record'), true, '사진·기록일 일'); await dayGreens(['2026-05-07', '2026-05-30'], false, '사진·기록일 일');
+    await dayGreens(dayDates('record'), true, '일(기록일·거래)'); await dayGreens([...uploadOnlyDays, '2026-05-30'], false, '일(업로드일에만 있는 날·빈 날)');
   });
-  await check('사진 보기 업로드일 기준이 일·월·년에 이어짐', async () => {
-    await unit('업로드일');
-    await dayGreens(dayDates('upload'), true, '사진·업로드일 일'); await dayGreens(['2026-05-02', '2026-05-20'], false, '사진·업로드일 일');
-    await unit('월'); assert(await pressed('업로드일'), '월 보기에서 업로드일 기준이 풀림');
-    await monthGrid(2026, uploadMonths, '사진·업로드일 월');
-    await unit('년'); assert(await pressed('업로드일'), '년 보기에서 업로드일 기준이 풀림');
-    await yearGrid(yearsBy(1), '사진·업로드일 년');
-  });
-  await check('거래 보기의 사진 기준은 기록일', async () => {
-    await unit('거래');
-    await yearGrid(yearsBy(0), '거래 보기 년');
-    await zoomTo(2026); await monthGrid(2026, recordMonths, '거래 보기 월');
+  await check('F19 예전 주소 view=photos&basis=upload는 무시: 같은 날짜로 열리고 일·월·년 초록은 기록일 기준', async () => {
+    await navigate('/#/calendar?date=2026-05-20&view=photos&basis=upload');
+    await selectedDate('2026-05-20');
+    assert.deepEqual(await toggleNames(), [], '예전 주소로 열었더니 전환이 보임');
+    await dayGreens(dayDates('record'), true, '예전 주소 일'); await dayGreens(uploadOnlyDays, false, '예전 주소 일(업로드일에만 있는 날)');
+    await unit('월'); await monthGrid(2026, recordMonths, '예전 주소 월');
+    await unit('년'); await yearGrid(yearsBy(0), '예전 주소 년');
   });
 
   // ---------------------------------------------------------------- 임시 거래 추가·날짜 수정·삭제 뒤 갱신(다시 읽기 없음)
@@ -357,7 +361,7 @@ try {
     await until(async () => !(await find(['dialog'], /^거래 입력$/, false)), '저장 뒤 대화 상자가 남음');
     await until(async () => green(await dayCell(TEMP_TRADE.date)), '추가 뒤 일 보기 초록 미갱신');
     await unit('월'); await monthGrid(2026, [...recordMonths, 8], '추가 뒤 월');
-    await expectSummary(2026, 8, { record: 0, upload: 0, trades: 1, buy: 10, pnl: null }, '추가 뒤 8월 종합');
+    await expectSummary(2026, 8, { record: 0, trades: 1, buy: 10, pnl: null }, '추가 뒤 8월 종합');
     await unit('년'); await expectSummary(2026, null, { ...year2026, trades: year2026.trades + 1, buy: year2026.buy + 10 }, '추가 뒤 2026년 종합');
     await screenshot('trade-added-year');
   });
@@ -373,9 +377,9 @@ try {
     await until(async () => !(await find(['dialog'], /^거래 수정$/, false)), '저장 뒤 대화 상자가 남음');
     await unit('월'); await monthGrid(2026, [...recordMonths, 9], '수정 뒤 월');
     await press(await period(2026, 9)); await settle(); await dayGreens([TEMP_TRADE.moved], true, '수정 뒤 9월 일');
-    await unit('월'); await expectSummary(2026, 9, { record: 0, upload: 0, trades: 1, buy: 10, pnl: null }, '수정 뒤 9월 종합');
+    await unit('월'); await expectSummary(2026, 9, { record: 0, trades: 1, buy: 10, pnl: null }, '수정 뒤 9월 종합');
     await press(await period(2026, 8)); await settle(); await dayGreens([TEMP_TRADE.date], false, '수정 뒤 8월 일');
-    await unit('월'); await expectSummary(2026, 8, { record: 0, upload: 0, trades: 0, buy: null, pnl: null }, '수정 뒤 8월 종합');
+    await unit('월'); await expectSummary(2026, 8, { record: 0, trades: 0, buy: null, pnl: null }, '수정 뒤 8월 종합');
     await unit('년'); await expectSummary(2026, null, { ...year2026, trades: year2026.trades + 1, buy: year2026.buy + 10 }, '수정 뒤 2026년 종합');
   });
   await check('임시 거래 삭제 뒤 갱신', async () => {
@@ -396,7 +400,7 @@ try {
     await settle();
     await dayGreens([TEMP_TRADE.moved], false, '삭제 뒤 9월 일');
     await unit('월'); await monthGrid(2026, recordMonths, '삭제 뒤 월');
-    await expectSummary(2026, 9, { record: 0, upload: 0, trades: 0, buy: null, pnl: null }, '삭제 뒤 9월 종합');
+    await expectSummary(2026, 9, { record: 0, trades: 0, buy: null, pnl: null }, '삭제 뒤 9월 종합');
     await unit('년'); await expectSummary(2026, null, year2026, '삭제 뒤 2026년 종합');
   });
 

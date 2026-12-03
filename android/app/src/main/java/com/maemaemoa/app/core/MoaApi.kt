@@ -84,10 +84,10 @@ class MoaApi(
     }
 
     /** 사진 한 장을 올린다. 파일은 조각으로 흘려보낸다(메모리에 통째로 올리지 않는다). */
-    override fun upload(fileName: String, mimeType: String, input: InputStream, origin: Map<String, String>?): UploadResult =
-        observed { uploadOnce(fileName, mimeType, input, origin) }
+    override fun upload(fileName: String, mimeType: String, input: InputStream, origin: Map<String, String>?, kind: String?): UploadResult =
+        observed { uploadOnce(fileName, mimeType, input, origin, kind) }
 
-    private fun uploadOnce(fileName: String, mimeType: String, input: InputStream, origin: Map<String, String>?): UploadResult {
+    private fun uploadOnce(fileName: String, mimeType: String, input: InputStream, origin: Map<String, String>?, kind: String?): UploadResult {
         val boundary = "moa-" + UUID.randomUUID().toString().replace("-", "")
         val connection = open("POST", "/api/assets", auth = true)
         connection.doOutput = true
@@ -99,6 +99,12 @@ class MoaApi(
                 if (origin != null) {
                     out.write("--$boundary\r\nContent-Disposition: form-data; name=\"origin\"\r\n\r\n".toByteArray())
                     out.write(MiniJson.write(origin).toByteArray())
+                    out.write("\r\n".toByteArray())
+                }
+                // 사용자가 고른 유형만 보낸다(F20). 폴더·편집 정보는 보내지 않는다.
+                UploadKind.of(kind)?.let { chosen ->
+                    out.write("--$boundary\r\nContent-Disposition: form-data; name=\"metadata\"\r\n\r\n".toByteArray())
+                    out.write(MiniJson.write(mapOf("kind" to chosen.server)).toByteArray())
                     out.write("\r\n".toByteArray())
                 }
                 out.write(

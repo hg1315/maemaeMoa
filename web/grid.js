@@ -72,6 +72,17 @@ function monthKey(asset) {
   return dates.length ? dates[dates.length - 1].slice(0, 7) : '';
 }
 
+/** 올린 달(upload_date는 서버가 준 한국 시간 달력 날짜). 없거나 형식이 다르면 ''. */
+function uploadMonthKey(asset) {
+  return isValidYmd(asset.upload_date) ? asset.upload_date.slice(0, 7) : '';
+}
+
+// 월 구분선: 'month'는 기록 날짜의 달, 'upload-month'는 올린 달(캡처 탭 '올린 순', F19).
+const GROUPS = {
+  month: { key: monthKey, title: (key) => (key ? formatMonth(key) : '날짜 없음') },
+  'upload-month': { key: uploadMonthKey, title: (key) => (key ? `${formatMonth(key)}에 올림` : '올린 날짜 없음') },
+};
+
 function cellLabel(asset) {
   const dates = Array.isArray(asset.dates) ? asset.dates.filter(isValidYmd) : [];
   const parts = [assetName(asset), dates.length ? formatDateWeekday(dates[dates.length - 1]) : '날짜 없음'];
@@ -92,7 +103,8 @@ function shapeOf(asset) {
 }
 
 /**
- * query: GET /api/assets 쿼리. group: 'month'면 기록 날짜의 달로 나눈다(정렬은 서버 그대로).
+ * query: GET /api/assets 쿼리. group: 'month'면 기록 날짜의 달, 'upload-month'면 올린 달로 나눈다(정렬은 서버 그대로).
+ * 그 밖의 값('none')은 나누지 않는다.
  * onFirst(total): 처음 읽었을 때. renderEmpty(): 한 장도 없을 때.
  */
 export function captureGrid({ query, group = 'month', selection = null, onFirst, onError, renderEmpty, compact = false }) {
@@ -237,11 +249,12 @@ export function captureGrid({ query, group = 'month', selection = null, onFirst,
   function append(list) {
     for (const asset of list) {
       if (!asset || typeof asset.id !== 'string') continue;
-      if (group === 'month') {
-        const key = monthKey(asset);
+      const grouping = GROUPS[group];
+      if (grouping) {
+        const key = grouping.key(asset);
         if (!section || key !== groupKey) {
           groupKey = key;
-          body.append(h('section', { class: 'cap-section' }, h('h2', { class: 'cap-month' }, key ? formatMonth(key) : '날짜 없음'), newSection()));
+          body.append(h('section', { class: 'cap-section' }, h('h2', { class: 'cap-month' }, grouping.title(key)), newSection()));
         }
       } else if (!section) {
         body.append(newSection());

@@ -295,6 +295,11 @@ class IssueStore:
 
     def delete(self, issue_id: int) -> None:
         with self._database.write() as connection:
+            # GitHub에 보내는 중(계약 F16)이면 지우지 않는다. 전송 권한도 같은 쓰기 잠금 안에서 잡으므로, 삭제가 먼저
+            # 끝났으면 그 뒤의 전송은 제보를 찾지 못해 시작하지 않는다. 연결된 GitHub 글은 자동으로 지우거나 닫지 않는다.
+            link = connection.execute("SELECT state FROM github_links WHERE issue_id = ?", (issue_id,)).fetchone()
+            if link is not None and link["state"] == "sending":
+                raise ApiError(409, "이 제보는 지금 GitHub에 보내는 중이라 지울 수 없습니다. 끝난 뒤에 다시 시도해 주세요.")
             files = connection.execute(
                 "SELECT id, format FROM issue_attachments WHERE issue_id = ?", (issue_id,)
             ).fetchall()

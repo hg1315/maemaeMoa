@@ -23,8 +23,8 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
-from . import collections_api, devices, images, issues, ledger, library
-from . import account, backup, pwa
+from . import collections_api, devices, github, images, issues, ledger, library
+from . import account, app_update, backup, pwa
 from .compression import CompressionMiddleware
 from .setup_code import is_same_machine
 from .config import IMAGE_CACHE_CONTROL, MAX_JSON_BYTES, SESSION_COOKIE, SESSION_SECONDS, WEB_DIR
@@ -42,6 +42,7 @@ from .metadata import (
     parse_month,
 )
 from .runtime import Runtime
+from .suggest import category_of, parse_category
 from .uploads import remove_file
 
 _NOT_FOUND = "사진을 찾을 수 없습니다."
@@ -140,9 +141,27 @@ def create_app(
     data_dir: str | os.PathLike[str] | None = None,
     ocr: Callable[[Path], str] | None = None,
     sync_analysis: bool = False,
+    github_transport: github.Transport | None = None,
+    github_credentials: github.Credentials | None = None,
+    github_write_interval: float = github.DEFAULT_WRITE_INTERVAL,
+    github_clock: github.Clock | None = None,
 ) -> FastAPI:
-    """`ocr`: 테스트용 인식기 주입(Tesseract 대신 쓴다). `sync_analysis`: 응답 전에 인식을 끝낸다(테스트용)."""
-    runtime = Runtime(data_dir, recognizer=ocr, sync_analysis=sync_analysis)
+    """`ocr`: 테스트용 인식기 주입(Tesseract 대신 쓴다). `sync_analysis`: 응답 전에 인식을 끝낸다(테스트용).
+
+    GitHub 연동(계약 F16·F17) 시험 경계: `github_transport(method, url, headers, body, timeout) -> (status, headers, body)`
+    (HTTP 교환 한 번, redirect를 따르지 않는다), `github_credentials() -> str | None`(앱 설정·MOA_GITHUB_TOKEN이 없고
+    MOA_GITHUB_USE_GIT_CREDENTIALS=1일 때만 부른다), `github_write_interval`(쓰기 요청 사이 최소 초, 기본 1),
+    `github_clock() -> float`(유닉스 epoch 초. 주입하면 JWT 시각·응답 Date 비교·앱 토큰 남은 시간·실패 뒤 쉬기·한도 대기가
+    모두 이 시계를 본다. 기본은 time.time과 time.monotonic)."""
+    runtime = Runtime(
+        data_dir,
+        recognizer=ocr,
+        sync_analysis=sync_analysis,
+        github_transport=github_transport,
+        github_credentials=github_credentials,
+        github_write_interval=github_write_interval,
+        github_clock=github_clock,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -398,9 +417,16 @@ def create_app(
     # ── 모아 보기 ────────────────────────────────────────────────────
 
     @app.get("/api/instruments")
-    def list_instruments() -> JSONResponse:
+    def list_instruments(request: Request) -> JSONResponse:
+        # F23: 종목마다 구분(stock|etf)을 붙이고 category로 거른다(없으면 전체, 모르는 값 422).
+        wanted = parse_category(request.query_params)
         with runtime.database.read() as connection:
-            return JSONResponse({"items": library.list_instruments(connection)})
+            items = library.list_instruments(connection)
+        for item in items:
+            item["category"] = category_of(item["name"])
+        if wanted is not None:
+            items = [item for item in items if item["category"] == wanted]
+        return JSONResponse({"items": items})
 
     @app.get("/api/tags")
     def list_tags() -> JSONResponse:
@@ -424,7 +450,9 @@ def create_app(
     backup.register(app, runtime)
     pwa.register(app)
     issues.register(app, runtime)
+    github.register(app, runtime)
     devices.register(app, runtime)
+    app_update.register(app, runtime)
 
     # ── 화면 파일 (web/이 없어도 API는 동작한다) ─────────────────────
 

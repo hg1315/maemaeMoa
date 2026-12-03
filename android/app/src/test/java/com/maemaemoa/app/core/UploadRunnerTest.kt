@@ -38,12 +38,14 @@ class UploadRunnerTest {
 
     private class FakeServer : UploadServer {
         val uploads = mutableListOf<Pair<String, Map<String, String>?>>()
+        val kinds = mutableListOf<String?>()
         val replies = ArrayDeque<() -> UploadResult>()
         val states = mutableMapOf<String, String>()
         val trades = mutableMapOf<String, Int>()
         var analysisFailure: IOException? = null
-        override fun upload(fileName: String, mimeType: String, input: InputStream, origin: Map<String, String>?): UploadResult {
+        override fun upload(fileName: String, mimeType: String, input: InputStream, origin: Map<String, String>?, kind: String?): UploadResult {
             uploads += fileName to origin
+            kinds += kind
             return (replies.removeFirstOrNull() ?: { UploadResult("asset-${uploads.size}", false) })()
         }
         override fun analysisState(assetId: String): String? {

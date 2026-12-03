@@ -1,7 +1,10 @@
 // F15 독립 UI 점검: 지시서 docs/tasks/F15-calendar-swipe.md의 사양 1~7과 계약 F12의 공개 이름만 기준으로 한다.
 // 구현 내부(클래스·변수·전용 CSS)를 참조하지 않는다. 터치 포인터(pointerType touch)는 CDP 터치 입력으로 흉내 낸다.
-// 실행(헤드리스 슬롯 배정 후에만): node tests/check_calendar_swipe.mjs
+// 실행(헤드리스 슬롯 배정 후에만): node tests/check_calendar_swipe.mjs   (MOA_TEST_ROOT=후보 트리, MOA_TEST_PYTHON=python)
 // 이 스크립트가 임시 MOA_DATA_DIR로 127.0.0.1:8772 시험 서버를 직접 띄우고, 끝나면 서버·Edge·임시 폴더를 모두 정리한다.
+// 방향은 사용자 피드백으로 반전된 main 동작(c6e84a6, 병합 9a79542)을 따른다(이 판은 469dcc8의 반전 점검을 그대로 가져왔다).
+//   지시서 docs/tasks/F15-calendar-swipe.md 3·18행과 docs/verification.md 185행은 아직 예전 방향으로 적혀 있다(총괄에 알림).
+// F19(0.13.0)로 거래/사진·기록일/업로드일 전환이 없어져 그 전환을 쓰던 점검 하나를 F19 계약대로 바꿨다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -10,14 +13,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// 앱 트리: 기본은 이 저장소. MOA_TEST_ROOT로 통합 후보를 띄운다(읽기만). 서버는 tests/trade_side_server.py(후보 트리에 바이트코드 안 남김).
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = process.env.MOA_TEST_ROOT ? resolve(process.env.MOA_TEST_ROOT) : resolve(HERE, '..');
+assert(existsSync(join(ROOT, 'app', 'main.py')), `앱 트리가 아닙니다: ${ROOT}`);
+const LAUNCHER = join(HERE, 'trade_side_server.py');
 const PORT = Number(process.env.MOA_F15_PORT || 8772);
 assert(PORT >= 8771 && PORT <= 8779, '시험 포트는 8771~8779만 씁니다(8765·8780 금지).');
 const BASE = `http://127.0.0.1:${PORT}`;
 const WIDTH = 390, HEIGHT = 900;
 const EDGE = 24; // 사양 3: 화면 가장자리 약 24px
 
-const python = join(ROOT, '.venv', 'Scripts', 'python.exe');
+const python = process.env.MOA_TEST_PYTHON || join(ROOT, '.venv', 'Scripts', 'python.exe');
 const edgePath = [process.env.MOA_TEST_EDGE,
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find((p) => p && existsSync(p));
@@ -180,8 +187,9 @@ async function check(name, fn) {
 
 try {
   assert(!(await portOpen()), `포트 ${PORT}가 이미 쓰이고 있습니다.`);
-  server = spawn(python, ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', String(PORT)],
-    { cwd: ROOT, env: { ...process.env, MOA_DATA_DIR: dataDir, MOA_OCR: 'off' }, windowsHide: true, stdio: 'ignore' });
+  const env = { ...process.env, MOA_TEST_ROOT: ROOT, MOA_DATA_DIR: dataDir, MOA_UI_PORT: String(PORT), MOA_UI_OCR_TEXT: '', MOA_OCR: 'off', PYTHONDONTWRITEBYTECODE: '1' };
+  for (const k of Object.keys(env)) if (k.startsWith('MOA_GITHUB')) delete env[k];
+  server = spawn(python, [LAUNCHER], { cwd: ROOT, env, windowsHide: true, stdio: 'ignore' });
   server.on('exit', () => { serverExited = true; });
   await until(portOpen, '시험 서버 시작 실패', 30000);
 
@@ -416,19 +424,29 @@ try {
     }
     assert(hit, `전환 중에 밀기를 넣지 못함(${tried}회 시도) — 판정 불가`);
   });
-  await check('사진 보기·업로드일 기준에서도 밀기 결과가 단추와 같음', async () => {
+  // F19(main d659626): 거래/사진·기록일/업로드일 전환이 없어졌다. 예전 '사진 보기·업로드일 기준에서도 밀기 결과가 단추와 같음'을 대신해
+  // 전환이 없음과, 예전 주소(view=photos&basis=upload)로 같은 날짜를 열어도 밀기 결과가 단추와 같음을 본다(F19: 예전 쿼리는 무시하고 같은 날짜·단계).
+  await check('F19: 거래/사진·기록일/업로드일 전환 없음, 예전 주소(view=photos&basis=upload)로 열어도 같은 날짜이고 밀기 결과가 단추와 같음', async () => {
     await reset();
-    const labels = await cdp.eval(`[...document.querySelectorAll('button')].filter(e=>!e.closest('[inert]')&&e.getBoundingClientRect().width>0).map(e=>(e.getAttribute('aria-label')||e.textContent).trim())`);
-    const photo = labels.find((l) => /^사진$/.test(l)); assert(photo, '사진 보기 단추 없음');
-    await pressUnit(photo);
-    const upload = (await cdp.eval(`[...document.querySelectorAll('button')].filter(e=>!e.closest('[inert]')&&e.getBoundingClientRect().width>0).map(e=>(e.getAttribute('aria-label')||e.textContent).trim())`)).find((l) => /업로드/.test(l) && l.length <= 8);
-    assert(upload, '업로드일 기준 단추 없음'); await pressUnit(upload);
+    const day = await selectedDay();
+    const [y, m, d] = day.split('-').map(Number);
+    const origin = await cdp.eval('performance.timeOrigin');
+    await cdp.send('Page.navigate', { url: `${BASE}/?f15=${++loads}#/calendar?date=${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}&view=photos&basis=upload` });
+    await until(async () => (await cdp.eval('performance.timeOrigin')) !== origin && (await cdp.eval(`document.readyState==='complete'`)), '예전 주소 로드 실패');
+    await until(async () => (await cdp.eval(`[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='일'&&!e.closest('[inert]'))`)), '일·월·년 단추 없음');
+    await settle();
+    const labels = await cdp.eval(`[...document.querySelectorAll('button,[role=tab],[role=radio],a')].filter(e=>!e.closest('[inert]')&&e.getBoundingClientRect().width>0).map(e=>(e.getAttribute('aria-label')||e.textContent).trim())`);
+    assert.deepEqual(labels.filter((l) => ['거래', '사진', '기록일', '업로드일'].includes(l)), [], '거래/사진·기록일/업로드일 전환이 남아 있음');
+    assert.equal(unitOf(await state()), '일', '예전 주소로 연 단계가 일 보기가 아님');
+    assert.equal(await selectedDay(), day, '예전 주소로 연 날짜가 같은 날이 아님');
+    // 첫 왕복으로 주소를 앱이 정리한 꼴로 맞춘 뒤 비교한다(예전 쿼리가 남은 첫 주소와 비교하지 않음).
+    await pressUnit('월'); await pressUnit('일');
     const base = await state();
     await pressUnit('월'); const btn = await state(); await pressUnit('일');
     assert.deepEqual(await state(), base, '단추 왕복 뒤 상태가 다름');
     const r = await rowEnds('day'); await zoomOut(r); await settle();
-    const sw = await state(); assert.deepEqual(sw, btn, '사진/업로드일에서 밀기와 단추 결과가 다름');
-    report.notes.push(`사진·업로드일 월 보기 주소: ${sw.hash}`);
+    const sw = await state(); assert.deepEqual(sw, btn, '예전 주소로 연 달력에서 밀기와 단추 결과가 다름');
+    report.notes.push(`예전 주소로 연 뒤 월 보기 주소: ${sw.hash}`);
   });
   await check('가로로 밀다 세로로 꺾어도 화면이 깨지지 않음(그 뒤 단추·밀기·탭 정상)', async () => {
     await reset(); const r = await rowEnds('day'); const rest = await cdp.eval(`document.querySelectorAll('[inert]').length`);

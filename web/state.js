@@ -82,9 +82,9 @@ export function getDashboard(query) {
   return cached(key, () => api.dashboard(query), FRESH_MS);
 }
 
-/** 종목 지도. query: {from, to, scope} */
+/** 종목 지도. query: {from, to, scope, category}(category는 stock|etf일 때만, F23) */
 export function getInstrumentMap(query) {
-  const key = `imap:${query.from || ''}:${query.to || ''}:${query.scope || 'all'}`;
+  const key = `imap:${query.from || ''}:${query.to || ''}:${query.scope || 'all'}:${query.category || 'all'}`;
   return cached(key, () => api.instrumentsMap(query), FRESH_MS);
 }
 

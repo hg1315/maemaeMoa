@@ -23,13 +23,16 @@ class FakeMediaStore : ContentProvider() {
     override fun onCreate(): Boolean {
         db = SQLiteDatabase.create(null)
         db.execSQL(
-            "CREATE TABLE images (_id INTEGER PRIMARY KEY, _display_name TEXT, date_added INTEGER, datetaken INTEGER, relative_path TEXT, _data TEXT, mime_type TEXT)",
+            "CREATE TABLE images (_id INTEGER PRIMARY KEY, _display_name TEXT, date_added INTEGER, datetaken INTEGER, relative_path TEXT, _data TEXT, mime_type TEXT, _size INTEGER, date_modified INTEGER)",
         )
         return true
     }
 
-    /** 사진 한 장을 넣는다. addedSeconds는 MediaStore처럼 초 단위. */
-    fun add(id: Long, name: String, relativePath: String, addedSeconds: Long, bytes: ByteArray, folder: File, takenMillis: Long? = null) {
+    /** 사진 한 장을 넣는다. addedSeconds는 MediaStore처럼 초 단위. 크기·수정 시각(F20 셈)은 내용 길이와 저장 시각을 기본값으로 둔다. */
+    fun add(
+        id: Long, name: String, relativePath: String, addedSeconds: Long, bytes: ByteArray, folder: File, takenMillis: Long? = null,
+        modifiedSeconds: Long = addedSeconds,
+    ) {
         val file = File(folder, "media-$id-${name.hashCode()}").apply { writeBytes(bytes) }
         files[id] = file
         val mime = if (name.lowercase().endsWith(".png")) "image/png" else "image/jpeg"
@@ -44,6 +47,8 @@ class FakeMediaStore : ContentProvider() {
                 put("relative_path", relativePath)
                 put("_data", "/storage/emulated/0/$relativePath$name")
                 put("mime_type", mime)
+                put("_size", bytes.size.toLong())
+                put("date_modified", modifiedSeconds)
             },
         )
     }

@@ -180,6 +180,21 @@ export const api = {
   },
   deleteIssueAttachment: (id, attachmentId) =>
     request('DELETE', `${issuePath(id)}/attachments/${encodeURIComponent(String(attachmentId))}`),
+
+  // GitHub Issues 연동(계약 F16). 기존 Issue 응답은 그대로이고 GitHub 정보는 별도 경로로 읽는다.
+  // 입력 키는 계약 그대로만 보낸다(모르는 키는 서버가 거절한다).
+  githubIntegration: () => request('GET', '/api/integrations/github'),
+  issueGithub: (id) => request('GET', `${issuePath(id)}/github`),
+  previewIssueGithub: (id, title, summary) =>
+    request('POST', `${issuePath(id)}/github/preview`, { body: { title, summary } }),
+  publishIssueGithub: (id, title, summary, previewHash) =>
+    request('POST', `${issuePath(id)}/github/publish`, { body: { title, summary, preview_hash: previewHash, confirm: true } }),
+  refreshIssueGithub: (id) => request('POST', `${issuePath(id)}/github/refresh`, { body: {} }),
+  syncIssueGithub: (id) => request('POST', `${issuePath(id)}/github/sync`, { body: { confirm: true } }),
+
+  // 앱 업데이트 알림(계약 F18). 알림은 덤이라 401이어도 로그인 화면으로 넘기지 않는다(session: false).
+  // → {available, latest:{version_name, version_code, size, sha256, published_at}|null}
+  androidApp: () => request('GET', '/api/app/android', { session: false }),
 };
 
 function issuePath(id) {

@@ -25,7 +25,9 @@ object Scheduler {
     private const val PERIODIC = "moa-periodic"
     private const val LATER = "moa-later"
     private const val NOW = "moa-now"
+    private const val CLASSIFY = "moa-classify"
     const val KEY_WATCH = "watch"
+    const val KEY_CLASSIFY = "classify"
 
     private fun network(context: Context): Constraints.Builder =
         Constraints.Builder().setRequiredNetworkType(if (AppSettings(context).wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
@@ -84,8 +86,21 @@ object Scheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
     }
 
+    /**
+     * 분류·공유로 고른 올리기(F20): Wi-Fi 설정과 관계없이 연결만 되면 한 번 시도한다. 그 실행에서 Wi-Fi 전용인 자동 올리기는
+     * 데이터 통신이면 보내지 않는다([KEY_CLASSIFY]). 실패는 대기열의 다시 시도 규칙(평소 조건)을 따른다.
+     */
+    fun runClassified(context: Context) {
+        if (!active(context)) return
+        val request = OneTimeWorkRequestBuilder<UploadWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setInputData(workDataOf(KEY_CLASSIFY to true))
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(CLASSIFY, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
     fun cancelAll(context: Context) {
         val manager = WorkManager.getInstance(context)
-        listOf(WATCH, PERIODIC, LATER, NOW).forEach { manager.cancelUniqueWork(it) }
+        listOf(WATCH, PERIODIC, LATER, NOW, CLASSIFY).forEach { manager.cancelUniqueWork(it) }
     }
 }
