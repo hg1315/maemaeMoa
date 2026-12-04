@@ -1447,6 +1447,130 @@ textarea.input {
   margin-block: var(--s2);
 }
 
+/* 종목 버튼과 정보 수정 버튼을 같은 줄, 같은 크기로(F29). */
+.photo-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s2);
+}
+
+.photo-actions > .btn {
+  min-width: 0;
+  min-height: 44px;
+}
+
+.photo-info {
+  margin-block: var(--s2);
+}
+
+.info-sheet {
+  padding-top: var(--s5, 20px);
+  overflow-wrap: anywhere;
+}
+
+/* 한 화면(384×724)에 저장 버튼까지 들어오게 시트 안의 폼을 촘촘하게 둔다(F29). 누르는 칸은 44px 이상. */
+.info-sheet .sheet-head {
+  margin-bottom: var(--s3);
+}
+
+.info-sheet .fieldset {
+  gap: var(--s2);
+}
+
+.info-sheet .field-triple {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s2);
+}
+
+.info-sheet .meta-text-details > summary {
+  min-height: 44px;
+}
+
+.info-sheet .field {
+  gap: var(--s1, 4px);
+}
+
+.info-sheet .input {
+  min-width: 0;
+  min-height: 44px;
+  padding: var(--s2) var(--s3);
+  font-size: 16px;
+}
+
+.info-sheet textarea.input {
+  min-height: 60px;
+}
+
+.info-sheet .adder .btn,
+.info-sheet .instrument-picker-button {
+  min-height: 44px;
+}
+
+.info-sheet .field-msg:empty,
+.info-sheet .chip-empty {
+  display: none;
+}
+
+.info-sheet .chips:not(:has(.chip)) {
+  display: none;
+}
+
+/* 종목의 '기존 종목 선택'은 제목 줄 오른쪽에 둔다. */
+.info-sheet .field:has(> .instrument-picker-button) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.info-sheet .field:has(> .instrument-picker-button) > * {
+  grid-column: 1 / -1;
+}
+
+.info-sheet .field:has(> .instrument-picker-button) > .field-label {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
+}
+
+.info-sheet .field > .instrument-picker-button {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.info-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.info-head-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.info-thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: var(--r-sm, 6px);
+  background: var(--fill);
+}
+
+.info-summary {
+  margin: 0;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.info-sheet .meta-text-details {
+  margin-bottom: var(--s3);
+}
+
+.info-cancel {
+  margin-top: var(--s2);
+}
+
 .fact.fact-edit {
   min-width: 44px;
   min-height: 44px;
@@ -4751,10 +4875,6 @@ html[data-nav="back"]::view-transition-new(root) {
 
 .skipped-rows {
   background: var(--warn-soft);
-}
-
-.meta-details {
-  padding: 0 var(--s4);
 }
 
 /* ================= 날짜·종목·검색의 사진 목록(예전 카드) ================= */

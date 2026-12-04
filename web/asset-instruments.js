@@ -9,8 +9,26 @@ export function instrumentActionLabel(asset) {
   return Array.isArray(asset.instruments) && asset.instruments.length ? '종목 수정' : '종목 입력';
 }
 
+// 종목 시트와 정보 수정 시트는 하나만 연다(F29).
+let activeAssetSheet = null;
+
+export function assetSheetOpen() {
+  return Boolean(activeAssetSheet);
+}
+
+/** 시트를 열었음을 알린다. 닫힐 때 부를 해제 함수를 돌려준다. */
+export function holdAssetSheet() {
+  const token = {};
+  activeAssetSheet = token;
+  return () => {
+    if (activeAssetSheet === token) activeAssetSheet = null;
+  };
+}
+
 /** 사진·확인 위치를 옮기지 않고 instruments만 PATCH한다. */
 export function openInstrumentSheet({ asset, selectedName = '', onSaved, returnFocus } = {}) {
+  if (assetSheetOpen()) return null;
+  const release = holdAssetSheet();
   const titleId = uid('inst-title');
   const candidateId = uid('inst-candidates');
   const initial = Array.isArray(asset.instruments) ? [...asset.instruments] : [];
@@ -146,6 +164,7 @@ export function openInstrumentSheet({ asset, selectedName = '', onSaved, returnF
     },
     onClose: () => {
       finished = true;
+      release();
       if (opener && opener.isConnected && opener.closest('dialog[open]')) opener.focus({ preventScroll: true });
       else if ((!opener || !opener.isConnected) && !document.querySelector('dialog[open]') && returnFocus) returnFocus();
     },

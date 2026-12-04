@@ -731,8 +731,9 @@ const TEXT_HINT = '사진 속 글자를 적어 두면 검색됩니다.';
  * 사진 정보 수정 폼. 바뀐 필드만 PATCH로 보낸다.
  * compact: 올리기 목록의 행 안에서 쓰는 짧은 폼(제목·상태·검색용 본문 제외).
  * 자동 인식으로 채운 필드에는 제목 옆에 '자동' 표시를 붙인다.
+ * sheet: 정보 수정 시트용 촘촘한 배치(F29). 유형·매수/매도·상태를 한 줄에 두고 검색용 본문은 접는다.
  */
-export function metaForm(asset, { compact = false, onSaved } = {}) {
+export function metaForm(asset, { compact = false, sheet = false, onSaved } = {}) {
   const id = asset.id;
   let current = asset;
   let base = snapshot(asset);
@@ -780,12 +781,19 @@ export function metaForm(asset, { compact = false, onSaved } = {}) {
   const kindSel = selectEl(KINDS.map((key) => [key, KIND_LABEL[key]]), base.kind);
   const sideSel = selectEl(SIDES.map((key) => [key, SIDE_LABEL[key]]), base.side);
   const statusSel = compact ? null : selectEl(STATUSES.map((key) => [key, STATUS_LABEL[key]]), base.status);
-  const noteIn = h('textarea', { class: 'input', rows: 3, maxlength: 5000, value: base.note });
+  const noteIn = h('textarea', { class: 'input', rows: sheet ? 2 : 3, maxlength: 5000, value: base.note });
   const textIn = compact ? null : h('textarea', { class: 'input', rows: 5, maxlength: 20000, value: base.text });
   const textHint = h('p', { class: 'field-hint' });
 
   const msg = h('p', { class: 'form-msg', role: 'status' });
   const saveBtn = h('button', { type: 'submit', class: 'btn btn-primary btn-block' }, '저장');
+
+  let textField = textIn ? field('검색용 본문', textIn, textHint, marks.text) : null;
+  if (textField && sheet) {
+    textField = h('details', { class: 'meta-text-details' },
+      h('summary', { class: 'filters-summary' }, '검색용 본문'), textField);
+  }
+  const statusField = statusSel ? field('상태', statusSel) : null;
 
   const fields = h(
     'fieldset',
@@ -796,13 +804,14 @@ export function metaForm(asset, { compact = false, onSaved } = {}) {
     tags.el,
     h(
       'div',
-      { class: 'field-pair' },
+      { class: sheet && statusField ? 'field-pair field-triple' : 'field-pair' },
       field('자료 유형', kindSel, null, marks.kind),
       field('매수/매도', sideSel, null, marks.side),
+      sheet ? statusField : null,
     ),
-    statusSel ? field('상태', statusSel) : null,
+    sheet ? null : statusField,
     field('메모', noteIn),
-    textIn ? field('검색용 본문', textIn, textHint, marks.text) : null,
+    textField,
     saveBtn,
   );
   const form = h('form', { class: 'form meta-form', novalidate: true }, fields, msg);
@@ -939,17 +948,13 @@ export function metaForm(asset, { compact = false, onSaved } = {}) {
   return {
     el: form,
     refresh,
-    /** 종목 간편 입력과 기존 폼이 서로의 초안을 덮어쓰지 않게 한다. */
     isSaving: () => saving,
-    hasInstrumentDraft: () => instruments.pending() || !same(instruments.values(), base.instruments),
-    focusInstruments: () => instruments.el.querySelector('input').focus({ preventScroll: true }),
-    acceptInstruments(updated) {
-      refresh(updated); // 다른 필드의 미저장 입력은 그대로 둔다.
-      base.instruments = list(updated.instruments);
-      instruments.set(base.instruments);
+    /** 저장하지 않은 편집(입력 칸에 적어 두고 추가하지 않은 값 포함)이 있는가. */
+    isDirty() {
+      if (dates.pending() || instruments.pending() || tags.pending()) return true;
+      const now = collect();
+      return Object.entries(now).some(([key, value]) => !same(value, base[key]));
     },
-    /** 날짜 하나를 편집 칸에 넣는다(후보 날짜를 추가한 뒤 저장하지 않은 편집과 합칠 때). */
-    includeDate: (date) => dates.include(date),
   };
 }
 
