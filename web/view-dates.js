@@ -139,11 +139,10 @@ export async function renderDates(container, route, ctx) {
   const tradesBox = h('section', { class: 'card day-block' });
   const photosCount = h('p', { class: 'hint', role: 'status' });
   const photosList = h('div');
-  const photoAdd = h('button', { type: 'button', class: 'btn btn-small', onclick: () => ctx.go('#/upload') }, '캡처 추가');
   const photosBox = h(
     'section',
     { class: 'card day-block' },
-    h('div', { class: 'day-card-head' }, h('div', null, h('h3', { class: 'block-title' }, '이날의 캡처'), photosCount), photoAdd),
+    h('div', { class: 'day-card-head' }, h('div', null, h('h3', { class: 'block-title' }, '이날의 캡처'), photosCount)),
     photosList,
   );
   const day = h(
