@@ -55,6 +55,7 @@ import {
   uploadCounts,
 } from './upload.js';
 import { classifyMenuItem, openClassify } from './app-update.js';
+import { maybeShowRecordNotice } from './record-notice.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -415,6 +416,7 @@ async function routeNow({ force = false, keepDetail = false, keepModals = false 
   if (!force && sameKey && main.version === dataVersion()) {
     // 상세에서 돌아온 경우: 목록을 그대로 두고 보던 위치로.
     window.scrollTo(0, main.scrollY);
+    noticeAfterMain(r);
     return;
   }
   if (!force && sameKey && main.refresher) {
@@ -429,6 +431,7 @@ async function routeNow({ force = false, keepDetail = false, keepModals = false 
       // 다시 읽지 못하면 보던 내용을 그대로 둔다.
     }
     if (shown === 'main' && main.key === r.key) window.scrollTo(0, y);
+    noticeAfterMain(r);
     return;
   }
   const restoreY = sameKey && !force ? main.scrollY : 0;
@@ -442,6 +445,13 @@ async function routeNow({ force = false, keepDetail = false, keepModals = false 
     showViewError(els.view, err);
   }
   if (restoreY > 0 && shown === 'main' && main.key === r.key) window.scrollTo(0, restoreY);
+  noticeAfterMain(r);
+}
+
+/** 입력 위치 변경 안내(F31): 로그인한 뒤 본 화면에서 한 번. 사용 안내·올리기·로그인 화면, 다른 창이 열려 있으면 다음 본 화면으로 미룬다. */
+function noticeAfterMain(r) {
+  if (!active || shown !== 'main' || r.name === 'help' || main.key !== r.key) return;
+  maybeShowRecordNotice({ onRecord: () => ctx.openRecord() });
 }
 
 // ---------- 상단·탭 ----------

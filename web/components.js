@@ -1246,12 +1246,12 @@ export function recordButton(className = 'btn btn-primary') {
 }
 
 /** 입구를 알려 주는 안내 문구. 휴대폰은 '아래 + 기록하기', 넓은 화면(옆 메뉴)은 '왼쪽 기록하기'. */
-export function recordHint(rest = '에서 캡처를 올리거나 직접 입력하세요.') {
+export function recordHint(rest = '에서 캡처를 올리거나 직접 입력하세요.', { narrow = '아래 + 기록하기', wide = '왼쪽 기록하기' } = {}) {
   return h(
     'span',
     { class: 'record-hint' },
-    h('span', { class: 'only-narrow' }, '아래 + 기록하기'),
-    h('span', { class: 'only-wide' }, '왼쪽 기록하기'),
+    h('span', { class: 'only-narrow' }, narrow),
+    h('span', { class: 'only-wide' }, wide),
     rest,
   );
 }
