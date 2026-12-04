@@ -1829,6 +1829,38 @@ html[data-android-shell='1'] .side-brand {
   outline-offset: 2px;
 }
 
+/* 입력 위치 변경 안내(F31)가 열려 있는 동안 + 기록하기를 눈에 띄게 */
+.record-notice-open .tab-plus {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+  box-shadow: 0 0 0 8px var(--accent-soft);
+  animation: record-notice-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes record-notice-pulse {
+  50% {
+    box-shadow: 0 0 0 14px var(--accent-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .record-notice-open .tab-plus {
+    animation: none;
+  }
+}
+
+.record-notice::backdrop {
+  background: rgb(0 0 0 / 0.25);
+}
+
+.record-notice-list {
+  display: grid;
+  gap: var(--s2);
+  margin: var(--s4) 0;
+  padding-left: var(--s5);
+  font-weight: 600;
+}
+
 .tab-text {
   display: none;
 }
