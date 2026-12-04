@@ -60,13 +60,22 @@ def _fixed_number(token: str) -> int | None:
     return _number(token.translate(_DIGIT_FIXES))
 
 
+def _header_columns(line: str) -> dict[str, int]:
+    compact = "".join(line.split())
+    return {column: compact.find(word) for column, word in _HEADER_WORDS.items() if word in compact}
+
+
+def _has_header(lines: list[str]) -> bool:
+    """열 머리글로 보이는 줄(단가·수량·금액 가운데 둘 이상)이 하나라도 있는지."""
+    return any(len(_header_columns(line)) >= 2 for line in lines)
+
+
 def _column_order(lines: list[str]) -> tuple[str, ...] | None:
     """첫 행보다 앞의 머리글에서 단가·수량·금액 순서를 읽는다. 셋 다 보이면 그 순서,
-    둘만 보이면 기본 순서(단가·수량·금액)와 어긋나지 않을 때 기본 순서. 머리글이 없으면 None.
+    둘만 보이면 기본 순서(단가·수량·금액)와 어긋나지 않을 때 기본 순서. 머리글이 없거나 어긋나면 None.
     '체결'이 든 줄(체결단가·체결수량·체결금액)을 먼저 본다."""
     for line in sorted(lines, key=lambda text: "체결" not in text):
-        compact = "".join(line.split())
-        found = {column: compact.find(word) for column, word in _HEADER_WORDS.items() if word in compact}
+        found = _header_columns(line)
         if len(found) < 2:
             continue
         ordered = tuple(sorted(found, key=found.__getitem__))
@@ -205,7 +214,8 @@ def _first_row(lines: list[str], parse: Any = None) -> tuple[int | None, tuple[s
     날짜로 시작하는 줄 가운데, 그 앞에서 열 머리글(단가·수량·금액)을 찾을 수 있는 첫 줄부터 읽는다.
     휴대폰 원본 스크린샷에는 머리글 위에 조회기간("2025.11.28 ~ 2026.11.28")처럼 날짜로 시작하는 줄이 있어,
     그 줄을 첫 행으로 잡으면 머리글을 못 찾아 모든 행을 버리게 된다. 머리글이 어디에도 없으면 첫 날짜 줄부터
-    읽고, 열 순서는 _headerless_order로 정한다(정하지 못하면 None: 행은 만들지 않고 skipped로 센다)."""
+    읽고, 열 순서는 _headerless_order로 정한다(정하지 못하면 None: 행은 만들지 않고 skipped로 센다).
+    머리글이 보이는데 기본 순서와 어긋나면(예: 수량·단가만 보임) 추측하지 않고 None이다."""
     starts = [index for index, line in enumerate(lines) if _ROW_DATE.match(line)]
     if not starts:
         return None, None
@@ -213,6 +223,8 @@ def _first_row(lines: list[str], parse: Any = None) -> tuple[int | None, tuple[s
         order = _column_order(lines[:index])
         if order is not None:
             return index, order
+    if _has_header(lines):
+        return starts[0], None
     return starts[0], _headerless_order(lines, starts, parse or _number)
 
 

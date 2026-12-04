@@ -68,6 +68,12 @@ class MergeTests(unittest.TestCase):
         guarded = read("\n".join(head + ["2026.01.29 100 3 300", "매수 100 1 -"]))
         self.assertEqual((guarded.trades, guarded.skipped), ([], 1), "잔고가 수량보다 적으면 열 순서를 정하지 않는다")
 
+    def test_contradicting_header_is_not_treated_as_headerless(self):
+        head = ["체결 내역", "기아", "체결일 체결수량 일평균체결단가 체결"]
+        text = "\n".join(head + ["2026.01.29 9 1,000 9,000", "매수 990 2,000 -"])
+        for rows in (read(text), read(text, text)):
+            self.assertEqual((rows.trades, rows.skipped), ([], 1), "어긋난 머리글이면 기본 순서로 추측하지 않는다")
+
 
 class ExtraOcr(FakeOcr):
     """추가 읽기를 지원하는 가짜 엔진. extras를 차례로 돌려주고 몇 개를 읽었는지 센다."""
