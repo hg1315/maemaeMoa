@@ -125,12 +125,18 @@ def calendar_overview(connection: sqlite3.Connection, params: Mapping[str, str])
     # 월·년별 건수를 더하면 여러 기간에 기록일이 있는 같은 사진이 중복된다.
     # GROUP BY 없는 집계는 빈 DB에서도 한 행을 반환하며 건수는 0, 통화는 null이다.
     totals = _overview_counts(connection, first, last, None)[""]
+    items = [{"period": period, **periods[period]} for period in sorted(periods)]
+    if unit == "year":
+        # 그해까지(그해 포함) 실현손익 합. 더할 값이 하나도 없으면 null이다.
+        cumulative = None
+        for item in items:
+            if item["realized_pnl"] is not None:
+                cumulative = (cumulative or 0) + item["realized_pnl"]
+            item["cumulative_realized_pnl"] = cumulative
+        items.reverse()
     return {
         "unit": unit,
         "year": int(year) if year is not None else None,
         "totals": totals,
-        "items": [
-            {"period": period, **periods[period]}
-            for period in sorted(periods, reverse=unit == "year")
-        ],
+        "items": items,
     }

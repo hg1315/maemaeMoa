@@ -39,7 +39,8 @@ class OverviewCase(MoaTestCase):
         self.assertIsInstance(body["items"], list)
         names = []
         for item in body["items"]:
-            self.assertEqual(set(item), set(EMPTY) | {"period"})
+            extra = {"period", "cumulative_realized_pnl"} if body["unit"] == "year" else {"period"}
+            self.assertEqual(set(item), set(EMPTY) | extra)
             self.assertRegex(item["period"], r"^[0-9]{4}-(0[1-9]|1[0-2])$" if body["unit"] == "month" else r"^[0-9]{4}$")
             self.assert_summary({key: item[key] for key in EMPTY})
             self.assertGreater(item["record_assets"] + item["uploaded_assets"] + item["trades"], 0)
@@ -122,6 +123,13 @@ class CalendarOverviewTests(OverviewCase):
         }
         for year, count in uploads.items():
             rows.setdefault(year, period(year))["uploaded_assets"] = count
+        # F27: 그해까지(그해 포함) realized_pnl 합, 더할 값이 없으면 null.
+        cumulative = None
+        for year in sorted(rows):
+            if rows[year]["realized_pnl"] is not None:
+                cumulative = (cumulative or 0) + rows[year]["realized_pnl"]
+            rows[year]["cumulative_realized_pnl"] = cumulative
+        self.assertEqual([rows[year]["cumulative_realized_pnl"] for year in ("2000", "2001", "2002")], [None, -5, -5])
         expected = {"unit": "year", "year": None,
                     "totals": summary(record_assets=2, uploaded_assets=3, trades=5, buy_amount=100, sell_amount=50,
                                       realized_pnl=-5, missing_amount=2, missing_pnl=1),
