@@ -2,12 +2,13 @@
 // 1. 캡처 그림(누르면 확대)
 // 2. 자동 인식 판: 상태 한 줄과 다시 인식, 읽은 값 칩, 이 캡처의 거래(아래에 읽지 못한 행 안내), 날짜 후보, 모두 맞아요·고치기
 // 3. 모음에 추가와 내 모음(한 줄)
-// 4. 정보 고치기(접힘), 파일·원본 받기·삭제
+// 4. 파일·원본 받기·삭제
+// 사진 아래 종목 버튼 옆 '정보 수정'은 정보 수정 시트를 연다(F29). 자동 인식 판의 '고치기'도 같은 시트다.
 
 import { h } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
-import { confirmDialog, metaForm, openModal, toast, vibrate } from './components.js';
+import { confirmDialog, openModal, toast, vibrate } from './components.js';
 import { assetName, downloadUrl, formatBytes, originalUrl } from './format.js';
 import { formatDateTime } from './dates.js';
 import { analysisOf, dateCandidates, factChips, isAnalyzing, pollAsset, resultLine, skippedRows } from './analysis.js';
@@ -18,13 +19,14 @@ import { collectionHash } from './view-captures.js';
 import { icon } from './icons.js';
 import { openIssueSheet, reportButton } from './issues.js';
 import { instrumentActionLabel, openInstrumentSheet } from './asset-instruments.js';
+import { infoButton, openInfoSheet } from './asset-info.js';
 import { openAssetTrade, photoTradeDefaults } from './asset-trades.js';
 
 const ZOOM_CLASSES = ['z1', 'z2', 'z3', 'z4', 'z5'];
 const ZOOM_LABELS = ['화면 맞춤', '1.5배', '2배', '3배', '4배'];
 
 /** 원본을 전체 화면으로 크게 본다. 확대하면 창 안에서 밀어서 본다. */
-export function openViewer(asset, { onEditInstruments, getAsset = () => asset } = {}) {
+export function openViewer(asset, { onEditInstruments, onEditInfo, getAsset = () => asset } = {}) {
   let level = 0;
   const img = h('img', { class: 'viewer-img z1', src: originalUrl(asset), alt: `${assetName(asset)} 원본` });
   const stage = h('div', { class: 'viewer-stage' }, img);
@@ -33,11 +35,19 @@ export function openViewer(asset, { onEditInstruments, getAsset = () => asset } 
   const inBtn = h('button', { type: 'button', class: 'btn btn-icon', 'aria-label': '확대' }, '+');
   const closeBtn = h('button', { type: 'button', class: 'btn' }, '닫기');
   const instrumentBtn = h('button', { type: 'button', class: 'btn viewer-instruments' }, instrumentActionLabel(getAsset()));
+  const infoBtn = infoButton(() => {
+    const returnFocus = () => { if (infoBtn.isConnected) infoBtn.focus({ preventScroll: true }); };
+    if (onEditInfo) onEditInfo({ returnFocus });
+    else openInfoSheet({ asset: getAsset(), returnFocus, onSaved: (updated) => {
+      asset = updated;
+      instrumentBtn.textContent = instrumentActionLabel(updated);
+    } });
+  }, 'btn viewer-instruments viewer-info');
   const dialog = h(
     'dialog',
     { class: 'viewer', 'aria-label': '원본 크게 보기' },
     h('div', { class: 'viewer-bar' }, closeBtn, h('div', { class: 'viewer-zoom' }, outBtn, label, inBtn)),
-    h('div', { class: 'viewer-instrument-bar' }, instrumentBtn),
+    h('div', { class: 'viewer-instrument-bar photo-actions' }, instrumentBtn, infoBtn),
     stage,
   );
 
@@ -59,7 +69,7 @@ export function openViewer(asset, { onEditInstruments, getAsset = () => asset } 
   closeBtn.addEventListener('click', () => close());
   instrumentBtn.addEventListener('focus', () => { instrumentBtn.textContent = instrumentActionLabel(getAsset()); });
   instrumentBtn.addEventListener('click', () => {
-    if (onEditInstruments) onEditInstruments('', { beforeRedirect: close });
+    if (onEditInstruments) onEditInstruments('');
     else openInstrumentSheet({ asset: getAsset(), onSaved: (updated) => {
       asset = updated;
       instrumentBtn.textContent = instrumentActionLabel(updated);
@@ -93,12 +103,13 @@ function build(root, initial, ctx, title) {
   });
   const photoBtn = h(
     'button',
-    { type: 'button', class: 'photo-btn', 'aria-label': '원본 크게 보기', onclick: () => openViewer(asset, { onEditInstruments: editInstruments, getAsset: () => asset }) },
+    { type: 'button', class: 'photo-btn', 'aria-label': '원본 크게 보기', onclick: () => openViewer(asset, { onEditInstruments: editInstruments, onEditInfo: editInfo, getAsset: () => asset }) },
     photo,
     h('span', { class: 'photo-zoom', 'aria-hidden': 'true' }, icon('zoom', { size: 20 })),
   );
 
   const instrumentBtn = h('button', { type: 'button', class: 'btn photo-instruments', onclick: () => editInstruments() }, instrumentActionLabel(asset));
+  const infoBtn = infoButton(() => editInfo());
 
   // ----- 2. 자동 인식 판 -----
   const anaState = h('p', { class: 'ana-state', role: 'status' });
@@ -280,7 +291,6 @@ function build(root, initial, ctx, title) {
     try {
       const updated = await api.patchAsset(asset.id, { dates: next });
       setAsset(updated);
-      form.includeDate(date);
       bumpData();
       say(`${date}을(를) 기록 날짜에 추가했습니다.`);
     } catch (err) {
@@ -406,53 +416,44 @@ function build(root, initial, ctx, title) {
     });
   });
 
-  // ----- 4. 정보 고치기 -----
-  const form = metaForm(asset, {
-    onSaved: (updated) => {
-      asset = updated;
-      title.textContent = assetName(asset);
-      renderAnalysis();
-      renderFacts();
-      renderCollections();
-    },
-  });
-  const metaDetails = h('details', { class: 'filters meta-details' }, h('summary', { class: 'filters-summary' }, '정보 고치기'), form.el);
-  function editInstruments(selectedName = '', { beforeRedirect } = {}) {
-    if (busy || form.isSaving()) {
+  // ----- 정보 수정·종목 시트(F29: 둘 중 하나만 열린다) -----
+  function editInstruments(selectedName = '') {
+    if (busy) {
       toast('사진 정보를 저장하는 중입니다. 저장이 끝난 뒤 종목을 수정해 주세요.');
-      return;
-    }
-    if (form.hasInstrumentDraft()) {
-      if (beforeRedirect) beforeRedirect();
-      metaDetails.open = true;
-      toast('정보 고치기에 입력 중인 종목이 있습니다. 이어서 수정해 주세요.');
-      form.focusInstruments();
-      form.el.scrollIntoView({ block: 'nearest' });
       return;
     }
     openInstrumentSheet({ asset, selectedName,
       onSaved: (updated) => {
         // 인식 폴링의 이전 응답이 저장된 종목을 뒤늦게 덮지 않게 새 폴링을 시작한다.
         pollToken += 1;
-        form.acceptInstruments(updated);
         setAsset(updated);
         startPoll();
       },
       returnFocus: () => instrumentBtn.focus({ preventScroll: true }),
     });
   }
-  editBtn.addEventListener('click', () => {
-    metaDetails.open = true;
-    metaDetails.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    const first = form.el.querySelector('input, select, textarea');
-    if (first) first.focus({ preventScroll: true });
-  });
+  let infoSheet = null;
+  function editInfo({ returnFocus } = {}) {
+    if (busy) {
+      toast('사진 정보를 저장하는 중입니다. 저장이 끝난 뒤 정보를 수정해 주세요.');
+      return;
+    }
+    infoSheet = openInfoSheet({ asset,
+      onSaved: (updated) => {
+        pollToken += 1;
+        setAsset(updated);
+        startPoll();
+      },
+      returnFocus: returnFocus || (() => infoBtn.focus({ preventScroll: true })),
+    });
+  }
+  editBtn.addEventListener('click', () => editInfo());
 
-  /** 서버의 새 값을 화면 전체에 반영한다(폼은 저장하지 않은 편집을 지킨다). */
+  /** 서버의 새 값을 화면 전체에 반영한다. */
   function setAsset(updated) {
     const wasAnalyzing = isAnalyzing(asset);
     asset = updated;
-    form.refresh(updated);
+    if (infoSheet) infoSheet.refresh(updated);
     title.textContent = assetName(asset);
     renderAnalysis();
     renderFacts();
@@ -507,13 +508,12 @@ function build(root, initial, ctx, title) {
     h(
       'div',
       { class: 'detail-grid' },
-      h('div', { class: 'detail-media' }, photoBtn, instrumentBtn, photoMsg),
+      h('div', { class: 'detail-media' }, photoBtn, h('div', { class: 'photo-actions' }, instrumentBtn, infoBtn), photoMsg),
       h(
         'div',
         { class: 'detail-side' },
         anaPanel,
         h('section', { class: 'card collect-row', 'aria-label': '내 모음' }, collectBtn, collections),
-        metaDetails,
         h(
           'section',
           { class: 'card detail-panel' },

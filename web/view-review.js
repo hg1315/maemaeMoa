@@ -16,6 +16,7 @@ import { hasConflict, openTradeDialog, pnlNode, tradePager } from './trades.js';
 import { openViewer } from './view-asset.js';
 import { icon } from './icons.js';
 import { instrumentActionLabel, openInstrumentSheet } from './asset-instruments.js';
+import { infoButton, openInfoSheet } from './asset-info.js';
 import { openAssetTrade, photoTradeDefaults } from './asset-trades.js';
 
 const MAX_IDS = 60; // 주소에 담는 캡처 수(한 번에 확인하는 묶음)
@@ -287,11 +288,12 @@ export async function renderReview(container, route, ctx) {
     }
     const photoBtn = h(
       'button',
-      { type: 'button', class: 'photo-btn', 'aria-label': '원본 크게 보기', onclick: () => openViewer(asset, { onEditInstruments: editInstruments, getAsset: () => asset }) },
+      { type: 'button', class: 'photo-btn', 'aria-label': '원본 크게 보기', onclick: () => openViewer(asset, { onEditInstruments: editInstruments, onEditInfo: editInfo, getAsset: () => asset }) },
       photo,
       h('span', { class: 'photo-zoom', 'aria-hidden': 'true' }, icon('zoom', { size: 20 })),
     );
     const instrumentBtn = h('button', { type: 'button', class: 'btn photo-instruments', onclick: () => editInstruments() }, instrumentActionLabel(asset));
+    const infoBtn = infoButton(() => editInfo());
     const facts = h('div', { class: 'detail-facts' });
     function renderFacts() {
       facts.replaceChildren(...factChips(asset, {
@@ -299,18 +301,25 @@ export async function renderReview(container, route, ctx) {
         onTag: (tag) => openAssetTrade({ asset, tag, onSaved: () => pager.refresh() }),
       }));
     }
+    function applySaved(updated) {
+      asset = updated;
+      entry.asset = updated;
+      cache.set(updated.id, entry);
+      instrumentBtn.textContent = instrumentActionLabel(updated);
+      renderFacts();
+      paintState();
+      syncBar();
+    }
     function editInstruments(selectedName = '') {
       openInstrumentSheet({ asset, selectedName,
-        onSaved: (updated) => {
-          asset = updated;
-          entry.asset = updated;
-          cache.set(updated.id, entry);
-          instrumentBtn.textContent = instrumentActionLabel(updated);
-          renderFacts();
-          paintState();
-          syncBar();
-        },
+        onSaved: applySaved,
         returnFocus: () => instrumentBtn.focus({ preventScroll: true }),
+      });
+    }
+    function editInfo({ returnFocus } = {}) {
+      openInfoSheet({ asset,
+        onSaved: applySaved,
+        returnFocus: returnFocus || (() => infoBtn.focus({ preventScroll: true })),
       });
     }
     const state = h('p', { class: 'ana-state', role: 'status' });
@@ -364,7 +373,7 @@ export async function renderReview(container, route, ctx) {
 
     body.replaceChildren(
       photoBtn,
-      instrumentBtn,
+      h('div', { class: 'photo-actions' }, instrumentBtn, infoBtn),
       h(
         'section',
         { class: 'card ana-panel review-panel', 'aria-label': '읽은 결과' },
