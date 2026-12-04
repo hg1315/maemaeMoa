@@ -204,6 +204,44 @@ def list_dividends(connection: sqlite3.Connection, params: Mapping[str, str]) ->
     return {"items": [_json(row) for row in rows], "total": summary["total"], "total_amount": summary["total_amount"]}
 
 
+def summarize_dividends(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict[str, Any]:
+    """F33 배당금 요약. 기간 형식은 list_dividends와 같다(틀리면 422)."""
+    lower, upper = ledger.bounds(params, with_day=False)
+    where, values = _range_where(lower, upper)
+    condition = f" WHERE {' AND '.join(where)}" if where else ""
+    total = connection.execute(
+        f"SELECT COUNT(*) AS count, SUM(d.amount) AS total_amount FROM dividends d{condition}", values
+    ).fetchone()
+    # 같은 종목은 instrument_key로 묶고, 이름은 목록(GET /api/dividends)과 같은 표시 이름을 쓴다.
+    instruments = connection.execute(
+        f"SELECT (SELECT COALESCE(i.name, e.instrument) FROM dividends e "
+        f"LEFT JOIN instruments i ON i.name_key = e.instrument_key "
+        f"WHERE e.instrument_key = d.instrument_key ORDER BY e.seq LIMIT 1) AS instrument, "
+        f"SUM(d.amount) AS amount, COUNT(*) AS count FROM dividends d{condition} GROUP BY d.instrument_key",
+        values,
+    ).fetchall()
+    by_instrument = sorted(
+        ({"instrument": row["instrument"], "amount": row["amount"], "count": row["count"]} for row in instruments),
+        key=lambda item: (-item["amount"], item["instrument"]),
+    )
+
+    def periods(length: int, name: str) -> list[dict[str, Any]]:
+        rows = connection.execute(
+            f"SELECT substr(d.date, 1, {length}) AS period, SUM(d.amount) AS amount, COUNT(*) AS count "
+            f"FROM dividends d{condition} GROUP BY period ORDER BY period",
+            values,
+        ).fetchall()
+        return [{name: row["period"], "amount": row["amount"], "count": row["count"]} for row in rows]
+
+    return {
+        "total_amount": total["total_amount"],
+        "count": total["count"],
+        "by_instrument": by_instrument,
+        "by_month": periods(7, "month"),
+        "by_year": periods(4, "year"),
+    }
+
+
 def dashboard_totals(connection: sqlite3.Connection, lower: str | None, upper: str | None) -> dict[str, Any]:
     """대시보드 totals의 dividends(건수)·dividend_amount(합, 없으면 null). scope와 무관하다."""
     where, values = _range_where(lower, upper)
@@ -224,6 +262,12 @@ def register(app: FastAPI, runtime: Runtime) -> None:
     def get_dividends(request: Request) -> JSONResponse:
         with runtime.database.read() as connection:
             return JSONResponse(list_dividends(connection, request.query_params))
+
+    # /api/dividends/{dividend_id} 경로보다 먼저 둔다.
+    @app.get("/api/dividends/summary")
+    def get_dividend_summary(request: Request) -> JSONResponse:
+        with runtime.database.read() as connection:
+            return JSONResponse(summarize_dividends(connection, request.query_params))
 
     @app.post("/api/dividends")
     async def create_dividend(request: Request) -> JSONResponse:

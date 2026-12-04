@@ -312,6 +312,84 @@ class DividendListTests(DividendCase):
 
 
 # ---------------------------------------------------------------------------
+# F33 요약(GET /api/dividends/summary). 숫자는 모두 지어낸 작은 값이다.
+# ---------------------------------------------------------------------------
+
+
+class DividendSummaryTests(DividendCase):
+    SUMMARY_KEYS = {"total_amount", "count", "by_instrument", "by_month", "by_year"}
+
+    def summary(self, **params):
+        query = {key.rstrip("_"): value for key, value in params.items()}
+        body = self.get_json("/api/dividends/summary", **query)
+        self.assertEqual(set(body), self.SUMMARY_KEYS)
+        for item in body["by_instrument"]:
+            self.assertEqual(set(item), {"instrument", "amount", "count"})
+        for item in body["by_month"]:
+            self.assertEqual(set(item), {"month", "amount", "count"})
+        for item in body["by_year"]:
+            self.assertEqual(set(item), {"year", "amount", "count"})
+        return body
+
+    def seed(self):
+        self.dividend(date="2025-12-20", instrument="현대차", amount=40)
+        self.dividend(date="2026-01-10", instrument="기아", amount=30)
+        self.dividend(date="2026-01-31", instrument="KODEX 200", amount=0)
+        self.dividend(date="2026-03-05", instrument="기아", amount=20)
+        self.dividend(date="2026-03-06", instrument="삼성전자", amount=50)
+
+    def test_empty_is_null_zero_and_empty_lists(self):
+        empty = {"total_amount": None, "count": 0, "by_instrument": [], "by_month": [], "by_year": []}
+        self.assertEqual(self.summary(), empty)
+        self.seed()
+        self.assertEqual(self.summary(from_="2026-02-01", to="2026-02-28"), empty)
+
+    def test_groups_and_ordering(self):
+        self.seed()
+        self.assertEqual(self.summary(), {
+            "total_amount": 140,
+            "count": 5,
+            "by_instrument": [
+                {"instrument": "기아", "amount": 50, "count": 2},
+                {"instrument": "삼성전자", "amount": 50, "count": 1},
+                {"instrument": "현대차", "amount": 40, "count": 1},
+                {"instrument": "KODEX 200", "amount": 0, "count": 1},
+            ],
+            "by_month": [
+                {"month": "2025-12", "amount": 40, "count": 1},
+                {"month": "2026-01", "amount": 30, "count": 2},
+                {"month": "2026-03", "amount": 70, "count": 2},
+            ],
+            "by_year": [
+                {"year": "2025", "amount": 40, "count": 1},
+                {"year": "2026", "amount": 140 - 40, "count": 4},
+            ],
+        })
+
+    def test_same_instrument_rule_and_stored_name(self):
+        self.dividend(date="2026-01-10", instrument="KODEX 200", amount=3)
+        self.dividend(date="2026-02-10", instrument=" kodex   200 ", amount=4)
+        self.assertEqual(self.summary()["by_instrument"], [{"instrument": "KODEX 200", "amount": 7, "count": 2}])
+
+    def test_period_includes_both_ends(self):
+        self.seed()
+        body = self.summary(from_="2026-01-31", to="2026-03-05")
+        self.assertEqual((body["total_amount"], body["count"]), (20, 2))
+        self.assertEqual(body["by_instrument"], [{"instrument": "기아", "amount": 20, "count": 1},
+                                                 {"instrument": "KODEX 200", "amount": 0, "count": 1}])
+        self.assertEqual([m["month"] for m in body["by_month"]], ["2026-01", "2026-03"])
+        self.assertEqual(body["by_year"], [{"year": "2026", "amount": 20, "count": 2}])
+        self.assertEqual(self.summary(to="2025-12-20")["count"], 1)
+        self.assertEqual(self.summary(from_="2026-03-06")["by_instrument"],
+                         [{"instrument": "삼성전자", "amount": 50, "count": 1}])
+
+    def test_bad_period_is_422(self):
+        for params in ({"from": "2026-02-30"}, {"to": "2026/03/05"}, {"from": "x"}):
+            with self.subTest(params):
+                self.assert_query_invalid(self.client.get("/api/dividends/summary", params=params), str(params))
+
+
+# ---------------------------------------------------------------------------
 # 대시보드
 # ---------------------------------------------------------------------------
 
@@ -425,6 +503,7 @@ class DividendAccessTests(DividendCase):
         body = {"date": "2026-04-20", "instrument": "기아", "amount": 1}
         return (
             ("GET", "/api/dividends", {}),
+            ("GET", "/api/dividends/summary", {}),
             ("POST", "/api/dividends", {"json": body}),
             ("PATCH", f"/api/dividends/{item_id}", {"json": {"note": "x"}}),
             ("DELETE", f"/api/dividends/{item_id}", {}),
