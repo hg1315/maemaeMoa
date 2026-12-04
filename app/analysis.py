@@ -86,18 +86,22 @@ def read_rows(
     db_names: list[str],
 ) -> trade_rows.ReadRows:
     """여러 번 읽은 글자에서 거래 행을 읽어 합친다(계약 F28). 종목 등 화면 단위 값은 첫 번째 읽기의 것을 받는다.
-    숫자 칸의 흔한 오인식 고치기는 추가 읽기에만 쓴다(첫 번째 읽기만 하면 예전과 같다)."""
-    reads = [
-        trade_rows.read_trades(
+    숫자 칸의 흔한 오인식 고치기는 추가 읽기에만 쓴다(첫 번째 읽기만 하면 예전과 같다).
+    열 순서도 첫 번째 읽기가 정한다: 첫 번째 읽기에서 머리글을 봤으면 추가 읽기는 머리글 없는 기본 순서를 쓰지 않는다."""
+
+    def one(text: str, extra: bool, allow_headerless: bool) -> trade_rows.ReadRows:
+        return trade_rows.read_trades(
             clean_text(text),
             upload_date,
             screen_instruments=screen_instruments,
             dictionary=dictionary,
             db_names=db_names,
-            fix_digits=index > 0,
+            fix_digits=extra,
+            allow_headerless=allow_headerless,
         )
-        for index, text in enumerate(texts)
-    ]
+
+    first = one(texts[0], False, True)
+    reads = [first] + [one(text, True, not first.header_seen) for text in texts[1:]]
     return trade_rows.merge_reads(reads)
 
 

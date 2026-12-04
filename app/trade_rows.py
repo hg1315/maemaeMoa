@@ -173,6 +173,9 @@ class ReadRows:
     skipped: int
     # 날짜와 매수/매도를 읽은 행마다 (row_key, 종목). 숫자를 못 읽은 행도 들어간다. 여러 번 읽은 결과를 합칠 때 쓴다.
     slots: tuple[tuple[str, str | None], ...] = ()
+    # 이 읽기에서 정한 열 순서(못 정했으면 None)와 머리글로 보이는 줄이 있었는지. 여러 번 읽은 결과를 합칠 때 쓴다.
+    order: tuple[str, ...] | None = None
+    header_seen: bool = False
 
 
 def _looks_like_row(rest: list[str], side_found: bool) -> bool:
@@ -208,14 +211,17 @@ def _headerless_order(lines: list[str], starts: list[int], parse: Any) -> tuple[
     return _COLUMNS if confirmed else None
 
 
-def _first_row(lines: list[str], parse: Any = None) -> tuple[int | None, tuple[str, ...] | None]:
+def _first_row(
+    lines: list[str], parse: Any = None, allow_headerless: bool = True
+) -> tuple[int | None, tuple[str, ...] | None]:
     """(거래 행을 읽기 시작할 줄, 열 순서).
 
     날짜로 시작하는 줄 가운데, 그 앞에서 열 머리글(단가·수량·금액)을 찾을 수 있는 첫 줄부터 읽는다.
     휴대폰 원본 스크린샷에는 머리글 위에 조회기간("2025.11.28 ~ 2026.11.28")처럼 날짜로 시작하는 줄이 있어,
     그 줄을 첫 행으로 잡으면 머리글을 못 찾아 모든 행을 버리게 된다. 머리글이 어디에도 없으면 첫 날짜 줄부터
     읽고, 열 순서는 _headerless_order로 정한다(정하지 못하면 None: 행은 만들지 않고 skipped로 센다).
-    머리글이 보이는데 기본 순서와 어긋나면(예: 수량·단가만 보임) 추측하지 않고 None이다."""
+    머리글이 보이는데 기본 순서와 어긋나면(예: 수량·단가만 보임) 추측하지 않고 None이다.
+    allow_headerless가 False면(첫 번째 읽기에서 머리글을 본 사진의 추가 읽기) 머리글 없는 기본 순서를 쓰지 않는다."""
     starts = [index for index, line in enumerate(lines) if _ROW_DATE.match(line)]
     if not starts:
         return None, None
@@ -223,7 +229,7 @@ def _first_row(lines: list[str], parse: Any = None) -> tuple[int | None, tuple[s
         order = _column_order(lines[:index])
         if order is not None:
             return index, order
-    if _has_header(lines):
+    if not allow_headerless or _has_header(lines):
         return starts[0], None
     return starts[0], _headerless_order(lines, starts, parse or _number)
 
@@ -236,15 +242,18 @@ def read_trades(
     dictionary: NameDictionary,
     db_names: list[str],
     fix_digits: bool = False,
+    allow_headerless: bool = True,
 ) -> ReadRows:
     """거래 후보와 만들지 못한 행 수. 각 후보의 row_key는 같은 사진을 다시 읽어도 같은 행을 가리키는 키다.
 
     fix_digits: 숫자 칸의 흔한 오인식(O→0, l·I→1, 쉼표 자리의 마침표)을 고쳐 본다. 고친 값은 검산을 통과할 때만
-    쓴다. 계약 F28에서 추가 읽기에만 쓴다(첫 번째 읽기는 예전 그대로)."""
+    쓴다. 계약 F28에서 추가 읽기에만 쓴다(첫 번째 읽기는 예전 그대로).
+    allow_headerless: 머리글이 없을 때 기본 열 순서를 추측해도 되는지(_first_row)."""
     lines = [line.strip() for line in text.split("\n") if line.strip()]
-    first_row, order = _first_row(lines, _fixed_number if fix_digits else _number)
+    header_seen = _has_header(lines)
+    first_row, order = _first_row(lines, _fixed_number if fix_digits else _number, allow_headerless)
     if first_row is None:
-        return ReadRows([], 0)
+        return ReadRows([], 0, header_seen=header_seen)
     # 화면에 종목이 하나만 보이면(종목별 체결 화면) 그 종목, 여럿이거나 없으면 행 안에서 찾고 없으면 null.
     screen_instrument = screen_instruments[0] if len(screen_instruments) == 1 else None
 
@@ -310,7 +319,7 @@ def read_trades(
                 "realized_pnl": pnl,
             }
         )
-    return ReadRows(trades, skipped, tuple(slots))
+    return ReadRows(trades, skipped, tuple(slots), order, header_seen)
 
 
 def _group(row_key: str) -> str:
@@ -323,10 +332,12 @@ def merge_reads(reads: list[ReadRows]) -> ReadRows:
     행(날짜·매수/매도·순번)은 첫 번째 읽기 기준이다. 행마다 검산을 통과한 읽기만 쓰고, 두 읽기가 같은 행을
     다른 값으로 통과시키면 그 행은 만들지 않는다(건너뛴 행). 추가 읽기에서 같은 날짜·매수/매도의 행 수가
     첫 번째 읽기와 다르면 순번이 어긋날 수 있으므로 그 날짜·매수/매도의 행에는 그 읽기를 쓰지 않는다.
+    열 순서가 첫 번째 읽기와 다른 추가 읽기는 통째로 쓰지 않는다(단가·수량이 뒤바뀐 값이 검산을 통과할 수 있다).
     종목은 첫 번째 읽기의 것이다. 읽기가 하나면 그대로 돌려준다."""
     base = reads[0]
     if len(reads) == 1:
         return base
+    reads = [base] + [read for read in reads[1:] if read.order is not None and read.order == base.order]
     counts = [Counter(_group(key) for key, _ in read.slots) for read in reads]
     by_key = [{trade["row_key"]: trade for trade in read.trades} for read in reads]
     merged: list[dict[str, Any]] = []
@@ -345,4 +356,4 @@ def merge_reads(reads: list[ReadRows]) -> ReadRows:
             continue
         merged.append({**found[0], "instrument": instrument, "realized_pnl": next(iter(pnls), None)})
     total = len(base.trades) + base.skipped
-    return ReadRows(merged, total - len(merged), base.slots)
+    return ReadRows(merged, total - len(merged), base.slots, base.order, base.header_seen)

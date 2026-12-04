@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from moa_testkit import TRADE_SCREEN_TEXT  # noqa: E402
 from test_analysis import FakeOcr  # noqa: E402
 from test_trade_rows import TradeRowCase, screen, values  # noqa: E402
 
@@ -73,6 +74,20 @@ class MergeTests(unittest.TestCase):
         text = "\n".join(head + ["2026.01.29 9 1,000 9,000", "매수 990 2,000 -"])
         for rows in (read(text), read(text, text)):
             self.assertEqual((rows.trades, rows.skipped), ([], 1), "어긋난 머리글이면 기본 순서로 추측하지 않는다")
+
+    def test_extra_read_cannot_guess_order_when_first_read_saw_a_header(self):
+        rows_text = ["2026.01.29 900 1,000 900,000", "매수 1,000 5,000 -"]
+        first = "\n".join(["수량 단가"] + rows_text)
+        garbled = "\n".join(["체결일 체걸수랑 체결딘가 체결금엑"] + rows_text)
+        rows = read(first, garbled)
+        self.assertEqual((rows.trades, rows.skipped), ([], 1), "추가 읽기가 머리글을 못 읽어도 기본 순서로 추측하지 않는다")
+
+    def test_extra_read_with_other_column_order_is_not_used(self):
+        head = TRADE_SCREEN_TEXT.split("\n")[:2] + ["체결일 체결수량 일평균체결단가 체결금액"]
+        extra = "\n".join(head + GOOD + ["2026.01.26 3 100 300", "매수 100 6 -"])
+        rows = read(screen(GOOD, GARBLED), extra)
+        self.assertEqual(made(rows), [("2026-01-29", 3, 100, 300)])
+        self.assertEqual(rows.skipped, 1)
 
 
 class ExtraOcr(FakeOcr):
