@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
@@ -49,6 +50,14 @@ def _number(token: str) -> int | None:
         return None
     value = int(token.replace(",", ""))
     return value if value < _NUMBER_LIMIT else None
+
+
+# 숫자 칸 안의 흔한 오인식(계약 F28): O→0, l·I→1, 쉼표 자리에 찍힌 마침표. 고친 값은 검산을 통과할 때만 쓴다.
+_DIGIT_FIXES = str.maketrans({"O": "0", "o": "0", "l": "1", "I": "1", ".": ","})
+
+
+def _fixed_number(token: str) -> int | None:
+    return _number(token.translate(_DIGIT_FIXES))
 
 
 def _column_order(lines: list[str]) -> tuple[str, ...] | None:
@@ -91,18 +100,19 @@ def _has_digit(tokens: list[str]) -> bool:
     return any(any(ch.isdigit() for ch in token) for token in tokens)
 
 
-def _checked_numbers(tokens: list[str], order: tuple[str, ...]) -> dict[str, int | None]:
+def _checked_numbers(tokens: list[str], order: tuple[str, ...], fix_digits: bool = False) -> dict[str, int | None]:
     empty = {column: None for column in _COLUMNS}
     if len(tokens) != 3:
         return empty
-    values = dict(zip(order, (_number(token) for token in tokens)))
-    price, quantity, amount = values["price"], values["quantity"], values["amount"]
-    if price is None or quantity is None or amount is None or quantity < 1:
-        return empty
-    # 일평균 체결단가는 금액 ÷ 수량을 원 단위로 맞춘 값이라 단가 × 수량은 금액과 수량 미만으로만 다르다.
-    if abs(price * quantity - amount) >= quantity:
-        return empty
-    return values
+    for parse in (_number, _fixed_number) if fix_digits else (_number,):
+        values = dict(zip(order, (parse(token) for token in tokens)))
+        price, quantity, amount = values["price"], values["quantity"], values["amount"]
+        if price is None or quantity is None or amount is None or quantity < 1:
+            continue
+        # 일평균 체결단가는 금액 ÷ 수량을 원 단위로 맞춘 값이라 단가 × 수량은 금액과 수량 미만으로만 다르다.
+        if abs(price * quantity - amount) < quantity:
+            return values
+    return empty
 
 
 def _rate_matches(pnl: int, cost: int, shown: str, min_places: int) -> bool:
@@ -152,6 +162,8 @@ class ReadRows:
     trades: list[dict[str, Any]]
     # 거래 행으로 보이는데(날짜로 시작하고 매수·매도나 숫자 둘 이상이 있음) 거래로 만들지 못한 행 수.
     skipped: int
+    # 날짜와 매수/매도를 읽은 행마다 (row_key, 종목). 숫자를 못 읽은 행도 들어간다. 여러 번 읽은 결과를 합칠 때 쓴다.
+    slots: tuple[tuple[str, str | None], ...] = ()
 
 
 def _looks_like_row(rest: list[str], side_found: bool) -> bool:
@@ -159,13 +171,41 @@ def _looks_like_row(rest: list[str], side_found: bool) -> bool:
     return side_found or sum(1 for token in rest if any(ch.isdigit() for ch in token)) >= 2
 
 
-def _first_row(lines: list[str]) -> tuple[int | None, tuple[str, ...] | None]:
+def _headerless_order(lines: list[str], starts: list[int], parse: Any) -> tuple[str, ...] | None:
+    """열 머리글이 화면에 없을 때(스크롤해 머리글이 잘린 화면) 위 행 모양이면 기본 순서(단가·수량·금액)를 쓴다.
+
+    단가와 수량은 서로 바꿔도 검산이 맞으므로 머리글 없이 순서를 정하려면 근거가 따로 있어야 한다. 이 화면의
+    매수 둘째 줄은 '매수 평균매수단가 잔고수량 -'이고, 그날 산 뒤의 잔고수량은 산 수량보다 적을 수 없다.
+    둘째 줄까지 숫자가 읽힌 매수 행이 하나 이상 있고 그 행들이 모두 '잔고수량 ≥ 둘째 칸'을 만족할 때만 기본 순서를 쓴다.
+    하나라도 어긋나면 순서를 모르는 것으로 둔다(행은 만들지 않고 skipped로 센다)."""
+    confirmed = 0
+    for index in starts:
+        if index + 1 >= len(lines):
+            continue
+        side = _SIDE.match(lines[index + 1])
+        if side is None or side.group(1) != "매수":
+            continue
+        match = _ROW_DATE.match(lines[index])
+        cells = _amount_cells(_strip_noise(lines[index][match.end():].split()))
+        second = _strip_noise(lines[index + 1][side.end():].split())
+        if len(cells) != 3 or len(second) < 2:
+            continue
+        quantity, balance = parse(cells[1]), parse(second[1])
+        if quantity is None or balance is None:
+            continue
+        if balance < quantity:
+            return None
+        confirmed += 1
+    return _COLUMNS if confirmed else None
+
+
+def _first_row(lines: list[str], parse: Any = None) -> tuple[int | None, tuple[str, ...] | None]:
     """(거래 행을 읽기 시작할 줄, 열 순서).
 
     날짜로 시작하는 줄 가운데, 그 앞에서 열 머리글(단가·수량·금액)을 찾을 수 있는 첫 줄부터 읽는다.
     휴대폰 원본 스크린샷에는 머리글 위에 조회기간("2025.11.28 ~ 2026.11.28")처럼 날짜로 시작하는 줄이 있어,
-    그 줄을 첫 행으로 잡으면 머리글을 못 찾아 모든 행을 버리게 된다. 머리글이 어디에도 없으면 예전처럼
-    첫 날짜 줄부터 읽고 열 순서는 None이다(행은 만들지 않고 skipped로 센다)."""
+    그 줄을 첫 행으로 잡으면 머리글을 못 찾아 모든 행을 버리게 된다. 머리글이 어디에도 없으면 첫 날짜 줄부터
+    읽고, 열 순서는 _headerless_order로 정한다(정하지 못하면 None: 행은 만들지 않고 skipped로 센다)."""
     starts = [index for index, line in enumerate(lines) if _ROW_DATE.match(line)]
     if not starts:
         return None, None
@@ -173,7 +213,7 @@ def _first_row(lines: list[str]) -> tuple[int | None, tuple[str, ...] | None]:
         order = _column_order(lines[:index])
         if order is not None:
             return index, order
-    return starts[0], None
+    return starts[0], _headerless_order(lines, starts, parse or _number)
 
 
 def read_trades(
@@ -183,10 +223,14 @@ def read_trades(
     screen_instruments: list[str],
     dictionary: NameDictionary,
     db_names: list[str],
+    fix_digits: bool = False,
 ) -> ReadRows:
-    """거래 후보와 만들지 못한 행 수. 각 후보의 row_key는 같은 사진을 다시 읽어도 같은 행을 가리키는 키다."""
+    """거래 후보와 만들지 못한 행 수. 각 후보의 row_key는 같은 사진을 다시 읽어도 같은 행을 가리키는 키다.
+
+    fix_digits: 숫자 칸의 흔한 오인식(O→0, l·I→1, 쉼표 자리의 마침표)을 고쳐 본다. 고친 값은 검산을 통과할 때만
+    쓴다. 계약 F28에서 추가 읽기에만 쓴다(첫 번째 읽기는 예전 그대로)."""
     lines = [line.strip() for line in text.split("\n") if line.strip()]
-    first_row, order = _first_row(lines)
+    first_row, order = _first_row(lines, _fixed_number if fix_digits else _number)
     if first_row is None:
         return ReadRows([], 0)
     # 화면에 종목이 하나만 보이면(종목별 체결 화면) 그 종목, 여럿이거나 없으면 행 안에서 찾고 없으면 null.
@@ -194,6 +238,7 @@ def read_trades(
 
     trades: list[dict[str, Any]] = []
     skipped = 0
+    slots: list[tuple[str, str | None]] = []
     ordinal: dict[tuple[str, str], int] = {}
     index = first_row
     while index < len(lines):
@@ -221,25 +266,31 @@ def read_trades(
                 side_match, side_line, cells = _SIDE.match(rest[0]), " ".join(rest[1:]), rest[1:]
         if not _looks_like_row(cells, side_match is not None):
             continue
-        if day is None or side_match is None or order is None:
+        if day is None or side_match is None:
             skipped += 1
             continue
         side = _SIDES[side_match.group(1)]
         # 순번은 숫자를 못 읽은 행에도 매긴다. 그래야 다시 인식할 때 뒤 행들의 열쇠가 밀리지 않는다.
         key = (day, side)
         ordinal[key] = ordinal.get(key, 0) + 1
-        numbers = _checked_numbers(_amount_cells(cells), order)
+        row_key = f"{day}|{side}|{ordinal[key]}"
+        # 행 안에 종목명이 따로 보이면(여러 종목이 섞인 체결 목록) 그것을 쓴다.
+        row_names = find_instruments(f"{first}\n{second}", dictionary, db_names)
+        instrument = row_names[0] if len(row_names) == 1 else screen_instrument
+        slots.append((row_key, instrument))
+        if order is None:
+            skipped += 1
+            continue
+        numbers = _checked_numbers(_amount_cells(cells), order, fix_digits)
         if numbers["quantity"] is None and numbers["amount"] is None:
             skipped += 1
             continue
         pnl = _checked_pnl(side_line, numbers["amount"]) if side == "sell" else None
-        # 행 안에 종목명이 따로 보이면(여러 종목이 섞인 체결 목록) 그것을 쓴다.
-        row_names = find_instruments(f"{first}\n{second}", dictionary, db_names)
         trades.append(
             {
-                "row_key": f"{day}|{side}|{ordinal[key]}",
+                "row_key": row_key,
                 "date": day,
-                "instrument": row_names[0] if len(row_names) == 1 else screen_instrument,
+                "instrument": instrument,
                 "side": side,
                 "quantity": numbers["quantity"],
                 "price": numbers["price"],
@@ -247,4 +298,39 @@ def read_trades(
                 "realized_pnl": pnl,
             }
         )
-    return ReadRows(trades, skipped)
+    return ReadRows(trades, skipped, tuple(slots))
+
+
+def _group(row_key: str) -> str:
+    return row_key.rsplit("|", 1)[0]
+
+
+def merge_reads(reads: list[ReadRows]) -> ReadRows:
+    """같은 사진을 여러 번 읽은 결과를 합친다(계약 F28 합치기).
+
+    행(날짜·매수/매도·순번)은 첫 번째 읽기 기준이다. 행마다 검산을 통과한 읽기만 쓰고, 두 읽기가 같은 행을
+    다른 값으로 통과시키면 그 행은 만들지 않는다(건너뛴 행). 추가 읽기에서 같은 날짜·매수/매도의 행 수가
+    첫 번째 읽기와 다르면 순번이 어긋날 수 있으므로 그 날짜·매수/매도의 행에는 그 읽기를 쓰지 않는다.
+    종목은 첫 번째 읽기의 것이다. 읽기가 하나면 그대로 돌려준다."""
+    base = reads[0]
+    if len(reads) == 1:
+        return base
+    counts = [Counter(_group(key) for key, _ in read.slots) for read in reads]
+    by_key = [{trade["row_key"]: trade for trade in read.trades} for read in reads]
+    merged: list[dict[str, Any]] = []
+    for key, instrument in base.slots:
+        group = _group(key)
+        found = [
+            by_key[index][key]
+            for index in range(len(reads))
+            if key in by_key[index] and counts[index][group] == counts[0][group]
+        ]
+        if not found:
+            continue
+        values = {(trade["quantity"], trade["price"], trade["amount"]) for trade in found}
+        pnls = {trade["realized_pnl"] for trade in found if trade["realized_pnl"] is not None}
+        if len(values) != 1 or len(pnls) > 1:
+            continue
+        merged.append({**found[0], "instrument": instrument, "realized_pnl": next(iter(pnls), None)})
+    total = len(base.trades) + base.skipped
+    return ReadRows(merged, total - len(merged), base.slots)

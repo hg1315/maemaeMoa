@@ -26,7 +26,7 @@ OPEN_SCREEN = TRADE_SCREEN_TEXT                     # 매수 3주 + 매도
 CLOSE_SCREEN = screen(CLOSE_ROW, SELL_ROW)          # 매수 5주 + 같은 매도
 # 종목 이름이 화면에 없는 체결 화면(머리글에서 종목 줄만 뺐다)
 NO_NAME_HEAD = [line for line in TRADE_SCREEN_TEXT.split("\n")[:4] if line != "기아"]
-CONTRACT_SUGGESTED = SUGGESTED_KEYS | {"trades", "skipped_rows", "matched_rows", "updated_trades"}
+CONTRACT_SUGGESTED = SUGGESTED_KEYS | {"trades", "skipped_rows", "matched_rows", "updated_trades", "passes"}
 # 장중 3주 → 마감 5주로 바뀐 매수의 updated_trades 항목(계약 81485a2)
 BUY_CHANGES = {"quantity": {"from": 3, "to": 5}, "amount": {"from": 300, "to": 500}}
 
@@ -201,7 +201,7 @@ class SameScreenTests(SameTradeCase):
 
 class SuggestedKeyTests(SameTradeCase):
     def test_suggested_has_only_contract_keys(self):
-        """계약의 제안값 키: kind·side·dates·date_candidates·instruments·text + trades·skipped_rows·matched_rows."""
+        """계약의 제안값 키: kind·side·dates·date_candidates·instruments·text + trades·skipped_rows·matched_rows·passes."""
         self.analyzed(OPEN_SCREEN)
         suggested = self.analyzed(OPEN_SCREEN)["analysis"]["suggested"]
         self.assertLessEqual(set(suggested), CONTRACT_SUGGESTED,

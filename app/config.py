@@ -35,6 +35,9 @@ ENV_APK_DIR = "MOA_APK_DIR"
 DEFAULT_OCR_LANG = "kor+eng"
 OCR_MAX_EDGE = 2600
 OCR_TIMEOUT_SECONDS = 60
+# 체결 화면에서 거래 행을 다 읽지 못했을 때 한 장을 읽는 횟수 상한(계약 F28). 1이면 한 번만 읽는다.
+ENV_OCR_PASSES = "MOA_OCR_PASSES"
+DEFAULT_OCR_PASSES = 4
 MAX_TEXT_LENGTH = 20000
 
 SESSION_COOKIE = "moa_session"
@@ -96,6 +99,16 @@ def env_text(name: str) -> str | None:
 def ocr_switched_off(value: str | None) -> bool:
     """MOA_OCR 값. off·0·false·no만 끈다. 비었거나 그 밖의 값은 auto다."""
     return (value or "").strip().lower() in {"off", "0", "false", "no"}
+
+
+def env_ocr_passes() -> int:
+    """MOA_OCR_PASSES. 1 이상의 정수만 받고, 비었거나 잘못된 값이면 기본값(4)."""
+    raw = os.environ.get(ENV_OCR_PASSES, "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return DEFAULT_OCR_PASSES
+    return value if value >= 1 else DEFAULT_OCR_PASSES
 
 
 def env_data_dir() -> Path | None:

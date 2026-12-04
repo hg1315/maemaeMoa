@@ -20,10 +20,10 @@ from pathlib import Path
 from typing import Any
 
 from . import auto_trades, library, trade_rows
-from .config import OCR_TIMEOUT_SECONDS
+from .config import OCR_TIMEOUT_SECONDS, env_ocr_passes
 from .database import Database
 from .ocr import EngineStatus, RecognitionError
-from .suggest import NameDictionary, default_dictionary, suggest
+from .suggest import NameDictionary, clean_text, default_dictionary, suggest
 
 logger = logging.getLogger("moa")
 
@@ -67,6 +67,73 @@ class _Job:
     upload_date: date
 
 
+@dataclass(frozen=True)
+class _Plan:
+    suggested: dict[str, Any]
+    changes: dict[str, Any]
+    applied: list[str]
+    is_trade: bool
+    dictionary: NameDictionary
+    db_names: list[str]
+
+
+def read_rows(
+    texts: list[str],
+    upload_date: date,
+    *,
+    screen_instruments: list[str],
+    dictionary: NameDictionary,
+    db_names: list[str],
+) -> trade_rows.ReadRows:
+    """여러 번 읽은 글자에서 거래 행을 읽어 합친다(계약 F28). 종목 등 화면 단위 값은 첫 번째 읽기의 것을 받는다.
+    숫자 칸의 흔한 오인식 고치기는 추가 읽기에만 쓴다(첫 번째 읽기만 하면 예전과 같다)."""
+    reads = [
+        trade_rows.read_trades(
+            clean_text(text),
+            upload_date,
+            screen_instruments=screen_instruments,
+            dictionary=dictionary,
+            db_names=db_names,
+            fix_digits=index > 0,
+        )
+        for index, text in enumerate(texts)
+    ]
+    return trade_rows.merge_reads(reads)
+
+
+def read_more(
+    recognizer: Any,
+    path: Path,
+    texts: list[str],
+    rows_of: Callable[[list[str]], trade_rows.ReadRows],
+    max_passes: int,
+) -> list[str]:
+    """건너뛴 거래 행이 있으면 인식기의 추가 읽기(extra_reads)를 정해진 순서대로 더 한다(계약 F28).
+
+    모든 행을 만들었거나 읽기 횟수가 max_passes에 이르면 멈춘다. 추가 읽기가 실패하면 그때까지 읽은 것만 쓴다."""
+    texts = list(texts)
+    extra = getattr(recognizer, "extra_reads", None)
+    if extra is None or len(texts) >= max_passes or rows_of(texts).skipped == 0:
+        return texts
+    reads = None
+    try:
+        reads = iter(extra(path))
+        for text in reads:
+            if not isinstance(text, str):
+                break
+            texts.append(text)
+            if len(texts) >= max_passes or rows_of(texts).skipped == 0:
+                break
+    except Exception as exc:
+        # 예외 내용에는 경로가 들어 있을 수 있어 종류만 남긴다.
+        logger.warning("추가 읽기를 멈췄습니다(%s).", type(exc).__name__)
+    finally:
+        close = getattr(reads, "close", None)
+        if close is not None:
+            close()
+    return texts
+
+
 class Analyzer:
     def __init__(
         self,
@@ -77,6 +144,7 @@ class Analyzer:
         *,
         sync: bool = False,
         dictionary: NameDictionary | None = None,
+        passes: int | None = None,
     ) -> None:
         self._database = database
         self._original_path = original_path
@@ -84,6 +152,7 @@ class Analyzer:
         self._status = status
         self._sync = sync
         self._dictionary = dictionary
+        self._passes = passes if passes is not None else env_ocr_passes()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._wanted = False
@@ -284,60 +353,91 @@ class Analyzer:
             # 주입한 인식기나 Tesseract의 예외 내용에는 경로가 들어 있을 수 있어 그대로 보이지 않는다.
             logger.warning("사진 %s 인식에 실패했습니다.", job.asset_id, exc_info=True)
             error = _GENERIC_FAILURE
+        texts = [raw] if raw is not None else None
+        if texts is not None and self._passes > 1 and getattr(self._recognizer, "extra_reads", None) is not None:
+            try:
+                rows_of = self._rows_reader(job, raw)
+                if rows_of is not None:
+                    texts = read_more(self._recognizer, job.path, texts, rows_of, self._passes)
+            except Exception:
+                logger.warning("사진 %s 추가 읽기를 준비하지 못했습니다.", job.asset_id, exc_info=True)
         try:
-            self._finish(job, raw, error)
+            self._finish(job, texts, error)
         except Exception:
             logger.exception("사진 %s 인식 결과를 반영하지 못했습니다.", job.asset_id)
             self._finish(job, None, _GENERIC_FAILURE)
 
-    def _finish(self, job: _Job, raw: str | None, error: str | None) -> None:
+    def _plan(self, connection: Any, job: _Job, raw: str) -> _Plan:
+        """첫 번째 읽기로 정하는 것들(본문·날짜·종목·유형·매수/매도와 거래 행을 읽을지). 계약 F28: 이것들은 첫 번째 읽기 기준이다."""
+        previous = json.loads(
+            connection.execute("SELECT applied FROM asset_analysis WHERE asset_seq = ?", (job.seq,)).fetchone()["applied"]
+        )
+        current = library.current_values(connection, job.seq)
+        user_dates = current["dates"] if "dates" not in previous else []
+        dictionary = self._dictionary or default_dictionary()
+        db_names = library.instrument_names(connection)
+        suggested = suggest(raw, job.upload_date, dictionary=dictionary, db_names=db_names, known_dates=user_dates)
+        changes, applied = decide(current, previous, suggested)
+        # 거래 행은 이번 인식을 반영한 뒤 사진의 kind가 trade일 때만 읽는다(자동 판정이든 사용자가 정했든).
+        # 사용자가 kind를 다른 값으로 정했으면 자동 판정이 trade여도 거래를 만들지 않는다.
+        is_trade = changes.get("kind", current["kind"]) == "trade"
+        return _Plan(suggested, changes, applied, is_trade, dictionary, db_names)
+
+    def _rows_reader(self, job: _Job, raw: str) -> Callable[[list[str]], trade_rows.ReadRows] | None:
+        """추가 읽기를 할지 정할 때 쓰는, 지금 DB 상태로 거래 행을 읽는 함수. 체결 화면이 아니면 None."""
+        with self._database.read() as connection:
+            if connection.execute("SELECT 1 FROM asset_analysis WHERE asset_seq = ?", (job.seq,)).fetchone() is None:
+                return None
+            plan = self._plan(connection, job, raw)
+        if not plan.is_trade:
+            return None
+        return lambda texts: read_rows(
+            texts,
+            job.upload_date,
+            screen_instruments=plan.suggested["instruments"],
+            dictionary=plan.dictionary,
+            db_names=plan.db_names,
+        )
+
+    def _finish(self, job: _Job, texts: list[str] | None, error: str | None) -> None:
         with self._database.write() as connection:
             row = connection.execute(
-                "SELECT state, job, applied FROM asset_analysis WHERE asset_seq = ?", (job.seq,)
+                "SELECT state, job FROM asset_analysis WHERE asset_seq = ?", (job.seq,)
             ).fetchone()
             if row is None or row["job"] != job.job or row["state"] != "running":
                 return  # 지워졌거나, 다시 인식을 요청받았거나, 다른 앱이 대기열로 돌렸다
             label = self._status.label
-            if raw is None:
+            if texts is None:
                 connection.execute(
                     "UPDATE asset_analysis SET state = 'failed', engine = ?, analyzed_at = ?, error = ?, "
                     "suggested = NULL WHERE asset_seq = ?",
                     (label, _now(), error or _GENERIC_FAILURE, job.seq),
                 )
                 return
-            previous = json.loads(row["applied"])
-            current = library.current_values(connection, job.seq)
-            user_dates = current["dates"] if "dates" not in previous else []
-            dictionary = self._dictionary or default_dictionary()
-            db_names = library.instrument_names(connection)
-            suggested = suggest(
-                raw, job.upload_date, dictionary=dictionary, db_names=db_names, known_dates=user_dates
-            )
-            # 체결 내역 화면(제안 유형이나 사용자가 정한 유형이 trade)에서만 거래 행을 읽는다.
-            changes, applied = decide(current, previous, suggested)
+            plan = self._plan(connection, job, texts[0])
+            suggested, changes, applied = plan.suggested, plan.changes, plan.applied
             if connection.execute("SELECT 1 FROM asset_date_protection WHERE asset_seq = ?", (job.seq,)).fetchone():
                 changes.pop("dates", None)
                 applied = [field for field in applied if field != "dates"]
             if changes:
                 library.apply_changes(connection, job.seq, changes)
-            # 거래 행은 이번 인식을 반영한 뒤 사진의 kind가 trade일 때만 읽는다(자동 판정이든 사용자가 정했든).
-            # 사용자가 kind를 다른 값으로 정했으면 자동 판정이 trade여도 거래를 만들지 않는다.
-            final_kind = changes.get("kind", current["kind"])
             read = (
-                trade_rows.read_trades(
-                    suggested["text"],
+                read_rows(
+                    texts,
                     job.upload_date,
                     screen_instruments=suggested["instruments"],
-                    dictionary=dictionary,
-                    db_names=db_names,
+                    dictionary=plan.dictionary,
+                    db_names=plan.db_names,
                 )
-                if final_kind == "trade"
+                if plan.is_trade
                 else trade_rows.ReadRows([], 0)
             )
             rows = read.trades
             suggested["trades"] = [{key: value for key, value in row.items() if key != "row_key"} for row in rows]
             # 거래 행으로 보이는데 숫자가 서로 맞지 않아 만들지 못한 행 수. 화면이 직접 입력을 권한다.
             suggested["skipped_rows"] = read.skipped
+            # 실제로 읽은 횟수(계약 F28). 첫 번째 읽기만 했으면 1.
+            suggested["passes"] = len(texts)
             # 같은 거래를 두 번 세지 않는다(계약): 이미 있는 거래와 같아 새로 만들지 않은 행 수와,
             # 더 나중 캡처라 값을 바꾼 거래(무엇에서 무엇으로). 금액은 응답에만 있고 로그에 남기지 않는다.
             outcome = auto_trades.apply(connection, job.seq, job.asset_id, rows)

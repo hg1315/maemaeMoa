@@ -21,8 +21,8 @@ logger = logging.getLogger("moa")
 # pytesseract는 실행 파일 경로를 모듈 전역으로, 인식 데이터 위치를 환경 변수로 받으므로 이 잠금 안에서만 바꾼다.
 _TESSERACT_LOCK = threading.Lock()
 
-# 표·목록 화면은 한 덩어리 블록(psm 6)으로 읽어야 열이 흩어지지 않는다(실제 캡처로 비교해 정했다).
-_TESSERACT_CONFIG = "--oem 1 --psm 6"
+# 표·목록 화면은 한 덩어리 블록(psm 6)으로 읽어야 열이 흩어지지 않는다(실제 캡처로 비교해 정했다). 첫 번째 읽기는 늘 이것이다.
+_FIRST_PSM = 6
 # 이보다 어두우면 어두운 테마 화면으로 보고 밝기를 뒤집는다.
 _DARK_MEAN = 110
 
@@ -130,24 +130,64 @@ def prepare_image(path: Path) -> Image.Image:
     return work
 
 
+@dataclass(frozen=True)
+class _Variant:
+    scale: float = 1.0
+    binarize: bool = False
+    psm: int = 6
+
+
+# 추가 읽기 변형(계약 F28). 첫 번째 읽기에서 거래 행을 다 읽지 못했을 때 EXTRA_PASSES 순서대로 읽는다.
+# 순서는 tools/ocr_eval.py로 실제 캡처를 재서 골랐다(무작위 없음).
+VARIANTS: dict[str, _Variant] = {
+    "upscale2": _Variant(scale=2.0),
+    "upscale15": _Variant(scale=1.5),
+    "binarize": _Variant(binarize=True),
+    "upscale2_binarize": _Variant(scale=2.0, binarize=True),
+    "psm4": _Variant(psm=4),
+    "upscale2_psm4": _Variant(scale=2.0, psm=4),
+}
+# binarize가 가장 빠르면서 남은 행을 다 읽었고, 나머지는 다른 방식의 예비 읽기다.
+EXTRA_PASSES: tuple[str, ...] = ("binarize", "upscale15", "psm4")
+_BINARY_THRESHOLD = 160
+
+
+def variant_image(base: Image.Image, name: str) -> Image.Image:
+    variant = VARIANTS[name]
+    work = base
+    if variant.scale != 1.0:
+        size = (round(base.width * variant.scale), round(base.height * variant.scale))
+        work = base.resize(size, Image.Resampling.LANCZOS)
+    if variant.binarize:
+        stretched = ImageOps.autocontrast(work)
+        if work is not base:
+            work.close()
+        work = stretched.point(lambda value: 255 if value >= _BINARY_THRESHOLD else 0)
+        stretched.close()
+    return work
+
+
 class TesseractEngine:
     def __init__(self, command: str, tessdata: Path | None, lang: str, label: str) -> None:
         self.command = command
         self.tessdata = tessdata
         self.lang = lang
         self.label = label
+        self.variants = EXTRA_PASSES
 
-    def __call__(self, path: Path) -> str:
+    def _prepare(self, path: Path) -> Image.Image:
+        try:
+            return prepare_image(path)
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise RecognitionError("사진을 읽지 못했습니다.") from exc
+
+    def _read(self, image: Image.Image, psm: int = _FIRST_PSM) -> str:
         import pytesseract
 
         try:
-            image = prepare_image(path)
-        except (OSError, ValueError, Image.DecompressionBombError) as exc:
-            raise RecognitionError("사진을 읽지 못했습니다.") from exc
-        try:
             with _tesseract(self.command, self.tessdata):
                 return pytesseract.image_to_string(
-                    image, lang=self.lang, config=_TESSERACT_CONFIG, timeout=config.OCR_TIMEOUT_SECONDS
+                    image, lang=self.lang, config=f"--oem 1 --psm {psm}", timeout=config.OCR_TIMEOUT_SECONDS
                 )
         except RuntimeError as exc:
             if "timeout" in str(exc).lower():
@@ -157,8 +197,28 @@ class TesseractEngine:
             raise RecognitionError("글자 인식 중 오류가 났습니다.") from exc
         except (pytesseract.TesseractError, pytesseract.TesseractNotFoundError, OSError) as exc:
             raise RecognitionError("글자 인식 중 오류가 났습니다.") from exc
+
+    def __call__(self, path: Path) -> str:
+        image = self._prepare(path)
+        try:
+            return self._read(image)
         finally:
             image.close()
+
+    def extra_reads(self, path: Path) -> Iterator[str]:
+        """추가 읽기(계약 F28): self.variants 순서대로 한 번씩 읽은 글자. 읽기마다 한 장 제한 시간이 따로 걸린다.
+        잠금은 읽기 한 번 동안만 잡는다(필요한 만큼만 꺼내 쓰고 멈춰도 된다)."""
+        base = self._prepare(path)
+        try:
+            for name in self.variants:
+                image = variant_image(base, name)
+                try:
+                    yield self._read(image, VARIANTS[name].psm)
+                finally:
+                    if image is not base:
+                        image.close()
+        finally:
+            base.close()
 
 
 _probe_lock = threading.Lock()
