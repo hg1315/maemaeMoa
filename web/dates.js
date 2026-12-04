@@ -120,7 +120,7 @@ export function monthRange(monthStr) {
   return { from: ymd(p.y, p.m, 1), to: ymd(p.y, p.m, daysInMonth(p.y, p.m)) };
 }
 
-/** 대시보드·거래 내역의 기간 단추. */
+/** 거래 내역의 기간 단추. 홈은 따로 둔다(F32, view-dashboard.js). */
 export const PERIODS = [
   ['all', '전체'],
   ['month', '이번 달'],

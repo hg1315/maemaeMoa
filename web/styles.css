@@ -5729,6 +5729,117 @@ html[data-nav="back"]::view-transition-new(root) {
   background: var(--map-none);
 }
 
+/* 배당금 지도(F33): 손익이 아니므로 회색 한 가지의 진하기만 쓴다. */
+:root {
+  --map-div-1: #eceef1;
+  --map-div-2: #d6dae0;
+  --map-div-3: #b3bac4;
+  --map-div-4: #7d8693;
+  --map-on-div-1: var(--map-ink);
+  --map-on-div-2: var(--map-ink);
+  --map-on-div-3: var(--map-ink);
+  --map-on-div-4: var(--map-paper);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --map-div-1: #262a31;
+    --map-div-2: #343941;
+    --map-div-3: #4a5059;
+    --map-div-4: #6b737e;
+    --map-on-div-1: var(--map-paper);
+    --map-on-div-2: var(--map-paper);
+    --map-on-div-3: var(--map-paper);
+    --map-on-div-4: var(--map-paper);
+  }
+}
+
+:root[data-theme="dark"] {
+  --map-div-1: #262a31;
+  --map-div-2: #343941;
+  --map-div-3: #4a5059;
+  --map-div-4: #6b737e;
+  --map-on-div-1: var(--map-paper);
+  --map-on-div-2: var(--map-paper);
+  --map-on-div-3: var(--map-paper);
+  --map-on-div-4: var(--map-paper);
+}
+
+.tm-div-1 rect {
+  fill: var(--map-div-1);
+}
+
+.tm-div-1 text {
+  fill: var(--map-on-div-1);
+}
+
+.tm-div-2 rect {
+  fill: var(--map-div-2);
+}
+
+.tm-div-2 text {
+  fill: var(--map-on-div-2);
+}
+
+.tm-div-3 rect {
+  fill: var(--map-div-3);
+}
+
+.tm-div-3 text {
+  fill: var(--map-on-div-3);
+}
+
+.tm-div-4 rect {
+  fill: var(--map-div-4);
+}
+
+.tm-div-4 text {
+  fill: var(--map-on-div-4);
+}
+
+.bar-div {
+  fill: var(--map-div-4);
+}
+
+.dividend-content {
+  display: grid;
+  gap: var(--s3);
+}
+
+a.chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+/* 월별·연도별 이동 줄(F32·F33): ‹ 2026년 11월 › */
+.period-nav {
+  display: grid;
+  gap: var(--s2);
+}
+
+.period-step {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+}
+
+.period-step-label {
+  margin: 0;
+  font-weight: 700;
+  text-align: center;
+}
+
+.period-step-btn {
+  font-size: var(--fs-lg);
+}
+
+.period-step-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .tm-swatch {
   display: inline-block;
   flex: none;

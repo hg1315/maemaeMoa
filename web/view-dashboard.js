@@ -5,7 +5,8 @@
 import { h } from './dom.js';
 import { getDashboard } from './state.js';
 import { NONE, formatCount, formatWon, groupDigits, isNum } from './format.js';
-import { PERIODS, addMonths, formatDateWeekday, formatMonth, isValidYmd, parseMonth, periodRange, todayYmd } from './dates.js';
+import { addMonths, formatDateWeekday, formatMonth, isValidYmd, parseMonth, todayYmd } from './dates.js';
+import { currentMonth, currentYear, monthRange, pastMonth, pastYear, periodStepper, yearRange } from './period-step.js';
 import { openTradeDialog, pnlNode, tradeRow } from './trades.js';
 import { svg } from './charts.js';
 import { dataTable } from './table.js';
@@ -20,7 +21,14 @@ import { updateBand } from './app-update.js';
 import { dividendsHash } from './view-dividends.js';
 
 const WELCOME_KEY = 'moa-welcome-dismissed';
-const PERIOD_KEYS = PERIODS.map(([key]) => key);
+// 홈만의 기간 칩(계약 F32). 공용 PERIODS(거래 내역)는 그대로 둔다.
+// 'month'는 이번 달, 'm'은 고른 달(month=YYYY-MM), 'y'는 고른 해(year=YYYY).
+const HOME_PERIODS = [
+  ['all', '전체'],
+  ['month', '이번 달'],
+  ['m', '월별'],
+  ['y', '연도별'],
+];
 const CHART_MONTHS = 24;
 const DASH_VIEWS = [
   ['summary', '요약'],
@@ -29,10 +37,19 @@ const DASH_VIEWS = [
 ];
 const VIEW_KEYS = DASH_VIEWS.map(([key]) => key);
 
+/** period: 'all'|'month' 또는 {key: 'm', month}·{key: 'y', year}. */
 export function dashboardHash(period, scope, view = 'summary') {
+  const p = typeof period === 'string' ? { key: period } : period || { key: 'all' };
   const q = new URLSearchParams();
   if (view !== 'summary') q.set('view', view);
-  if (period !== 'all') q.set('period', period);
+  if (p.key === 'month') q.set('period', 'month');
+  else if (p.key === 'm' && p.month) {
+    q.set('period', 'm');
+    q.set('month', p.month);
+  } else if (p.key === 'y' && p.year) {
+    q.set('period', 'y');
+    q.set('year', p.year);
+  }
   if (scope === 'confirmed') q.set('scope', 'confirmed');
   const s = q.toString();
   return s ? `#/home?${s}` : '#/home';
@@ -177,9 +194,47 @@ function section(title, ...children) {
   return h('section', { class: 'card dash-section' }, h('h2', { class: 'section-title' }, title), ...children);
 }
 
-/** 배당금 목록 주소: 홈의 기간이 올해면 올해로 연다(배당금 목록에는 이번 달·최근 3개월 전환이 없다). */
-function dividendsLink(period) {
-  return dividendsHash({ period: period === 'year' ? 'year' : undefined });
+/**
+ * 주소의 기간 → {key, month, year, fixed}. 형식이 틀리거나 미래면 이번 달·올해로 고친다(fixed).
+ * 옛 주소: period=year는 올해 연도별, period=3m은 전체.
+ */
+function readHomePeriod(params, today) {
+  const asked = params.get('period');
+  if (asked === 'month') return { key: 'month', fixed: false };
+  if (asked === 'm') {
+    const month = pastMonth(params.get('month'), today);
+    return { key: 'm', month: month || currentMonth(today), fixed: !month };
+  }
+  if (asked === 'y') {
+    const year = pastYear(params.get('year'), today);
+    return { key: 'y', year: year || currentYear(today), fixed: !year };
+  }
+  if (asked === 'year') return { key: 'y', year: currentYear(today), fixed: true };
+  return { key: 'all', fixed: asked !== null };
+}
+
+function homeRange(p, today) {
+  if (p.key === 'month') return monthRange(currentMonth(today));
+  if (p.key === 'm') return monthRange(p.month);
+  if (p.key === 'y') return yearRange(p.year);
+  return { from: '', to: '' };
+}
+
+/** 칩을 눌렀을 때의 기간: 지금 고른 것이면 그대로, 처음 고르면 이번 달·올해. */
+function chipPeriod(key, current, today) {
+  if (key === current.key) return current;
+  if (key === 'm') return { key, month: currentMonth(today) };
+  if (key === 'y') return { key, year: currentYear(today) };
+  return { key };
+}
+
+/** 배당금 주소(F33): 홈에서 고른 범위 그대로. 이번 달은 그 달의 월별로 연다. */
+function dividendsLink(period, today = todayYmd()) {
+  const p = typeof period === 'string' ? { key: period } : period || { key: 'all' };
+  if (p.key === 'month') return dividendsHash({ period: 'm', month: currentMonth(today) });
+  if (p.key === 'm') return dividendsHash({ period: 'm', month: p.month });
+  if (p.key === 'y') return dividendsHash({ period: 'y', year: p.year });
+  return dividendsHash({});
 }
 
 /** 거래가 없을 때 배당금만 따로 한 줄(F24). dividend_amount가 없으면(옛 서버·기록 없음) 없다. */
@@ -398,20 +453,36 @@ function skeleton() {
 export async function renderDashboard(container, route, ctx) {
   const params = route.params;
   const view = VIEW_KEYS.includes(params.get('view')) ? params.get('view') : 'summary';
-  const period = PERIOD_KEYS.includes(params.get('period')) ? params.get('period') : 'all';
+  const today = todayYmd();
+  const period = readHomePeriod(params, today);
   const scope = params.get('scope') === 'confirmed' ? 'confirmed' : 'all';
-  const range = periodRange(period, todayYmd());
+  const range = homeRange(period, today);
+  // 틀린 값·미래·옛 주소는 고친 주소로 바꿔 둔다(뒤로 가기에 남기지 않는다).
+  if (period.fixed && ctx.replaceRoute) ctx.replaceRoute(dashboardHash(period, scope, view));
 
   const viewNav = h(
     'nav',
     { class: 'segmented segmented-fill seg-3 dash-views', 'aria-label': '홈 보기' },
     DASH_VIEWS.map(([key, label]) => h('a', { class: 'seg-btn', href: dashboardHash(period, scope, key), 'aria-current': key === view ? 'page' : null }, label)),
   );
-  const periodNav = h(
+  const chips = h(
     'nav',
-    { class: 'segmented segmented-fill', 'aria-label': '기간', hidden: view === 'holdings' },
-    PERIODS.map(([key, label]) => h('a', { class: 'seg-btn', href: dashboardHash(key, scope, view), 'aria-current': key === period ? 'true' : null }, label)),
+    { class: 'segmented segmented-fill', 'aria-label': '기간' },
+    HOME_PERIODS.map(([key, label]) =>
+      h('a', { class: 'seg-btn', href: dashboardHash(chipPeriod(key, period, today), scope, view), 'aria-current': key === period.key ? 'true' : null }, label)),
   );
+  const stepper =
+    period.key === 'm' || period.key === 'y'
+      ? periodStepper({
+          unit: period.key === 'm' ? 'month' : 'year',
+          value: period.key === 'm' ? period.month : period.year,
+          today,
+          onGo: (value) => {
+            location.hash = dashboardHash(period.key === 'm' ? { key: 'm', month: value } : { key: 'y', year: value }, scope, view);
+          },
+        })
+      : null;
+  const periodNav = h('div', { class: 'period-nav', hidden: view === 'holdings' }, chips, stepper);
   const rangeText = h('p', { class: 'hint range-text' });
   const body = h('div', { class: 'dash-body' }, skeleton());
   // 거래 내역으로 갈 때는 지금 보고 있는 기간과 집계 범위를 그대로 넘긴다.
@@ -446,7 +517,7 @@ export async function renderDashboard(container, route, ctx) {
     ctx,
     scopeHash: (nextScope) => dashboardHash(period, nextScope, view),
     allPeriodHash: dashboardHash('all', scope, view),
-    period,
+    period: period.key,
     emptyAll: () => emptyAll(null),
   };
   if (view === 'stats') {
@@ -520,7 +591,7 @@ export async function renderDashboard(container, route, ctx) {
         'div',
         { class: 'empty' },
         h('p', { class: 'empty-title' }, scope === 'confirmed' ? '이 기간에 확인된 거래가 없습니다.' : '이 기간에는 거래가 없습니다.'),
-        period !== 'all' ? h('a', { class: 'btn', href: dashboardHash('all', scope) }, '전체 기간 보기') : null,
+        period.key !== 'all' ? h('a', { class: 'btn', href: dashboardHash('all', scope) }, '전체 기간 보기') : null,
       ),
     );
     nodes.push(dividendRowCard(t, period));

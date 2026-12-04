@@ -204,7 +204,7 @@ function textWidth(text, fontSize) {
 }
 
 /** 이름을 폭에 맞게 줄인다(끝에 …). 두 글자도 남지 않으면 빈 문자열(한 글자는 알아볼 수 없다). */
-function fitName(text, maxWidth, fontSize) {
+export function fitName(text, maxWidth, fontSize) {
   if (textWidth(text, fontSize) <= maxWidth) return text;
   const ellipsis = fontSize * 0.9;
   let used = 0;
@@ -218,7 +218,7 @@ function fitName(text, maxWidth, fontSize) {
 }
 
 /** 숫자는 자르면 다른 값으로 읽히므로, 다 들어갈 때만 쓴다. */
-function fitsWhole(text, maxWidth, fontSize) {
+export function fitsWhole(text, maxWidth, fontSize) {
   return textWidth(text, fontSize) <= maxWidth;
 }
 

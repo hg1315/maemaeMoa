@@ -148,6 +148,7 @@ export const api = {
 
   // 배당금(계약 F24). 거래와 따로 저장하고 손익 합계에 섞지 않는다.
   listDividends: (query) => request('GET', '/api/dividends', { query }),
+  dividendSummary: (query) => request('GET', '/api/dividends/summary', { query }),
   createDividend: (body) => request('POST', '/api/dividends', { body }),
   patchDividend: (id, patch) => request('PATCH', `/api/dividends/${encodeURIComponent(String(id))}`, { body: patch }),
   deleteDividend: (id) => request('DELETE', `/api/dividends/${encodeURIComponent(String(id))}`),
