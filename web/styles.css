@@ -1217,6 +1217,11 @@ textarea.input {
 }
 
 /* + 기록 선택 */
+/* 빈 화면의 입구 안내(F30): 휴대폰은 '아래 + 기록하기', 넓은 화면은 '왼쪽 기록하기' */
+.record-hint .only-wide {
+  display: none;
+}
+
 .chooser {
   padding-bottom: calc(var(--s5) + env(safe-area-inset-bottom));
 }
@@ -5230,6 +5235,15 @@ html[data-nav="back"]::view-transition-new(root) {
 }
 
 @media (min-width: 900px) {
+  /* 기록하기 입구 안내(F30): 넓은 화면은 옆 메뉴(왼쪽)에 있다 */
+  .record-hint .only-narrow {
+    display: none;
+  }
+
+  .record-hint .only-wide {
+    display: inline;
+  }
+
   .app {
     display: grid;
     grid-template-columns: 240px minmax(0, 1fr);

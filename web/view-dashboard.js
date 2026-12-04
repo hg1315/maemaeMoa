@@ -14,6 +14,7 @@ import { tradesHash } from './view-trades.js';
 import { renderStats } from './view-stats.js';
 import { renderHoldings } from './view-holdings.js';
 import { icon } from './icons.js';
+import { recordButton, recordHint } from './components.js';
 import { reviewHash } from './view-review.js';
 import { updateBand } from './app-update.js';
 import { dividendsHash } from './view-dividends.js';
@@ -161,14 +162,14 @@ function reviewLink() {
   return h('a', { class: 'btn btn-small btn-primary', href: reviewHash() }, '확인하기');
 }
 
-/** 캡처가 한 장도 없을 때 홈 맨 위: 이 앱의 주 기능(올리면 자동으로 채워짐)을 먼저 알린다. */
+/** 캡처가 한 장도 없을 때 홈 맨 위: 이 앱의 주 기능(올리면 자동으로 채워짐)을 먼저 알린다. 입구는 기록하기(+) 하나(F30). */
 function firstCaptureCard() {
   return h(
     'section',
     { class: 'card first-capture' },
     h('span', { class: 'empty-icon', 'aria-hidden': 'true' }, icon('image')),
-    h('div', { class: 'first-capture-text' }, h('p', { class: 'section-title' }, '캡처를 올리면 거래가 자동으로 채워집니다'), h('p', { class: 'hint' }, '체결 내역 화면을 캡처해 올리면 날짜·종목·거래를 읽습니다.')),
-    h('a', { class: 'btn btn-primary btn-block', href: '#/upload' }, '캡처 올리기'),
+    h('div', { class: 'first-capture-text' }, h('p', { class: 'section-title' }, '캡처를 올리면 거래가 자동으로 채워집니다'), h('p', { class: 'hint' }, '체결 내역 화면을 캡처해 올리면 날짜·종목·거래를 읽습니다. ', recordHint('에서 캡처를 올리세요.'))),
+    recordButton('btn btn-primary btn-block'),
   );
 }
 
@@ -262,8 +263,8 @@ function limitedRows(rows, render, unit, limit = ROW_LIMIT) {
   return box;
 }
 
-/** 맨 위 카드: 실현손익(가장 큰 숫자)과 매수·매도 금액, 거래 수, 종목 수, 거래 내역·거래 입력. */
-function summaryCard(t, listHash, ctx, period) {
+/** 맨 위 카드: 실현손익(가장 큰 숫자)과 매수·매도 금액, 거래 수, 종목 수, 거래 내역. 새 기록은 기록하기(+)에서(F30). */
+function summaryCard(t, listHash, period) {
   const buyCount = num(t.buy_count);
   const sellCount = num(t.sell_count);
   let pnlHint;
@@ -301,7 +302,6 @@ function summaryCard(t, listHash, ctx, period) {
       'div',
       { class: 'hero-actions' },
       h('a', { class: 'btn', href: listHash }, '거래 내역'),
-      h('button', { type: 'button', class: 'btn btn-primary', onclick: () => openTradeDialog({ onSaved: () => ctx.reload() }) }, '거래 입력'),
     ),
   );
 }
@@ -366,7 +366,7 @@ function capturesRow(assets) {
   );
 }
 
-function emptyAll(ctx, assets, t = null, period = 'all') {
+function emptyAll(assets, t = null, period = 'all') {
   return h(
     'div',
     { class: 'dash-body' },
@@ -375,13 +375,8 @@ function emptyAll(ctx, assets, t = null, period = 'all') {
       { class: 'empty dash-empty' },
       h('span', { class: 'empty-icon' }, icon('instruments')),
       h('p', { class: 'empty-title' }, '캡처를 올리면 거래가 자동으로 채워집니다'),
-      h('p', null, '체결 내역 화면을 캡처해 올리면 날짜·종목·거래를 읽습니다. 캡처 없이 직접 입력할 수도 있습니다.'),
-      h(
-        'div',
-        { class: 'empty-actions' },
-        h('a', { class: 'btn btn-primary', href: '#/upload' }, '캡처 올리기'),
-        h('button', { type: 'button', class: 'btn', onclick: () => openTradeDialog({ onSaved: () => ctx.reload() }) }, '거래 직접 입력'),
-      ),
+      h('p', null, '체결 내역 화면을 캡처해 올리면 날짜·종목·거래를 읽습니다. 캡처 없이 직접 입력할 수도 있습니다. ', recordHint()),
+      h('div', { class: 'empty-actions' }, recordButton()),
     ),
     capturesRow(assets),
     dividendRowCard(t, period),
@@ -452,7 +447,7 @@ export async function renderDashboard(container, route, ctx) {
     scopeHash: (nextScope) => dashboardHash(period, nextScope, view),
     allPeriodHash: dashboardHash('all', scope, view),
     period,
-    emptyAll: () => emptyAll(ctx, null),
+    emptyAll: () => emptyAll(null),
   };
   if (view === 'stats') {
     await renderStats(shared);
@@ -486,7 +481,7 @@ export async function renderDashboard(container, route, ctx) {
   // 거래가 하나도 없다: 0을 늘어놓지 않는다.
   if (!firstDate && !(num(t.trades) > 0)) {
     periodNav.hidden = true;
-    body.replaceChildren(emptyAll(ctx, data.assets, t, period));
+    body.replaceChildren(emptyAll(data.assets, t, period));
     return;
   }
 
@@ -533,7 +528,7 @@ export async function renderDashboard(container, route, ctx) {
     return;
   }
 
-  nodes.unshift(summaryCard(t, listHash, ctx, period));
+  nodes.unshift(summaryCard(t, listHash, period));
   // 직접 입력한 거래만 있고 캡처는 한 장도 없으면 맨 위에 캡처 올리기를 둔다.
   const assets = data && data.assets && typeof data.assets === 'object' ? data.assets : null;
   if (assets && isNum(assets.total) && assets.total === 0) nodes.unshift(firstCaptureCard());

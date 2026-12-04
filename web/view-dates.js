@@ -27,7 +27,8 @@ import {
   weekday,
   ymd,
 } from './dates.js';
-import { openTradeDialog, pnlNode, tradePager } from './trades.js';
+import { pnlNode, tradePager } from './trades.js';
+import { recordButton, recordHint } from './components.js';
 import { tradesHash } from './view-trades.js';
 import { emptyPeriod, openMonthPicker, overviewMetrics, overviewMissing } from './calendar-overview.js';
 import { dataTable } from './table.js';
@@ -138,11 +139,10 @@ export async function renderDates(container, route, ctx) {
   const tradesBox = h('section', { class: 'card day-block' });
   const photosCount = h('p', { class: 'hint', role: 'status' });
   const photosList = h('div');
-  const photoAdd = h('button', { type: 'button', class: 'btn btn-small', onclick: () => ctx.go('#/upload') }, '캡처 추가');
   const photosBox = h(
     'section',
     { class: 'card day-block' },
-    h('div', { class: 'day-card-head' }, h('div', null, h('h3', { class: 'block-title' }, '이날의 캡처'), photosCount), photoAdd),
+    h('div', { class: 'day-card-head' }, h('div', null, h('h3', { class: 'block-title' }, '이날의 캡처'), photosCount)),
     photosList,
   );
   const day = h(
@@ -377,13 +377,8 @@ export async function renderDates(container, route, ctx) {
       const empty = !(totals.record_assets > 0 || totals.trades > 0) && !items.some((row) => row.trades > 0 || row.record_assets > 0);
       if (empty) {
         allBody.replaceChildren(
-          h('p', { class: 'hint' }, '아직 기록이 없습니다.'),
-          h(
-            'div',
-            { class: 'empty-actions' },
-            h('a', { class: 'btn btn-primary', href: '#/upload' }, '캡처 올리기'),
-            h('button', { type: 'button', class: 'btn', onclick: () => openTradeDialog({ onSaved: () => loadAll() }) }, '거래 직접 입력'),
-          ),
+          h('p', { class: 'hint' }, '아직 기록이 없습니다. ', recordHint()),
+          h('div', { class: 'empty-actions' }, recordButton()),
         );
         allYears.replaceChildren(h('p', { class: 'hint' }, '기록이 있는 해가 없습니다.'));
         return;
@@ -835,7 +830,7 @@ export async function renderDates(container, route, ctx) {
           ),
         );
       } else if (!last) {
-        nodes.push(h('p', { class: 'hint' }, '아직 거래 기록이 없습니다. ‘+ 기록’에서 캡처를 올리거나 거래를 직접 입력하세요.'));
+        nodes.push(h('p', { class: 'hint' }, '아직 거래 기록이 없습니다. ', recordHint()), h('div', { class: 'empty-actions' }, recordButton()));
       }
       return nodes;
     }
@@ -958,24 +953,9 @@ export async function renderDates(container, route, ctx) {
       onError: () => { if (date === selected) dayTradeCount.textContent = '조회 실패'; },
       renderEmpty: () => h('p', { class: 'hint' }, '이 날짜에 거래가 없습니다.'),
     });
-    const addBtn = h(
-      'button',
-      {
-        type: 'button',
-        class: 'btn btn-small',
-        onclick: () =>
-          openTradeDialog({
-            defaults: { date },
-            onSaved: () => {
-              if (dayPager) dayPager.refresh();
-              tradesChanged();
-            },
-          }),
-      },
-      '거래 입력',
-    );
+    // 새 거래는 기록하기(+)에서 이 날짜로 넣는다(F30). 저장하면 화면을 다시 불러와 이 목록에 보인다.
     tradesBox.replaceChildren(
-      h('div', { class: 'day-card-head' }, h('div', null, h('h3', { class: 'block-title' }, '이날의 거래'), dayTradeCount), addBtn),
+      h('div', { class: 'day-card-head' }, h('div', null, h('h3', { class: 'block-title' }, '이날의 거래'), dayTradeCount)),
       daySum,
       dayPager.el,
     );

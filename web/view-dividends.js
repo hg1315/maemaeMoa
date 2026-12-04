@@ -6,7 +6,8 @@ import { h } from './dom.js';
 import { formatWon, groupDigits, isNum } from './format.js';
 import { todayYmd } from './dates.js';
 import { icon } from './icons.js';
-import { DIVIDENDS_UNSUPPORTED, dividendPager, isDividendsUnsupported, openDividendDialog } from './dividends.js';
+import { DIVIDENDS_UNSUPPORTED, dividendPager, isDividendsUnsupported } from './dividends.js';
+import { recordButton, recordHint } from './components.js';
 
 const PERIOD_OPTIONS = [
   ['', '전체'],
@@ -112,10 +113,7 @@ export async function renderDividends(container, route, ctx) {
   const listCard = h('section', { class: 'card list-card' });
 
   let pager = null;
-  const addBtn = h('button', { type: 'button', class: 'btn btn-small btn-primary', onclick: () => addDividend() }, '배당금 입력');
-  function addDividend() {
-    openDividendDialog({ onSaved: () => pager && pager.refresh() });
-  }
+  // 새 배당금은 기록하기(+) > 배당금 입력에서 넣는다(F30). 저장하면 이 화면을 다시 불러온다.
 
   pager = dividendPager({
     query: { ...range, order: order === 'asc' ? 'asc' : undefined },
@@ -126,7 +124,8 @@ export async function renderDividends(container, route, ctx) {
         'div',
         { class: 'empty' },
         h('p', { class: 'empty-title' }, period ? `${periodLabel} 받은 배당금 기록이 없습니다.` : '받은 배당금을 기록해 보세요'),
-        h('div', { class: 'empty-actions' }, h('button', { type: 'button', class: 'btn btn-primary', onclick: addDividend }, '배당금 입력')),
+        h('p', null, recordHint('에서 배당금 입력을 고르세요.')),
+        h('div', { class: 'empty-actions' }, recordButton()),
       ),
     onFirst: (res) => {
       const total = typeof res.total === 'number' ? res.total : null;
@@ -144,7 +143,6 @@ export async function renderDividends(container, route, ctx) {
       periodNav.hidden = true;
       listHead.hidden = true;
       listCard.hidden = true;
-      addBtn.disabled = true;
       return true;
     },
   });
@@ -159,7 +157,6 @@ export async function renderDividends(container, route, ctx) {
         { class: 'view-head is-sub' },
         h('button', { type: 'button', class: 'icon-btn', 'aria-label': '뒤로', onclick: () => ctx.back('#/home') }, icon('back')),
         h('h1', { class: 'view-title' }, '배당금'),
-        h('div', { class: 'head-actions' }, addBtn),
       ),
       unsupported,
       summary,

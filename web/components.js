@@ -1224,3 +1224,34 @@ export function assetPager({ query, card, groupBy, renderEmpty, onFirst }) {
 
   return { el, load };
 }
+
+// ---------- 기록하기(+) 입구 (계약 F30) ----------
+// 새 기록을 만드는 입구는 아래 탭(넓은 화면은 옆 메뉴)의 기록하기(+) 하나다. 빈 화면 안내의 단추도 같은 메뉴를 연다.
+
+let recordOpener = null;
+
+/** app.js가 기록하기(+) 메뉴를 여는 함수를 알려 준다. */
+export function setRecordOpener(fn) {
+  recordOpener = typeof fn === 'function' ? fn : null;
+}
+
+/** 기록하기(+) 메뉴를 연다(기본값은 열린 화면을 보고 메뉴가 정한다). */
+export function openRecord() {
+  if (recordOpener) recordOpener();
+}
+
+/** 빈 화면 안내의 큰 단추: 누르면 기록하기(+) 메뉴가 열린다. */
+export function recordButton(className = 'btn btn-primary') {
+  return h('button', { type: 'button', class: className, onclick: () => openRecord() }, '기록하기');
+}
+
+/** 입구를 알려 주는 안내 문구. 휴대폰은 '아래 + 기록하기', 넓은 화면(옆 메뉴)은 '왼쪽 기록하기'. */
+export function recordHint(rest = '에서 캡처를 올리거나 직접 입력하세요.') {
+  return h(
+    'span',
+    { class: 'record-hint' },
+    h('span', { class: 'only-narrow' }, '아래 + 기록하기'),
+    h('span', { class: 'only-wide' }, '왼쪽 기록하기'),
+    rest,
+  );
+}
