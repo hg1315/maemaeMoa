@@ -44,6 +44,7 @@ os.environ["MOA_DATA_DIR"] = str(SESSION_TMP / "unused-default" / "data")
 os.environ.pop("MOA_ALLOWED_ORIGINS", None)
 os.environ.pop("MOA_SECURE_COOKIE", None)
 os.environ.pop("MOA_ALLOWED_HOSTS", None)
+os.environ.pop("MOA_OCR_PASSES", None)
 # 자동 인식 작업자가 다른 테스트에 끼어들지 않게 기본은 끈다. 자동 인식 테스트만 켠다(test_analysis.py).
 os.environ["MOA_OCR"] = "off"
 
@@ -427,6 +428,7 @@ FEATURES = {
     "password": "비밀번호 변경(B5)이 main에 없다: POST /api/auth/password",
     "trade_error_field": "거래 422 본문의 field(계약 68037aa)가 main에 없다",
     "skipped_rows": "analysis.suggested.skipped_rows(계약 68037aa)가 main에 없다",
+    "ocr_passes": "analysis.suggested.passes(계약 F28 여러 번 읽기)가 main에 없다",
     "pwa": "설치 파일이 main에 없다: GET /manifest.webmanifest(B5)와 web/manifest.webmanifest·sw.js(F5)",
     "instrument_map": "종목 지도(M1)가 main에 없다: GET /api/instruments/map",
     "devices": "기기 연결(B9)이 main에 없다: POST /api/devices/pair",
@@ -559,6 +561,8 @@ def _probe_features():
                 suggested = asset.get("analysis", {}).get("suggested") or {}
                 if "skipped_rows" in suggested:
                     found.add("skipped_rows")
+                if "passes" in suggested:
+                    found.add("ocr_passes")
                 made = client.get("/api/trades", params={"asset_id": asset["id"]}).json()["items"]
                 if made:
                     found.add("trade_rows")
@@ -959,7 +963,7 @@ class MoaTestCase(unittest.TestCase):
         suggested = analysis["suggested"]
         if suggested is not None:
             self.assertIsInstance(suggested, dict)
-            extra = {TRADE_SUGGESTION_KEY, "skipped_rows", "matched_rows", "updated_trades"}
+            extra = {TRADE_SUGGESTION_KEY, "skipped_rows", "matched_rows", "updated_trades", "passes"}
             self.assertEqual(set(suggested) - extra, SUGGESTED_KEYS, "제안값에 계약에 없는 항목(수량·금액 등)")
             if TRADE_SUGGESTION_KEY in suggested:
                 self.assertIsInstance(suggested[TRADE_SUGGESTION_KEY], list, "suggested.trades는 배열")
@@ -983,6 +987,12 @@ class MoaTestCase(unittest.TestCase):
                 self.assertGreaterEqual(suggested["skipped_rows"], 0)
             else:
                 self.assertNotIn("skipped_rows", suggested)
+            if has_feature("ocr_passes"):
+                # 계약 F28: 실제로 읽은 횟수, 1 이상의 정수
+                self.assertIs(type(suggested["passes"]), int)
+                self.assertGreaterEqual(suggested["passes"], 1)
+            else:
+                self.assertNotIn("passes", suggested)
             self.assertIn(suggested["kind"], KINDS)
             self.assertIn(suggested["side"], SIDES)
             self.assertEqual(suggested["dates"], sorted(set(suggested["dates"])))
