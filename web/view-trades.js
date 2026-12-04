@@ -6,7 +6,8 @@
 import { h } from './dom.js';
 import { groupDigits, normalizeName } from './format.js';
 import { PERIODS, isValidYmd, periodRange, todayYmd } from './dates.js';
-import { openTradeDialog, tradePager } from './trades.js';
+import { tradePager } from './trades.js';
+import { recordButton, recordHint } from './components.js';
 import { icon } from './icons.js';
 import { reportButton } from './issues.js';
 
@@ -304,22 +305,10 @@ export async function renderTrades(container, route, ctx) {
             'div',
             { class: 'empty' },
             h('p', { class: 'empty-title' }, '아직 거래 기록이 없습니다.'),
-            h(
-              'div',
-              { class: 'empty-actions' },
-              h('a', { class: 'btn btn-primary', href: '#/upload' }, '캡처 올리기'),
-              h('button', { type: 'button', class: 'btn', onclick: addTrade }, '거래 직접 입력'),
-            ),
+            h('p', null, recordHint()),
+            h('div', { class: 'empty-actions' }, recordButton()),
           ),
   });
-
-  function addTrade() {
-    const defaults = {};
-    if (q.instrument) defaults.instrument = q.instrument;
-    if (q.tag) defaults.tags = [q.tag];
-    if (q.side) defaults.side = q.side;
-    openTradeDialog({ defaults, onSaved: () => pager.refresh() });
-  }
 
   container.replaceChildren(
     h(
@@ -336,7 +325,6 @@ export async function renderTrades(container, route, ctx) {
           reportButton(),
           // 배당금은 거래가 아니라 따로 본다(F24).
           h('a', { class: 'btn btn-small', href: '#/dividends' }, '배당금'),
-          h('button', { type: 'button', class: 'btn btn-small btn-primary', onclick: addTrade }, '거래 입력'),
         ),
       ),
       periodNav,

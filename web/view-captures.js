@@ -7,7 +7,7 @@
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData, getCollections, getStats } from './state.js';
-import { confirmDialog, toast, vibrate } from './components.js';
+import { confirmDialog, recordButton, recordHint, toast, vibrate } from './components.js';
 import { KINDS, SIDES, KIND_LABEL, SIDE_LABEL, groupDigits, normalizeName } from './format.js';
 import { formatMonth, isValidYmd, monthRange, parseMonth } from './dates.js';
 import { captureGrid, createSelection, SELECT_LIMIT } from './grid.js';
@@ -562,7 +562,7 @@ async function renderAll(container, route, ctx) {
     renderEmpty: () =>
       searching
         ? emptyBox('조건에 맞는 캡처가 없습니다.', '검색어나 조건을 바꿔 보세요.', h('a', { class: 'btn', href: '#/captures' }, '조건 지우기'))
-        : emptyBox('아직 올린 캡처가 없습니다.', '체결 내역·잔고 화면을 캡처해 올리면 날짜·종목을 자동으로 읽어 분류합니다.', h('a', { class: 'btn btn-primary', href: '#/upload' }, '캡처 올리기')),
+        : emptyBox('아직 올린 캡처가 없습니다.', ['체결 내역·잔고 화면을 캡처해 올리면 날짜·종목을 자동으로 읽어 분류합니다. ', recordHint('에서 캡처를 올리세요.')], recordButton()),
   });
 
   container.replaceChildren(
@@ -628,7 +628,7 @@ async function renderCollections(container, ctx) {
   const groups = (Array.isArray(data.groups) ? data.groups : []).filter((g) => g && Array.isArray(g.items) && g.items.length);
   if (!groups.length) {
     body.replaceChildren(
-      emptyBox('아직 모음이 없습니다.', '캡처를 올리면 유형·종목·달별로 저절로 묶입니다. 캡처를 골라 ‘모음에 추가’하면 내 모음이 생깁니다.', h('a', { class: 'btn btn-primary', href: '#/upload' }, '캡처 올리기')),
+      emptyBox('아직 모음이 없습니다.', ['캡처를 올리면 유형·종목·달별로 저절로 묶입니다. 캡처를 골라 ‘모음에 추가’하면 내 모음이 생깁니다. ', recordHint('에서 캡처를 올리세요.')], recordButton()),
     );
     return;
   }

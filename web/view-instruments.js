@@ -9,7 +9,7 @@ import { icon } from './icons.js';
 import { reportButton } from './issues.js';
 import { foldName, formatCount, formatWon, groupDigits, isNum } from './format.js';
 import { formatDateWeekday, isValidYmd } from './dates.js';
-import { openTradeDialog, pnlNode, tradePager } from './trades.js';
+import { pnlNode, tradePager } from './trades.js';
 import { ORDER_TEXT, rememberOrder, rememberedOrder, tradesHash } from './view-trades.js';
 import { dividendPager, isDividendsUnsupported } from './dividends.js';
 import {
@@ -306,7 +306,6 @@ async function renderOne(container, name) {
   const tradeCount = h('p', { class: 'hint', role: 'status' });
   const photoCount = h('p', { class: 'hint', role: 'status' });
   const photoBox = h('div');
-  const addBtn = h('button', { type: 'button', class: 'btn btn-small' }, '거래 입력');
   // 거래 순서(F25): 거래 내역과 같은 기억 값(F22). 주소에는 싣지 않는다.
   let order = rememberedOrder() || 'desc';
   const query = { instrument: name, order: order === 'asc' ? 'asc' : undefined };
@@ -374,15 +373,6 @@ async function renderOne(container, name) {
     divSum,
     divPager.el,
   );
-  addBtn.addEventListener('click', () =>
-    openTradeDialog({
-      defaults: { instrument: name },
-      onSaved: () => {
-        pager.refresh();
-        loadSummary();
-      },
-    }),
-  );
 
   const root = h(
     'section',
@@ -398,7 +388,7 @@ async function renderOne(container, name) {
     h(
       'section',
       { class: 'card day-block' },
-      h('div', { class: 'block-head' }, h('h2', { class: 'block-title' }, '거래'), h('div', { class: 'block-actions' }, orderBtn, allLink, addBtn)),
+      h('div', { class: 'block-head' }, h('h2', { class: 'block-title' }, '거래'), h('div', { class: 'block-actions' }, orderBtn, allLink)),
       tradeCount,
       pager.el,
     ),

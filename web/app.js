@@ -23,6 +23,7 @@ import {
   openModal,
   reducedMotion,
   resumeModals,
+  setRecordOpener,
   suspendModals,
   toast,
 } from './components.js';
@@ -207,6 +208,10 @@ const ctx = {
   },
   reload() {
     route({ force: true });
+  },
+  /** 기록하기(+) 메뉴를 연다(계약 F30: 새 기록의 입구는 하나). */
+  openRecord() {
+    openRecordChooser();
   },
   /** 목록 화면이 '그 자리에서 다시 읽기'를 알려 준다(상세에서 돌아왔을 때 스크롤 위치를 지키려고). */
   setRefresher(fn) {
@@ -484,10 +489,31 @@ async function refreshChrome() {
   }
 }
 
-// ---------- + 기록: 캡처 올리기 / (앱) 캡처 분류하기 / 거래 직접 입력 ----------
+// ---------- + 기록: 캡처 올리기 / (앱) 캡처 분류하기 / 거래 직접 입력 / 배당금 입력 ----------
+// 새 기록의 입구는 여기 하나다(계약 F30). 빈 화면 안내의 기록하기 단추도 이 메뉴를 연다.
+
+/** 열린 화면에 맞춘 기본값: 달력에서 고른 날짜, 종목 상세의 종목(거래·배당금 모두). */
+function recordDefaults() {
+  const defaults = {};
+  if (shown !== 'main') return defaults;
+  const r = parseHash();
+  if (r.name === 'calendar' && isValidYmd(r.params.get('date'))) defaults.date = r.params.get('date');
+  if (r.name === 'instruments' && r.args.length === 1 && r.args[0]) defaults.instrument = r.args[0];
+  return defaults;
+}
+
+/** 저장하면 보고 있던 목록 화면을 다시 불러와 새 기록이 보이게 한다. 상세·올리기 화면은 입력 중일 수 있으므로 건드리지 않는다. */
+function reloadAfterRecord() {
+  // 입력 창을 닫으며 되돌린 방문 기록이 정리된 뒤 다시 그린다.
+  historySettled().then(() => {
+    if (shown === 'main') ctx.reload();
+  });
+}
 
 function openRecordChooser() {
   const titleId = uid('dlg');
+  // 메뉴를 닫기 전에(방문 기록이 되돌려지기 전에) 열린 화면을 본다.
+  const defaults = recordDefaults();
   const counts = uploadCounts();
   const left = counts.waiting + counts.uploading;
   const choice = (variant, iconName, title, sub) =>
@@ -532,31 +558,11 @@ function openRecordChooser() {
   });
   tradeBtn.addEventListener('click', () => {
     close();
-    // 날짜별 화면에서 고른 날이 있으면 그 날짜로 시작한다.
-    const r = parseHash();
-    const defaults = {};
-    if (shown === 'main' && r.name === 'calendar' && isValidYmd(r.params.get('date'))) defaults.date = r.params.get('date');
-    openTradeDialog({
-      defaults,
-      onSaved: () => {
-        // 보고 있던 목록 화면에 새 거래를 반영한다. 상세·올리기 화면은 입력 중일 수 있으므로 건드리지 않는다.
-        if (shown === 'main') ctx.reload();
-      },
-    });
+    openTradeDialog({ defaults: { ...defaults }, onSaved: reloadAfterRecord });
   });
   dividendBtn.addEventListener('click', () => {
     close();
-    const r = parseHash();
-    const defaults = {};
-    if (shown === 'main' && r.name === 'calendar' && isValidYmd(r.params.get('date'))) defaults.date = r.params.get('date');
-    // 종목 상세에서 열면 그 종목으로 시작한다.
-    if (shown === 'main' && r.name === 'instruments' && r.args.length === 1) defaults.instrument = r.args[0];
-    openDividendDialog({
-      defaults,
-      onSaved: () => {
-        if (shown === 'main') ctx.reload();
-      },
-    });
+    openDividendDialog({ defaults: { ...defaults }, onSaved: reloadAfterRecord });
   });
   uploadBtn.focus();
 }
@@ -643,6 +649,7 @@ function stopAnalysisWatch() {
 }
 
 function wireChrome() {
+  setRecordOpener(openRecordChooser);
   for (const tab of els.tabs) {
     tab.addEventListener('click', (event) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
