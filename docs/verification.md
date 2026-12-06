@@ -617,3 +617,12 @@
 - **반영 전 검증(통합본에서):** web JS 전체 `node --check` 통과, 전체 Python `MOA_OCR=off` 770개 OK(건너뜀 43), 임시 서버 8772 `moa-shell-v36`·`record-notice.js` 200.
 - **8780 반영:** 되돌리기 사본 `.team/start_8780_f17_1b6f126.ps1`·`.team/f17-demo-settings_1b6f126.json`(0.18.0) → 데이터 백업 5개 파일 해시 일치(`f17-0.18.1-20261205-005435`) → runtime `ea586be` → 시작. 시작 전 확인 6개 참, LAN·Tailscale(`100.123.98.48:8781`, `book.tail264e9f.ts.net`) 200·v36, 행 수가 백업과 같음.
 - **확인하지 못한 것:** 실기기 앱 안 안내 시트, 저장소가 막힌 기기의 대체 동작.
+## C. 0.20.0 반영과 NAS 이전 (2026-12-06, 총괄)
+
+- 커밋 `aad9abe`(main). 전체 시험 791개 통과(건너뜀 43). 원장 F34, 웹 F34·F35·F36·F37, 서버·안드로이드 F37은 각각 code-review 에이전트가 따로 검토했고 지적은 없었다. 안드로이드 단위 시험 211개(실패 0, 건너뜀 1), `assembleDebug`, `lintDebug` 통과.
+- APK 0.20.0(versionCode 8, sha256 `d5193e92…f9877`, 3,260,602바이트)을 `dist\`와 NAS `/volume1/maemae-moa/apk`에 두고 `latest.json`을 갱신했다.
+- NAS(DS220+, DSM 7.1.1): 이미지 `maemae-moa:aad9abe`, 컨테이너는 계정 moa(1027:100)로 실행한다. 읽기 전용 루트, 메모리 640m. Tailscale은 컨테이너(`tailscaled --tun=userspace-networking`, 호스트 이름 maemae-nas)로 띄우고 `tailscale serve`가 HTTPS를 `127.0.0.1:8765`로 넘긴다. `MOA_SECURE_COOKIE=1`.
+- 전환: 8780을 멈추고 robocopy 백업(`.demo\backup-pre-0200-*`) → DB 스냅샷과 파일 복사 → NAS에서 `backup_db.py verify --hash` 통과 → NAS 0.20.0 시작 → 8780을 0.20.0과 `MOA_MOVE_TO`로 다시 시작. 시작 전 확인 6개 모두 true. 8780, 8781, NAS HTTPS 모두 응답 200이고 서비스 워커 v39. 이전 NAS 데이터는 `/volume1/maemae-moa/data-pre-0200-*`에 남겼다.
+- 되돌리기: `.team\start_8780_f17.ps1.bak-0181`, `.team\f17-demo-settings.json.bak-0181`, 8780 실행 폴더는 `ea586be`. NAS는 `.env`의 `MOA_IMAGE_TAG=e52c914`.
+- 제보 #1~#14를 NAS 데이터에서 F36 형식 답변으로 다시 정리했다(#11~#14는 0.20.0으로 닫음). 제보 도구는 NAS에서 `src/tools`를 붙인 일회용 컨테이너로 돌린다.
+- 확인하지 못한 것: 실제 폰에서 앱 0.20.0으로 업데이트한 뒤 `변경 적용하기` 원클릭 전환, 로그인한 화면에서 이전 시트와 쓰기 409. Docker나 NAS가 다시 시작될 때 docker.sock 권한이 유지되는지도 확인하지 않았다.
