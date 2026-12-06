@@ -6482,3 +6482,71 @@ a.chip-remove {
 .sent-panel:not([open]) {
   gap: 0;
 }
+/* ================= 답을 기다리는 제보(확인 필요, 앱 제보 28·29) ================= */
+.question-card {
+  display: grid;
+  gap: var(--s3);
+  border: 2px solid var(--warn);
+  background: var(--warn-soft);
+}
+
+.question-card-text {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  color: var(--warn);
+}
+
+.question-card-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 800;
+}
+
+.question-card-sub {
+  margin: var(--s1) 0 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.question-card .btn {
+  justify-self: start;
+}
+
+#report-btn,
+#side-report {
+  position: relative;
+}
+
+.count-badge.ask-badge {
+  background: var(--warn);
+  color: var(--surface);
+}
+
+#report-btn .ask-badge {
+  top: 0;
+  right: -2px;
+}
+
+.sheet-ask-note {
+  margin: 0;
+  align-items: flex-start;
+}
+
+.sheet-ask-note a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.ask-count {
+  margin-left: auto;
+  color: var(--warn);
+  font-weight: 700;
+}
+
+@media (min-width: 900px) {
+  #side-report .ask-badge {
+    position: static;
+    margin-left: auto;
+  }
+}

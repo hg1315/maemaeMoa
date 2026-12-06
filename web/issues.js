@@ -68,6 +68,78 @@ export function versionLabel(v) {
   return typeof v.commit === 'string' && v.commit ? `${v.version} · ${v.commit}` : v.version;
 }
 
+// ---------- 답을 기다리는 제보(확인 필요, F38) ----------
+// 홈 알림 카드·제보 단추 배지·새 제보 시트 안내가 같은 값을 쓴다. 옛 서버(question 없음)나 오류면 null.
+
+const questionListeners = new Set();
+let questionPromise = null;
+
+/** 확인 필요 제보를 새로 읽는다. → {count, items} 또는 null(조용히 실패). 읽을 때마다 배지 구독자에게 알린다. */
+export function loadQuestionIssues() {
+  if (questionPromise) return questionPromise;
+  questionPromise = api
+    .listIssues({ status: 'question', limit: 20 })
+    .then((res) => {
+      const items = validIssues(res && res.items).filter((item) => item.status === 'question');
+      const total = res && Number.isInteger(res.total) ? res.total : items.length;
+      return { count: Math.max(total, items.length), items };
+    })
+    .catch(() => null)
+    .then((state) => {
+      questionPromise = null;
+      for (const fn of questionListeners) {
+        try {
+          fn(state);
+        } catch {
+          // 배지를 못 그려도 화면은 그대로 쓴다.
+        }
+      }
+      return state;
+    });
+  return questionPromise;
+}
+
+/** 답을 기다리는 제보 수가 바뀔 때마다 fn(state)를 부른다. */
+export function onQuestionIssues(fn) {
+  questionListeners.add(fn);
+  return () => questionListeners.delete(fn);
+}
+
+/** 1건이면 그 제보 상세, 여러 건이면 내 제보 목록. */
+export function questionHash(state) {
+  return state && state.count === 1 && state.items.length ? issueHash(state.items[0].id) : '#/issues';
+}
+
+function shortTitle(text, max = 24) {
+  const value = String(text || '').trim().replace(/\s+/g, ' ');
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+/** 홈 맨 위 알림 카드. 확인 필요 제보가 없거나 읽지 못하면 null. */
+export function questionCard(state) {
+  if (!state || !(state.count > 0)) return null;
+  const first = state.items[0];
+  const title = first ? shortTitle(first.title) : '';
+  const sub = title ? (state.count > 1 ? `‘${title}’ 외 ${state.count - 1}건` : `‘${title}’`) : '';
+  const titleId = uid('ask');
+  return h(
+    'section',
+    { class: 'card question-card', 'aria-labelledby': titleId },
+    h(
+      'div',
+      { class: 'question-card-text' },
+      h('span', { class: 'issue-ask-icon', 'aria-hidden': 'true' }, icon('report', { size: 22 })),
+      h(
+        'div',
+        null,
+        h('h2', { class: 'question-card-title', id: titleId }, `답을 기다리는 제보 ${state.count}건이 있어요`),
+        sub ? h('p', { class: 'question-card-sub' }, sub) : null,
+      ),
+    ),
+    h('a', { class: 'btn btn-primary', href: questionHash(state) }, '답하러 가기'),
+  );
+}
+
 // ---------- 함께 보내는 정보 ----------
 
 // 열거형·날짜 값만 드는 쿼리(그대로 보낸다). 그 밖의 쿼리(q·instrument·tag…)는 값을 가린다.
@@ -257,6 +329,8 @@ export function openIssueSheet({ kind = 'bug', title = '', body = '', assetId = 
   }
 
   const offlineNote = h('p', { class: 'notice', role: 'status', hidden: true }, '인터넷에 연결되어 있지 않습니다. 연결되면 다시 보내 주세요.');
+  // 답을 기다리는 제보가 있으면 같은 내용을 새로 쓰기 전에 그쪽에 답하도록 안내한다(앱 제보 28·29).
+  const askHint = h('div', { class: 'issue-ask-note sheet-ask-note', role: 'note', hidden: true });
   const formMsg = h('p', { class: 'form-msg is-error', role: 'alert' });
   const cancelBtn = h('button', { type: 'button', class: 'btn' }, '취소');
   const sendBtn = h('button', { type: 'submit', class: 'btn btn-primary' }, editing ? '저장' : '보내기');
@@ -273,6 +347,7 @@ export function openIssueSheet({ kind = 'bug', title = '', body = '', assetId = 
   const form = h(
     'form',
     { class: 'form sheet-form', novalidate: true },
+    askHint,
     offlineNote,
     fieldset,
     formMsg,
@@ -424,6 +499,26 @@ export function openIssueSheet({ kind = 'bug', title = '', body = '', assetId = 
     },
   });
   initial = snapshot();
+
+  if (!editing) {
+    loadQuestionIssues().then((state) => {
+      if (!state || !(state.count > 0) || finished || !dialog.isConnected) return;
+      const target = questionHash(state);
+      const link = h('a', { href: target }, state.count === 1 ? '그 제보에 답하기' : `답을 기다리는 제보 ${state.count}건 보기`);
+      link.addEventListener('click', async (event) => {
+        event.preventDefault();
+        if (saving) return;
+        if (isDirty() && !(await askDiscard())) return;
+        close();
+        location.hash = target;
+      });
+      askHint.replaceChildren(
+        h('span', { class: 'issue-ask-icon', 'aria-hidden': 'true' }, icon('report', { size: 18 })),
+        h('span', null, '먼저 답을 기다리는 제보가 있어요. 같은 내용이면 새로 쓰지 말고 거기에 답해 주세요. ', link),
+      );
+      askHint.hidden = false;
+    });
+  }
 
   async function askDiscard() {
     if (asking) return false;
@@ -889,6 +984,7 @@ async function renderIssueDetail(container, rawId, ctx) {
       gh.setIssue(issue);
       say(replyMsg, '');
       say(actionMsg, '답을 보냈어요. 확인한 뒤 다시 알려 드릴게요.');
+      loadQuestionIssues();
     } catch (err) {
       busy = false;
       paint();

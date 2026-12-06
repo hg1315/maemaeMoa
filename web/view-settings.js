@@ -11,7 +11,7 @@ import { THEMES, readTheme, setTheme } from './theme.js';
 import { canPromptInstall, isStandalone, onInstallChange, promptInstall, swSupported } from './pwa.js';
 import { dataTable } from './table.js';
 import { icon } from './icons.js';
-import { getVersion, openIssueSheet, versionLabel } from './issues.js';
+import { getVersion, loadQuestionIssues, openIssueSheet, versionLabel } from './issues.js';
 import { appVersionBlock } from './app-update.js';
 
 const ERROR_ROWS = 50;
@@ -360,6 +360,15 @@ function installCard() {
 // ---------- 제보·버전 ----------
 
 function reportCard() {
+  // 답을 기다리는 제보(F38)가 있으면 '내 제보 보기' 옆에 수를 보인다. 모르면 그대로 둔다.
+  const askCount = h('span', { class: 'chip-count ask-count', hidden: true });
+  const listLink = h('a', { class: 'btn', href: '#/issues' }, icon('list', { size: 20 }), '내 제보 보기', askCount);
+  loadQuestionIssues().then((state) => {
+    if (!state || !(state.count > 0)) return;
+    askCount.textContent = `답 기다림 ${state.count}`;
+    askCount.hidden = false;
+    listLink.setAttribute('aria-label', `내 제보 보기, 답을 기다리는 제보 ${state.count}건`);
+  });
   return card(
     '버그 제보·기능 요청',
     h('p', { class: 'hint' }, '쓰다가 이상한 것을 보거나 있었으면 하는 기능이 있으면 알려 주세요. 제보 원문과 스크린샷은 이 서버에 저장되고, 제보 화면에서 따로 쓴 공개 요약만 직접 GitHub에 올릴 수 있습니다.'),
@@ -367,7 +376,7 @@ function reportCard() {
       'div',
       { class: 'settings-actions' },
       h('button', { type: 'button', class: 'btn', onclick: () => openIssueSheet({}) }, icon('report', { size: 20 }), '버그 제보·기능 요청'),
-      h('a', { class: 'btn', href: '#/issues' }, icon('list', { size: 20 }), '내 제보 보기'),
+      listLink,
     ),
   );
 }

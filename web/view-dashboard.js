@@ -20,6 +20,7 @@ import { reviewHash } from './view-review.js';
 import { updateBand } from './app-update.js';
 import { moveBand } from './server-move.js';
 import { dividendsHash } from './view-dividends.js';
+import { loadQuestionIssues, questionCard } from './issues.js';
 
 const WELCOME_KEY = 'moa-welcome-dismissed';
 // 홈만의 기간 칩(계약 F32). 공용 PERIODS(거래 내역)는 그대로 둔다.
@@ -509,12 +510,21 @@ export async function renderDashboard(container, route, ctx) {
     status: scope === 'confirmed' ? 'confirmed' : undefined,
   };
   const listHash = tradesHash(listQuery);
+  // 답을 기다리는 제보(F38)가 있으면 맨 위에 알림 카드(앱 제보 28·29). 홈을 기다리게 하지 않고 따로 채운다.
+  const askSlot = h('div', { class: 'question-slot', hidden: true });
+  loadQuestionIssues().then((state) => {
+    const card = questionCard(state);
+    if (!card || !askSlot.isConnected) return;
+    askSlot.replaceChildren(card);
+    askSlot.hidden = false;
+  });
   container.replaceChildren(
     h(
       'section',
       { class: 'view dashboard' },
       // 로고·이름·제보·설정은 모든 탭에 공통인 상단 바(index.html)에 있다.
       h('h1', { class: 'visually-hidden' }, '홈'),
+      askSlot,
       // 서버를 옮겼으면(계약 F37) '서버를 옮겼어요 · 변경 적용하기' 띠. 그 밖에는 숨긴 빈 자리.
       moveBand(),
       // 앱 안에서 새 APK가 있을 때만 채워진다(계약 F18). 그 밖에는 숨긴 빈 자리.

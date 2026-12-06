@@ -40,7 +40,7 @@ import { renderCaptures, collectionHash, clearRecentCaptureSearches } from './vi
 import { clearCalendarMemory } from './calendar-zoom.js';
 import { renderAsset } from './view-asset.js';
 import { icon } from './icons.js';
-import { getVersion, openIssueSheet, renderIssues } from './issues.js';
+import { getVersion, loadQuestionIssues, onQuestionIssues, openIssueSheet, renderIssues } from './issues.js';
 import { renderReview } from './view-review.js';
 import { renderDividends } from './view-dividends.js';
 import { renderHelp, renderHelpPage } from './view-help.js';
@@ -78,6 +78,8 @@ const els = {
   recordLink: $('record-link'),
   reportBtn: $('report-btn'),
   sideReport: $('side-report'),
+  reportBadge: $('report-badge'),
+  sideReportBadge: $('side-report-badge'),
   uploadBadge: $('upload-badge'),
   tabs: Array.from(document.querySelectorAll('.tab')),
 };
@@ -471,8 +473,22 @@ function fillDatalist(el, items) {
 
 let chromeTimer = null;
 
+/** 제보 단추의 배지: 답을 기다리는 제보(확인 필요, F38) 수. 모르거나 0이면 숨긴다. */
+function syncQuestionBadges(state) {
+  const count = active && state && state.count > 0 ? state.count : 0;
+  for (const [badge, button] of [[els.reportBadge, els.reportBtn], [els.sideReportBadge, els.sideReport]]) {
+    if (!badge || !button) continue;
+    badge.textContent = count ? (count > 99 ? '99+' : String(count)) : '';
+    badge.hidden = !count;
+    if (count) button.setAttribute('aria-label', `버그 제보·기능 요청, 답을 기다리는 제보 ${count}건`);
+    else if (button === els.reportBtn) button.setAttribute('aria-label', '버그 제보·기능 요청');
+    else button.removeAttribute('aria-label');
+  }
+}
+
 async function refreshChrome() {
   if (!active) return;
+  loadQuestionIssues();
   // 캡처 탭의 점: 정리할 캡처(날짜 없음·확인 필요)가 있다.
   const capturesTab = els.tabs.find((tab) => tab.dataset.tab === 'captures');
   try {
@@ -695,6 +711,7 @@ function wireChrome() {
       els.recordLink.setAttribute('aria-label', '기록하기');
     }
   });
+  onQuestionIssues(syncQuestionBadges);
 
   onDataChange(() => {
     scheduleChrome();
@@ -850,6 +867,7 @@ function leaveApp() {
   activeTab = 'home';
   stopAnalysisWatch();
   els.capturesDot.hidden = true;
+  syncQuestionBadges(null);
   document.body.classList.remove('is-selecting');
   $('dl-instruments').replaceChildren();
   $('dl-tags').replaceChildren();
