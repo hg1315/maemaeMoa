@@ -13,9 +13,10 @@ import re
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import ClientDisconnect, HTTPConnection
+from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import devices
+from . import devices, server_move
 from .config import MAX_ISSUE_UPLOAD_BYTES, MAX_JSON_BYTES, MAX_UPLOAD_BYTES, SESSION_COOKIE
 from .errors import error_response
 from .runtime import Runtime
@@ -98,8 +99,11 @@ class GuardMiddleware:
                 await reply(400, HOST_REJECTED)
                 return
             rejected = await self._reject(scope, method, path, is_api, body_limit)
-            if rejected is not None:
+            if isinstance(rejected, int):
                 await reply(rejected)
+                return
+            if rejected is not None:
+                await rejected(scope, receive, guarded_send)
                 return
             await self.app(scope, limited_receive, guarded_send)
         except _BodyTooLarge:
@@ -114,8 +118,10 @@ class GuardMiddleware:
                 raise
             await reply(500)
 
-    async def _reject(self, scope: Scope, method: str, path: str, is_api: bool, body_limit: int) -> int | None:
-        """앱으로 넘기기 전에 거절할 요청이면 상태 코드를 돌려준다.
+    async def _reject(
+        self, scope: Scope, method: str, path: str, is_api: bool, body_limit: int
+    ) -> int | Response | None:
+        """앱으로 넘기기 전에 거절할 요청이면 상태 코드(또는 서버 옮김 409 응답)를 돌려준다.
 
         인증: 세션 쿠키가 유효하면 그것을 따른다(쿠키와 기기 토큰이 함께 와도). 쿠키가 없거나 유효하지 않으면
         기기 토큰(Authorization: Bearer)을 보고, 토큰은 devices.TOKEN_ROUTES와 자기 사진 경로에만 통한다.
@@ -158,6 +164,12 @@ class GuardMiddleware:
                 if device is not None:
                     # 쿠키를 따르는 요청이라도 함께 온 유효한 토큰은 올린 곳 기록(origin.device)에 쓴다.
                     scope[devices.DEVICE_SCOPE_KEY] = device
+
+        # 서버 옮기기(계약 F37): 보호 경로는 인증·Origin 검사를 통과한 쓰기만 409로 막는다(로그인하지 않은 요청은 위에서
+        # 401·403). 인증 없는 경로 중 /api/auth/ 밖의 쓰기(기기 짝짓기)는 계약의 예외가 아니라 막는다.
+        move_to = self.runtime.move_to
+        if move_to is not None and server_move.blocks(method, path):
+            return server_move.moved_response(move_to)
 
         declared = headers.get("content-length", "")
         if declared.isascii() and declared.isdigit() and int(declared) > body_limit:

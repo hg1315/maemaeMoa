@@ -7,7 +7,7 @@ import shutil
 import threading
 from pathlib import Path
 
-from . import config, ledger, ocr, version
+from . import config, ledger, ocr, server_move, version
 from .analysis import Analyzer, Recognizer
 from .app_update import AndroidReleases
 from .auth import AuthService
@@ -60,6 +60,8 @@ class Runtime:
         )
         # 앱 업데이트 알림(계약 F18): MOA_APK_DIR는 앱을 만들 때 한 번 읽는다. latest.json은 요청 때마다 읽는다.
         self.android = AndroidReleases(config.env_text(config.ENV_APK_DIR))
+        # 서버 옮기기(계약 F37): MOA_MOVE_TO는 시작 때 한 번 읽는다. 잘못된 값이면 None(꺼짐)이다.
+        self.move_to: str | None = server_move.read_move_to()
         self.data_dir: Path
         self.database: Database
         self.auth: AuthService

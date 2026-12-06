@@ -45,6 +45,7 @@ os.environ.pop("MOA_ALLOWED_ORIGINS", None)
 os.environ.pop("MOA_SECURE_COOKIE", None)
 os.environ.pop("MOA_ALLOWED_HOSTS", None)
 os.environ.pop("MOA_OCR_PASSES", None)
+os.environ.pop("MOA_MOVE_TO", None)
 # 자동 인식 작업자가 다른 테스트에 끼어들지 않게 기본은 끈다. 자동 인식 테스트만 켠다(test_analysis.py).
 os.environ["MOA_OCR"] = "off"
 
