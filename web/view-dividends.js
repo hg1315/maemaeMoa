@@ -676,7 +676,9 @@ export async function renderDividends(container, route, ctx) {
     const pager = dividendPager({
       query: { ...range, kind: kind || undefined, instrument: instrument || undefined, order: order === 'asc' ? 'asc' : undefined },
       pageSize: 100,
-      groupByDate: true,
+      // 이자만 볼 때는 달로 묶는다(0.20.2 제보 21). 배당금·전체는 날짜로.
+      groupByDate: kind !== 'interest',
+      groupByMonth: kind === 'interest',
       rowOpts: instrument ? { showInstrument: false } : {},
       renderEmpty: () =>
         instrument

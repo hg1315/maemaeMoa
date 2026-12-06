@@ -7,7 +7,7 @@ import { api } from './api.js';
 import { bumpData } from './state.js';
 import { confirmDialog, focusSheetStart, instrumentPickerButton, openModal, toast } from './components.js';
 import { foldName, formatShares, formatWon, groupDigits, isNum, normalizeName } from './format.js';
-import { formatDateLong, formatDateWeekday, isValidYmd, todayYmd } from './dates.js';
+import { formatDateLong, formatDateWeekday, formatMonth, isValidYmd, todayYmd } from './dates.js';
 import { numberInput, parseDigits } from './trades.js';
 
 const MAX_ABS = 1e13;
@@ -149,11 +149,12 @@ export function dividendRow(item, { onEdit, showDate = true, showInstrument = tr
 
 /**
  * GET /api/dividends 결과를 pageSize씩 붙이는 목록. groupByDate: 날짜 제목 아래에 묶는다(서버 순서 그대로).
+ * groupByMonth: 달 제목('2026년 11월') 아래에 묶고 줄에는 날짜를 적지 않는다(이자 목록, 0.20.2 제보 21).
  * onFirst(res): 처음 읽었을 때와 다시 읽을 때마다 응답({items,total,total_amount})으로 부른다.
  * onError(err): 처음 읽기가 실패했을 때. 옛 서버(배당금 API 없음)도 여기로 온다.
  * onChange(): 시트에서 고치거나 지운 뒤.
  */
-export function dividendPager({ query, pageSize = 100, groupByDate = false, rowOpts = {}, renderEmpty, onFirst, onError, onChange }) {
+export function dividendPager({ query, pageSize = 100, groupByDate = false, groupByMonth = false, rowOpts = {}, renderEmpty, onFirst, onError, onChange }) {
   const body = h('div', { class: 'tpager-body' });
   const status = h('p', { class: 'list-status', role: 'status' });
   const retryBtn = h('button', { type: 'button', class: 'btn', hidden: true }, '다시 시도');
@@ -175,12 +176,14 @@ export function dividendPager({ query, pageSize = 100, groupByDate = false, rowO
 
   function append(list) {
     for (const item of list) {
-      if (groupByDate) {
-        const key = isValidYmd(item.date) ? item.date : '';
+      if (groupByDate || groupByMonth) {
+        const day = isValidYmd(item.date) ? item.date : '';
+        const key = groupByMonth ? day.slice(0, 7) : day;
         if (!listEl || key !== groupKey) {
           groupKey = key;
           listEl = h('ul', { class: 'trade-list' });
-          body.append(h('section', { class: 'group' }, h('h3', { class: 'group-title' }, key ? formatDateLong(key) : '날짜 없음'), listEl));
+          const title = key ? (groupByMonth ? formatMonth(key) : formatDateLong(key)) : '날짜 없음';
+          body.append(h('section', { class: 'group' }, h('h3', { class: 'group-title' }, title), listEl));
         }
       } else if (!listEl) {
         listEl = h('ul', { class: 'trade-list' });
@@ -188,7 +191,7 @@ export function dividendPager({ query, pageSize = 100, groupByDate = false, rowO
       }
       listEl.append(
         dividendRow(item, {
-          ...(groupByDate ? { showDate: false } : {}),
+          ...(groupByDate || groupByMonth ? { showDate: false } : {}),
           ...rowOpts,
           onEdit: (d) => openDividendDialog({ dividend: d, onSaved: changed, onDeleted: changed }),
         }),
