@@ -399,6 +399,40 @@ class TradeListTests(LedgerCase):
     def test_case_variant_is_stored_with_the_first_spelling(self):
         self.assertEqual(self.t4["instrument"], "KODEX 200")
 
+    def test_missing_amount_and_pnl_filters(self):
+        """0.21.1(앱 제보 27): no_amount=1은 금액 없는 거래, no_pnl=1은 실현손익 없는 매도만. t1~t5는 금액·손익이 없다."""
+        paid = self.trade(date="2026-04-01", side="buy", instrument="기아", quantity=1, amount=100)
+        closed = self.trade(date="2026-04-02", side="sell", instrument="기아", quantity=1, amount=120, realized_pnl=20)
+        open_sell = self.trade(date="2026-04-03", side="sell", instrument="기아", quantity=1, amount=90)
+        bare = self.trade(date="2026-04-04", side="sell", quantity=1, status="needs_review")
+        for params, expected in (
+            ({"no_amount": "1"}, (bare, self.t5, self.t4, self.t3, self.t2, self.t1)),
+            ({"no_amount": "true", "from_": "2026-04-01"}, (bare,)),
+            ({"no_amount": "0", "from_": "2026-04-01"}, (bare, open_sell, closed, paid)),
+            ({"no_amount": "", "from_": "2026-04-01"}, (bare, open_sell, closed, paid)),
+            ({"no_pnl": "1"}, (bare, open_sell, self.t5, self.t2)),
+            ({"no_pnl": "1", "side": "buy"}, ()),
+            ({"no_pnl": "1", "status": "confirmed", "from_": "2026-04-01"}, (open_sell,)),
+            ({"no_amount": "1", "no_pnl": "1", "from_": "2026-03-01"}, (bare, self.t5)),
+            ({"no_amount": "1", "no_instrument": "1"}, (bare, self.t5, self.t3)),
+        ):
+            with self.subTest(str(params)):
+                body = self.trades(**params)
+                self.assertEqual([item["id"] for item in body["items"]], self.ids(*expected))
+                self.assertEqual(body["total"], len(expected))
+        for params in ({"no_amount": "2"}, {"no_amount": "yes"}, {"no_pnl": "x"}):
+            with self.subTest(str(params)):
+                self.assert_error(self.client.get("/api/trades", params=params), 422, str(params))
+        # 대시보드의 빠진 건수와 같은 기간·범위의 거르기 total이 같다.
+        for scope, status in (("all", None), ("confirmed", "confirmed")):
+            with self.subTest(scope=scope):
+                totals = self.dashboard(from_="2026-02-01", to="2026-04-30", scope=scope)["totals"]
+                extra = {"status": status} if status else {}
+                self.assertEqual(totals["missing_amount"],
+                                 self.trades(no_amount="1", from_="2026-02-01", to="2026-04-30", **extra)["total"])
+                self.assertEqual(totals["missing_pnl"],
+                                 self.trades(no_pnl="1", from_="2026-02-01", to="2026-04-30", **extra)["total"])
+
     @requires("spaceless_names")
     def test_instrument_filter_ignores_every_space(self):
         t6 = self.trade(date="2026-03-02", side="buy", instrument="KODEX200", quantity=1)

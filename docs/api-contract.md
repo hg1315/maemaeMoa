@@ -218,7 +218,7 @@
 
 ### 엔드포인트
 
-- `GET /api/trades` → `{items: Trade[], total}`. 쿼리: `date`, `from`, `to`, `instrument`(사진과 같은 일치 규칙, `instrument=`에 빈 값은 무시), `no_instrument=1`(종목 없는 거래만), `side`, `status`, `asset_id`, `limit`(기본 100, 1~500), `offset`. 정렬: 날짜 내림차순, 같은 날은 만든 시각 내림차순.
+- `GET /api/trades` → `{items: Trade[], total}`. 쿼리: `date`, `from`, `to`, `instrument`(사진과 같은 일치 규칙, `instrument=`에 빈 값은 무시), `no_instrument=1`(종목 없는 거래만), `no_amount=1`(금액 없는 거래만, 0.21.1), `no_pnl=1`(실현손익 없는 매도만, 0.21.1), `side`, `status`, `asset_id`, `limit`(기본 100, 1~500), `offset`. 정렬: 날짜 내림차순, 같은 날은 만든 시각 내림차순.
 - `POST /api/trades` JSON → Trade. `PATCH /api/trades/{id}` → Trade(생략한 필드 유지, 알 수 없는 필드·`source`·`id`는 422). `DELETE /api/trades/{id}` → `{ok:true}`. 거래 검증 오류(422)의 본문에는 `detail`(한국어 문장)과 함께 `field`(문제가 된 필드 이름, 예: `quantity`. 특정할 수 없으면 `null`)가 있다. 화면은 `field`로 칸을 찾는다.
 - `POST /api/trades/confirm` JSON `{ids:[...]}` 또는 `{asset_id:"..."}` → `{updated: 수}`. 해당 거래를 `confirmed`로 바꾼다.
 - `GET /api/dashboard` 쿼리 `from`, `to`(둘 다 선택, 양 끝 포함), `scope=all|confirmed`(기본 all) →
@@ -1249,3 +1249,13 @@
 ### 버전
 
 - 서버·웹 0.21.0, 서비스 워커 v44. 안드로이드 앱은 0.20.1 그대로.
+
+## 0.21.1 고침 (앱 제보 27)
+
+- 제보 27(2026-12-06): 홈·날짜 화면의 "금액 없는 거래 N건은 … 합계에서 빠졌습니다." 안내만으로는 어떤 거래인지 알 수 없다. 안내를 그 거래 목록으로 바로 잇는다.
+- `GET /api/trades`와 `GET /api/export/trades.csv`에 거르기 두 개를 더한다. 값 규칙은 `no_instrument`와 같다(`1`·`true`면 켜고, `0`·`false`·빈 값이면 끈다, 그 밖의 값은 422).
+  - `no_amount=1`: 금액(`amount`)이 없는 거래만.
+  - `no_pnl=1`: 실현손익(`realized_pnl`)이 없는 매도만(매수는 빠진다).
+  - 다른 조건(기간·`status`·`side`·종목 등)과 함께 쓰면 모두 만족하는 거래만이고, `total`도 거른 건수다. 대시보드·달력 종합의 `missing_amount`·`missing_pnl`은 같은 기간·범위에서 이 거르기의 `total`과 같다.
+- 웹: 홈(대시보드), 날짜 화면의 달 합계, 달력 기간 종합의 빠진 거래 안내마다 `금액 없는 거래 N건 보기`·`실현손익 없는 매도 N건 보기` 단추를 둔다. 누르면 지금 보는 기간(홈은 확인된 것만 보기 범위도)을 그대로 넘긴 거래 내역(`#/trades?…&no_amount=1` 또는 `no_pnl=1`)으로 간다. 거래 내역은 이 거르기를 켜면 목록 위에 `금액 없는 거래만`·`실현손익 없는 매도만` 칩을 보이고, 칩의 ×로 그 거르기만 푼다. 제보 화면 주소의 안전한 조건 이름에 `no_amount`·`no_pnl`을 더한다.
+- 서버·웹 0.21.1, 서비스 워커 v45. 안드로이드 앱은 0.20.1 그대로.

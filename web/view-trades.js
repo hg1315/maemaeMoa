@@ -1,5 +1,5 @@
 // 거래 내역(#/trades): 기간·종목·매수/매도·확인 상태 필터, 날짜별 묶음, 더 보기. 줄을 누르면 수정 시트.
-// 조건은 주소에 남긴다(#/trades?from=&to=&instrument=&no_instrument=1&side=&status=&order=).
+// 조건은 주소에 남긴다(#/trades?from=&to=&instrument=&no_instrument=1&no_amount=1&no_pnl=1&side=&status=&order=).
 // 순서(F22): '최신순 ↓ / 오래된순 ↑' 한 단추. GET /api/trades?order=asc|desc, 날짜 묶음도 같은 순서(서버 순서대로 묶는다).
 // 주소의 order가 우선이고 이 기기에 기억한다. 주소에 없으면 기억한 값(없으면 최신순)으로 열고, 오래된순이면 주소에 싣는다.
 
@@ -47,7 +47,7 @@ export function rememberOrder(value) {
 }
 
 /**
- * 거래 내역 주소. q: {from, to, instrument, no_instrument, side, status, tag, order}.
+ * 거래 내역 주소. q: {from, to, instrument, no_instrument, no_amount, no_pnl, side, status, tag, order}.
  * 순서는 오래된순일 때만 싣는다(order=asc, 계약 F22). 없으면 기억한 순서로 열리므로, 최신순으로 바꿀 때는 먼저 기억한다.
  */
 export function tradesHash(q = {}) {
@@ -56,12 +56,36 @@ export function tradesHash(q = {}) {
   if (isValidYmd(q.to)) p.set('to', q.to);
   if (q.instrument) p.set('instrument', q.instrument);
   else if (q.no_instrument) p.set('no_instrument', '1');
+  if (q.no_amount) p.set('no_amount', '1');
+  if (q.no_pnl) p.set('no_pnl', '1');
   if (q.side === 'buy' || q.side === 'sell') p.set('side', q.side);
   if (q.status === 'needs_review' || q.status === 'confirmed') p.set('status', q.status);
   if (q.tag) p.set('tag', q.tag);
   if (q.order === 'asc') p.set('order', 'asc');
   const s = p.toString();
   return s ? `#/trades?${s}` : '#/trades';
+}
+
+/**
+ * 합계에서 빠진 거래 안내(앱 제보 27): 금액 없는 거래·실현손익 없는 매도를 그 조건의 거래 내역으로 바로 잇는다.
+ * counts: {missing_amount, missing_pnl}, base: 지금 보는 기간·범위의 거래 내역 조건, texts: {amount(n), pnl(n)} 안내 문장.
+ * 빠진 것이 없으면 null.
+ */
+export function missingNotes(counts, base, texts) {
+  const row = (n, text, key, linkText) =>
+    h(
+      'div',
+      { class: 'missing-row' },
+      h('p', null, text(groupDigits(n))),
+      h('a', { class: 'btn btn-small', href: tradesHash({ ...base, [key]: true }) }, `${linkText} ${groupDigits(n)}건 보기`),
+    );
+  const amount = Number(counts && counts.missing_amount) || 0;
+  const pnl = Number(counts && counts.missing_pnl) || 0;
+  const rows = [
+    amount > 0 ? row(amount, texts.amount, 'no_amount', '금액 없는 거래') : null,
+    pnl > 0 ? row(pnl, texts.pnl, 'no_pnl', '실현손익 없는 매도') : null,
+  ].filter(Boolean);
+  return rows.length ? h('div', { class: 'notice notice-soft missing-notes' }, rows) : null;
 }
 
 function readQuery(params) {
@@ -71,6 +95,8 @@ function readQuery(params) {
   const inst = normalizeName(params.get('instrument') || '').slice(0, 60);
   if (inst) q.instrument = inst;
   else if (params.get('no_instrument') === '1') q.no_instrument = true;
+  if (params.get('no_amount') === '1') q.no_amount = true;
+  if (params.get('no_pnl') === '1') q.no_pnl = true;
   if (SIDE_TEXT[params.get('side')]) q.side = params.get('side');
   if (STATUS_TEXT[params.get('status')]) q.status = params.get('status');
   const tag = normalizeName(params.get('tag') || '').slice(0, 20);
@@ -80,7 +106,7 @@ function readQuery(params) {
 }
 
 function hasFilter(q) {
-  return Boolean(q.from || q.to || q.instrument || q.no_instrument || q.side || q.status || q.tag);
+  return Boolean(q.from || q.to || q.instrument || q.no_instrument || q.no_amount || q.no_pnl || q.side || q.status || q.tag);
 }
 
 function selectField(id, label, options, value, onChange) {
@@ -246,6 +272,8 @@ export async function renderTrades(container, route, ctx) {
   if (q.from || q.to) conds.push(`${q.from || '처음'} ~ ${q.to || '끝'}`);
   if (q.instrument) conds.push(q.instrument);
   if (q.no_instrument) conds.push('종목 없음');
+  if (q.no_amount) conds.push('금액 없음');
+  if (q.no_pnl) conds.push('실현손익 없는 매도');
   if (q.side) conds.push(SIDE_TEXT[q.side]);
   if (q.status) conds.push(STATUS_TEXT[q.status]);
   if (q.tag) conds.push(`#${q.tag}`);
@@ -272,6 +300,23 @@ export async function renderTrades(container, route, ctx) {
     h('p', { class: 'hint' }, conds.length ? `조건: ${conds.join(' · ')}` : '모든 거래'),
     conds.length ? h('button', { type: 'button', class: 'btn btn-small', onclick: clearAll }, '조건 지우기') : null,
   );
+  // 합계에서 빠진 거래만 보는 거르기(앱 제보 27): 눈에 띄는 칩으로 두고 ×로 바로 푼다.
+  const missingChip = (text, key) =>
+    h(
+      'span',
+      { class: 'chip' },
+      h('span', { class: 'chip-text' }, text),
+      h('button', { type: 'button', class: 'chip-remove', 'aria-label': `${text} 거르기 지우기`, onclick: () => apply({ ...q, [key]: undefined }) }, '×'),
+    );
+  const missingChips =
+    q.no_amount || q.no_pnl
+      ? h(
+          'div',
+          { class: 'chips' },
+          q.no_amount ? missingChip('금액 없는 거래만', 'no_amount') : null,
+          q.no_pnl ? missingChip('실현손익 없는 매도만', 'no_pnl') : null,
+        )
+      : null;
 
   // ----- 목록 -----
   const query = {
@@ -279,6 +324,8 @@ export async function renderTrades(container, route, ctx) {
     to: q.to,
     instrument: q.instrument,
     no_instrument: q.no_instrument ? 1 : undefined,
+    no_amount: q.no_amount ? 1 : undefined,
+    no_pnl: q.no_pnl ? 1 : undefined,
     side: q.side,
     status: q.status,
     tag: q.tag,
@@ -330,6 +377,7 @@ export async function renderTrades(container, route, ctx) {
       periodNav,
       quick,
       custom,
+      missingChips,
       condLine,
       h('div', { class: 'trades-list-head' }, countText, orderBtn),
       h('section', { class: 'card list-card' }, pager.el),

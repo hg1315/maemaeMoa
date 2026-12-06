@@ -11,7 +11,7 @@ import { openTradeDialog, pnlNode, tradeRow } from './trades.js';
 import { svg } from './charts.js';
 import { dataTable } from './table.js';
 import { instrumentHash } from './view-instruments.js';
-import { tradesHash } from './view-trades.js';
+import { missingNotes, tradesHash } from './view-trades.js';
 import { renderStats } from './view-stats.js';
 import { renderHoldings } from './view-holdings.js';
 import { icon } from './icons.js';
@@ -623,10 +623,11 @@ export async function renderDashboard(container, route, ctx) {
   const assets = data && data.assets && typeof data.assets === 'object' ? data.assets : null;
   if (assets && isNum(assets.total) && assets.total === 0) nodes.unshift(firstCaptureCard());
 
-  const missing = [];
-  if (num(t.missing_amount) > 0) missing.push(`금액 없는 거래 ${groupDigits(t.missing_amount)}건은 매수·매도 금액 합계에서 빠졌습니다.`);
-  if (num(t.missing_pnl) > 0) missing.push(`실현손익이 적히지 않은 매도 ${groupDigits(t.missing_pnl)}건은 실현손익 합계에서 빠졌습니다.`);
-  if (missing.length) nodes.push(h('div', { class: 'notice notice-soft' }, missing.map((m) => h('p', null, m))));
+  const missing = missingNotes(t, listQuery, {
+    amount: (n) => `금액 없는 거래 ${n}건은 매수·매도 금액 합계에서 빠졌습니다.`,
+    pnl: (n) => `실현손익이 적히지 않은 매도 ${n}건은 실현손익 합계에서 빠졌습니다.`,
+  });
+  if (missing) nodes.push(missing);
 
   // 최근 거래: API의 recent(10건) 중 앞 5건만 보인다(계약 "최근 거래", 0.12.1 사용자 결정). 나머지는 '전체 보기'.
   const recent = Array.isArray(data.recent) ? data.recent.slice(0, RECENT_LIMIT) : [];

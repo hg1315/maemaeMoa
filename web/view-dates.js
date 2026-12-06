@@ -29,7 +29,7 @@ import {
 } from './dates.js';
 import { pnlNode, tradePager } from './trades.js';
 import { recordButton, recordHint } from './components.js';
-import { tradesHash } from './view-trades.js';
+import { missingNotes, tradesHash } from './view-trades.js';
 import { emptyPeriod, openMonthPicker, overviewMetrics, overviewMissing } from './calendar-overview.js';
 import { dataTable } from './table.js';
 import {
@@ -850,8 +850,10 @@ export async function renderDates(container, route, ctx) {
         : NONE;
     const notes = [];
     if (num(t.unconfirmed) > 0) notes.push(`확인 전 거래 ${groupDigits(t.unconfirmed)}건이 들어 있습니다.`);
-    if (num(t.missing_amount) > 0) notes.push(`금액 없는 거래 ${groupDigits(t.missing_amount)}건은 금액 합계에서 빠졌습니다.`);
-    if (num(t.missing_pnl) > 0) notes.push(`실현손익이 적히지 않은 매도 ${groupDigits(t.missing_pnl)}건은 실현손익 합계에서 빠졌습니다.`);
+    const missing = missingNotes(t, { from: range.from, to: range.to }, {
+      amount: (n) => `금액 없는 거래 ${n}건은 금액 합계에서 빠졌습니다.`,
+      pnl: (n) => `실현손익이 적히지 않은 매도 ${n}건은 실현손익 합계에서 빠졌습니다.`,
+    });
     return [
       title,
       h('p', { class: 'summary-label' }, '실현손익'),
@@ -865,6 +867,7 @@ export async function renderDates(container, route, ctx) {
         sumRow('손익 난 날', dayText),
       ),
       notes.length ? h('div', { class: 'notice notice-soft' }, notes.map((text) => h('p', null, text))) : null,
+      missing,
       h('a', { class: 'btn btn-block', href: tradesHash({ from: range.from, to: range.to }) }, '이 달 거래 내역 보기'),
     ];
   }

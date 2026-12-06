@@ -927,6 +927,19 @@ textarea.input {
   font-weight: 400;
 }
 
+/* 합계에서 빠진 거래 안내의 한 줄: 문장 + 그 거래 보기 단추(앱 제보 27) */
+.missing-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.missing-row p {
+  flex: 1 1 180px;
+}
+
 .confirm-box {
   display: inline-flex;
   flex-wrap: wrap;

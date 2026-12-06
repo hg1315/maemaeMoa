@@ -430,6 +430,8 @@ class TradeQuery:
     upper: str | None
     instrument_key: str | None
     no_instrument: bool
+    no_amount: bool
+    no_pnl: bool
     side: str | None
     status: str | None
     asset_id: str | None
@@ -470,6 +472,8 @@ def parse_trade_query(params: Mapping[str, str], paged: bool = True) -> TradeQue
         upper=upper,
         instrument_key=(name_key(instrument) or None) if instrument is not None else None,
         no_instrument=flag(params, "no_instrument"),
+        no_amount=flag(params, "no_amount"),
+        no_pnl=flag(params, "no_pnl"),
         side=_choice(params, "side", SIDES, "매수·매도 구분"),
         status=_choice(params, "status", STATUSES, "확인 상태"),
         asset_id=_given(params, "asset_id"),
@@ -933,6 +937,10 @@ def _trade_filter(query: TradeQuery) -> tuple[str, list[Any]]:
         values.append(query.instrument_key)
     if query.no_instrument:
         where.append("t.instrument IS NULL")
+    if query.no_amount:
+        where.append("t.amount IS NULL")
+    if query.no_pnl:
+        where.append("t.side = 'sell' AND t.realized_pnl IS NULL")
     for column in ("side", "status"):
         value = getattr(query, column)
         if value is not None:

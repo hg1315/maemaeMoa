@@ -71,7 +71,7 @@ export function versionLabel(v) {
 // ---------- 함께 보내는 정보 ----------
 
 // 열거형·날짜 값만 드는 쿼리(그대로 보낸다). 그 밖의 쿼리(q·instrument·tag…)는 값을 가린다.
-const SAFE_PARAMS = new Set(['period', 'view', 'scope', 'basis', 'date_basis', 'status', 'kind', 'side', 'date', 'month', 'from', 'to', 'no_instrument', 'sort', 'tab']);
+const SAFE_PARAMS = new Set(['period', 'view', 'scope', 'basis', 'date_basis', 'status', 'kind', 'side', 'date', 'month', 'from', 'to', 'no_instrument', 'no_amount', 'no_pnl', 'sort', 'tab']);
 const SAFE_VALUE = /^[A-Za-z0-9_.:-]{1,40}$/;
 
 function decodeSafe(value) {

@@ -3,9 +3,10 @@
 import { h, uid } from './dom.js';
 import { getCalendarMonths, onDataChange } from './state.js';
 import { openModal, focusSheetStart, historySettled } from './components.js';
-import { parseMonth } from './dates.js';
+import { monthRange, parseMonth } from './dates.js';
 import { formatWon, groupDigits } from './format.js';
 import { pnlNode } from './trades.js';
+import { missingNotes } from './view-trades.js';
 
 const yearOk = (value) => /^[0-9]{4}$/.test(String(value)) && Number(value) >= 1900 && Number(value) <= 9999;
 
@@ -115,11 +116,18 @@ export function overviewMetrics(row) {
   );
 }
 
+/** 합계에서 빠진 거래 안내. period: 'YYYY-MM'(그 달), 'YYYY'(그해), ''(전체 기간). 누르면 그 기간의 거래 내역으로 간다. */
 export function overviewMissing(row) {
-  const notes = [];
-  if (row.missing_amount > 0) notes.push(`금액 없는 거래 ${groupDigits(row.missing_amount)}건은 금액 합계에서 빠졌습니다.`);
-  if (row.missing_pnl > 0) notes.push(`실현손익 없는 매도 ${groupDigits(row.missing_pnl)}건은 손익 합계에서 빠졌습니다.`);
-  return notes.length ? h('p', { class: 'hint' }, notes.join(' ')) : null;
+  const period = typeof row.period === 'string' ? row.period : '';
+  const base = /^\d{4}-\d{2}$/.test(period)
+    ? monthRange(period)
+    : /^\d{4}$/.test(period)
+      ? { from: `${period}-01-01`, to: `${period}-12-31` }
+      : {};
+  return missingNotes(row, base, {
+    amount: (n) => `금액 없는 거래 ${n}건은 금액 합계에서 빠졌습니다.`,
+    pnl: (n) => `실현손익 없는 매도 ${n}건은 손익 합계에서 빠졌습니다.`,
+  });
 }
 
 /** 자료가 없는 기간: 건수 0, 통화 null(화면에는 '—'). */
