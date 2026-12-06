@@ -6168,43 +6168,66 @@ a.chip-remove {
 .tm-int-4 rect { fill: var(--map-int-4); }
 .tm-int-4 text { fill: var(--map-on-int-4); }
 
-/* 이자 지도의 해 색(0.20.1 제보 20): 해 % 6으로 고른다. 손익 색(빨강·파랑)을 피하고, 모두 밝은 글자가 읽히는 진하기 */
+/* 이자 지도의 해 색(0.20.2 제보 23): 파랑 계열. tm-yr-0이 최근 해(밝게: 가장 진함, 어둡게: 가장 또렷함)이고 옛 해일수록 옅어진다 */
 :root {
-  --map-yr-0: #2a7a82;
-  --map-yr-1: #7a4fa0;
-  --map-yr-2: #3f7a3a;
-  --map-yr-3: #9a5b1e;
-  --map-yr-4: #56606e;
-  --map-yr-5: #8a3f6e;
+  --map-yr-0: #1e3a8a;
+  --map-yr-1: #1d4ed8;
+  --map-yr-2: #3b6fd8;
+  --map-yr-3: #7fa6e8;
+  --map-yr-4: #b3cbf2;
+  --map-yr-5: #dce7fa;
+  --map-on-yr-0: #ffffff;
+  --map-on-yr-1: #ffffff;
+  --map-on-yr-2: #ffffff;
+  --map-on-yr-3: var(--map-ink);
+  --map-on-yr-4: var(--map-ink);
+  --map-on-yr-5: var(--map-ink);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --map-yr-0: #1f6168;
-    --map-yr-1: #614083;
-    --map-yr-2: #33622f;
-    --map-yr-3: #7c4917;
-    --map-yr-4: #464f5b;
-    --map-yr-5: #70335a;
+    --map-yr-0: #335fca;
+    --map-yr-1: #2f58b8;
+    --map-yr-2: #264896;
+    --map-yr-3: #1f3a78;
+    --map-yr-4: #1a2f5e;
+    --map-yr-5: #162547;
+    --map-on-yr-0: var(--map-paper);
+    --map-on-yr-1: var(--map-paper);
+    --map-on-yr-2: var(--map-paper);
+    --map-on-yr-3: var(--map-paper);
+    --map-on-yr-4: var(--map-paper);
+    --map-on-yr-5: var(--map-paper);
   }
 }
 
 :root[data-theme="dark"] {
-  --map-yr-0: #1f6168;
-  --map-yr-1: #614083;
-  --map-yr-2: #33622f;
-  --map-yr-3: #7c4917;
-  --map-yr-4: #464f5b;
-  --map-yr-5: #70335a;
+  --map-yr-0: #335fca;
+  --map-yr-1: #2f58b8;
+  --map-yr-2: #264896;
+  --map-yr-3: #1f3a78;
+  --map-yr-4: #1a2f5e;
+  --map-yr-5: #162547;
+  --map-on-yr-0: var(--map-paper);
+  --map-on-yr-1: var(--map-paper);
+  --map-on-yr-2: var(--map-paper);
+  --map-on-yr-3: var(--map-paper);
+  --map-on-yr-4: var(--map-paper);
+  --map-on-yr-5: var(--map-paper);
 }
 
 .tm-yr-0 rect { fill: var(--map-yr-0); }
+.tm-yr-0 text { fill: var(--map-on-yr-0); }
 .tm-yr-1 rect { fill: var(--map-yr-1); }
+.tm-yr-1 text { fill: var(--map-on-yr-1); }
 .tm-yr-2 rect { fill: var(--map-yr-2); }
+.tm-yr-2 text { fill: var(--map-on-yr-2); }
 .tm-yr-3 rect { fill: var(--map-yr-3); }
+.tm-yr-3 text { fill: var(--map-on-yr-3); }
 .tm-yr-4 rect { fill: var(--map-yr-4); }
+.tm-yr-4 text { fill: var(--map-on-yr-4); }
 .tm-yr-5 rect { fill: var(--map-yr-5); }
-.tm-cell[class*="tm-yr-"] text { fill: #ffffff; }
+.tm-yr-5 text { fill: var(--map-on-yr-5); }
 .tm-swatch.tm-yr-0 { background: var(--map-yr-0); }
 .tm-swatch.tm-yr-1 { background: var(--map-yr-1); }
 .tm-swatch.tm-yr-2 { background: var(--map-yr-2); }

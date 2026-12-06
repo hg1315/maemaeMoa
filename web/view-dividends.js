@@ -38,7 +38,7 @@ const SUMMARY_UNSUPPORTED = '이 서버는 아직 배당금 지도와 나눠 보
 // 지도 색 단계: 가장 큰 종목 대비 25·50·75%. 손익이 아니므로 한 가지 중립 색의 진하기만 바꾼다.
 const DIV_STEPS = [0.25, 0.5, 0.75];
 const MIN_SIDE = 24;
-// 이자 지도의 해 색 개수. 해 → 색은 (해 % 개수)로 늘 같다(이웃한 해는 늘 다른 색).
+// 이자 지도의 해 색(파랑) 단계 수. 지도에 나온 해를 최근 해부터 가장 진한 단계로 놓고, 더 옛 해는 가장 옅은 단계(0.20.2 제보 23).
 const YEAR_COLORS = 6;
 const GAP = 1;
 
@@ -278,14 +278,15 @@ function shownName(r) {
   return r.year ? `${r.instrument} ${formatYear(r.year)}` : r.instrument;
 }
 
-function yearColor(year) {
-  return `tm-yr-${Number(year) % YEAR_COLORS}`;
+/** 해 → 색 반: 최근 해가 tm-yr-0(가장 진함). years: 지도에 나온 해(최근 해부터). */
+function yearColor(year, years) {
+  return `tm-yr-${Math.min(YEAR_COLORS - 1, Math.max(0, years.indexOf(year)))}`;
 }
 
 /** 이자 지도의 해 범례(최근 해부터). */
 function yearLegend(years) {
-  const item = (year) => h('span', { class: 'map-legend-item' }, h('span', { class: `tm-swatch ${yearColor(year)}`, 'aria-hidden': 'true' }), formatYear(year));
-  return h('p', { class: 'hint map-legend-text kind-legend year-legend' }, [...years].sort().reverse().map(item));
+  const item = (year) => h('span', { class: 'map-legend-item' }, h('span', { class: `tm-swatch ${yearColor(year, years)}`, 'aria-hidden': 'true' }), formatYear(year));
+  return h('p', { class: 'hint map-legend-text kind-legend year-legend' }, years.map(item));
 }
 
 /**
@@ -321,7 +322,7 @@ function nameCell(r, href) {
 function mapNode(summary, per, hashOf, kind, yearRows = null) {
   const items = yearRows || summary.by_instrument;
   const drawn = items.filter((item) => isNum(item.amount) && item.amount > 0);
-  const years = yearRows ? [...new Set(drawn.map((item) => item.year))] : [];
+  const years = yearRows ? [...new Set(drawn.map((item) => item.year))].sort().reverse() : [];
   // 종류를 아는 서버면 눌렀을 때 그 종류·그 이름으로 거른 목록으로 간다. 해로 나눈 칸은 그 해 목록으로 간다.
   const listHash = (item) =>
     hashOf({
@@ -345,7 +346,7 @@ function mapNode(summary, per, hashOf, kind, yearRows = null) {
       'p',
       { class: 'hint map-note' },
       yearRows
-        ? '칸 크기는 받은 이자이고, 색은 해마다 다릅니다. 칸을 누르면 그 해 그 계좌의 이자 목록으로 갑니다.'
+        ? '칸 크기는 받은 이자이고, 최근 해일수록 진한 파랑입니다. 칸을 누르면 그 해 그 계좌의 이자 목록으로 갑니다.'
         : `칸 크기는 받은 ${what}이고, 금액이 클수록 진합니다. 칸을 누르면 그 ${kind === 'interest' ? '계좌의 이자' : hasInterest ? '종목·계좌의' : '종목의 배당금'} 목록으로 갑니다.`,
     ),
     inflatedNote,
@@ -379,7 +380,7 @@ function mapNode(summary, per, hashOf, kind, yearRows = null) {
     const interest = summary.knowsKind && kindOf(item) === 'interest';
     const cell = svg('a', {
       href: listHash(item),
-      class: `tm-cell ${item.year ? yearColor(item.year) : stepClass(item.amount, max, interest ? 'interest' : 'dividend')}`,
+      class: `tm-cell ${item.year ? yearColor(item.year, years) : stepClass(item.amount, max, interest ? 'interest' : 'dividend')}`,
       'aria-label': `${shownName(item)}${interest ? ' 이자' : ''}, ${amountText}, ${formatCount(num(item.count))}`,
     });
     cell.appendChild(svg('rect', { x, y, width: w, height: hgt, rx: 4 }));
