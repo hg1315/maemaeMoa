@@ -24,6 +24,7 @@ import org.junit.Test
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowPopupMenu
+import org.robolectric.shadows.ShadowToast
 
 /** 본 화면(WebView): 잠금 설정, 토큰으로 세션 받기, 출처 밖 주소, 알림에서 온 경로, 끊김, 내려받기, 파일 선택. */
 class MainScreenTest : RoboTestBase() {
@@ -58,6 +59,71 @@ class MainScreenTest : RoboTestBase() {
         assertTrue(client.shouldOverrideUrlLoading(web, request("maemaemoa://somewhere")))
         val after = started()
         assertTrue("$after", classify(after).isEmpty() && after.none { it.data?.scheme == "maemaemoa" })
+    }
+
+    @Test
+    fun moveServerLinkWithABadAddressChangesNothing() {
+        val server = server()
+        val (main, web) = open(server)
+        val client = shadowOf(web).webViewClient
+        val before = server.requests.size
+        for (bad in listOf("maemaemoa://move-server?to=http%3A%2F%2Fnew.example.ts.net", "maemaemoa://move-server?to=" + Uri.encode(server.origin))) {
+            assertTrue(bad, client.shouldOverrideUrlLoading(web, request(bad)))
+            assertEquals(app.getString(R.string.move_invalid), ShadowToast.getTextOfLatestToast())
+        }
+        assertEquals(server.origin, ConnectionStore(app).load()?.origin)
+        assertEquals(before, server.requests.size)
+        assertFalse(main.isFinishing)
+    }
+
+    @Test
+    fun moveServerLinkTriesTheNewOriginAndKeepsTheConnectionWhenItFails() {
+        val server = server()
+        val (_, web) = open(server)
+        val client = shadowOf(web).webViewClient
+        val unreachable = "https://127.0.0.1:" + FakeMoaServer.closedOrigin().substringAfterLast(':')
+        assertTrue(client.shouldOverrideUrlLoading(web, request("maemaemoa://move-server?to=" + Uri.encode(unreachable))))
+        idleUntil("실패 알림") { ShadowToast.getTextOfLatestToast() == app.getString(R.string.move_failed) }
+        assertEquals(server.origin, ConnectionStore(app).load()?.origin)
+        assertFalse(AppSettings(app).disconnected)
+    }
+
+    @Test
+    fun switchingServerChangesOnlyTheOriginAndOpensTheNewHome() {
+        val old = server()
+        val (main, web) = open(old)
+        val stored = ConnectionStore(app).load()!!
+        val target = server()
+        // 시험 서버는 둘 다 127.0.0.1이라 쿠키가 겹친다. 새 출처에 세션이 없는 실제 상황처럼 비운다.
+        CookieManager.getInstance().removeAllCookies(null)
+        main.switchServer(target.origin)
+        idleUntil("새 서버 홈") { shadowOf(web).lastLoadedUrl == target.origin + "/" }
+        assertEquals(stored.copy(origin = target.origin), ConnectionStore(app).load())
+        assertEquals(listOf("GET /api/devices/me", "GET /api/devices/me", "POST /api/devices/session"), target.paths())
+        assertTrue(target.requests.all { it.header("authorization") == "Bearer ${FakeMoaServer.TOKEN}" })
+        assertTrue(CookieManager.getInstance().getCookie(target.origin).contains(FakeMoaServer.SESSION))
+        assertEquals(app.getString(R.string.move_done), ShadowToast.getTextOfLatestToast())
+        assertFalse(AppSettings(app).disconnected)
+    }
+
+    @Test
+    fun failedSwitchKeepsTheConnectionEvenOn401() {
+        val old = server()
+        val (main, web) = open(old)
+        val stored = ConnectionStore(app).load()!!
+        val loaded = shadowOf(web).lastLoadedUrl
+        val revoked = server { FakeMoaServer.revoked(it) }
+        main.switchServer(revoked.origin)
+        idleUntil("실패 알림") { ShadowToast.getTextOfLatestToast() == app.getString(R.string.move_failed) }
+        assertEquals(stored, ConnectionStore(app).load())
+        assertFalse("401이어도 연결 끊김으로 바꾸지 않는다", AppSettings(app).disconnected)
+        assertFalse(main.isFinishing)
+        assertEquals(loaded, shadowOf(web).lastLoadedUrl)
+        assertTrue(works("moa-periodic").none { it.state == WorkInfo.State.CANCELLED })
+
+        main.switchServer(FakeMoaServer.closedOrigin())
+        idleUntil("두 번째 실패") { !main.visible(R.id.progress) }
+        assertEquals(stored, ConnectionStore(app).load())
     }
 
     @Test

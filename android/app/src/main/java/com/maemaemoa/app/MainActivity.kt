@@ -32,6 +32,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.maemaemoa.app.core.ApiException
 import com.maemaemoa.app.core.Links
 import com.maemaemoa.app.core.MoaApi
+import com.maemaemoa.app.core.MoveServerLink
 import com.maemaemoa.app.core.QueueItem
 import com.maemaemoa.app.core.StatusLine
 import java.io.IOException
@@ -52,6 +53,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private var pendingHash: String? = null
     private var loaded = false
+    private var moving = false
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private val photos = PhotoPermissionController(this) { refreshPhotoStatus() }
 
@@ -190,6 +192,16 @@ class MainActivity : ComponentActivity() {
                     startActivity(Intent(this@MainActivity, ClassifyActivity::class.java))
                     return true
                 }
+                // 새 소식 시트의 '변경 적용하기'(F37): 같은 방식으로 이 WebView에서만 가로챈다.
+                if (MoveServerLink.isLink(url)) {
+                    val target = MoveServerLink.target(url, connection.origin)
+                    if (target == null) {
+                        Toast.makeText(this@MainActivity, R.string.move_invalid, Toast.LENGTH_LONG).show()
+                    } else {
+                        switchServer(target)
+                    }
+                    return true
+                }
                 if (Links.sameOrigin(connection.origin, url)) return false
                 if (Links.openExternally(url)) {
                     try {
@@ -273,6 +285,39 @@ class MainActivity : ComponentActivity() {
             cookies.flush()
             load()
         }
+    }
+
+    /**
+     * 서버 옮기기(F37). 추가 확인 없이 같은 기기 토큰으로 새 출처의 me를 확인하고, 성공하면 저장된 연결의 origin만 바꾼다
+     * (토큰·기기 정보 그대로). 그 뒤 새 출처로 웹 세션을 받아 홈을 연다. 실패하면(401 포함) 지금 연결을 그대로 둔다.
+     * 확인 요청은 진단의 "마지막 확인"에 남기지 않는다(아직 옛 서버에 연결된 상태다).
+     */
+    internal fun switchServer(target: String) {
+        if (moving) return
+        moving = true
+        errorPanel.visibility = View.GONE
+        progress.visibility = View.VISIBLE
+        Toast.makeText(this, R.string.move_connecting, Toast.LENGTH_SHORT).show()
+        val previous = connection
+        executor.execute {
+            val outcome = runCatching { MoaApi(target, previous.token).me() }
+            runOnUiThread { afterMove(previous, target, outcome.isSuccess) }
+        }
+    }
+
+    private fun afterMove(previous: Connection, target: String, verified: Boolean) {
+        moving = false
+        if (isFinishing || isDestroyed) return
+        if (!verified) {
+            progress.visibility = View.GONE
+            Toast.makeText(this, R.string.move_failed, Toast.LENGTH_LONG).show()
+            return
+        }
+        val moved = previous.copy(origin = target)
+        ConnectionStore(this).save(moved)
+        connection = moved
+        Toast.makeText(this, R.string.move_done, Toast.LENGTH_SHORT).show()
+        openSession()
     }
 
     private fun load() {

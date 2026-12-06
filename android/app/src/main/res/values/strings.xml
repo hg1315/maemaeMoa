@@ -30,6 +30,11 @@
     <string name="retry">다시 시도</string>
     <string name="download_started">받기를 시작했습니다. 알림에서 확인하세요.</string>
     <string name="download_failed">받기를 시작하지 못했습니다.</string>
+    <!-- 서버 옮기기(F37) -->
+    <string name="move_invalid">새 서버 주소가 올바르지 않아요</string>
+    <string name="move_connecting">새 서버에 연결하는 중…</string>
+    <string name="move_done">새 서버로 옮겼어요</string>
+    <string name="move_failed">새 서버에 연결하지 못했어요. 휴대폰에서 Tailscale이 켜져 있는지 확인하고 다시 눌러 주세요.</string>
 
     <!-- 설정 -->
     <string name="settings_title">자동 올리기 설정</string>
