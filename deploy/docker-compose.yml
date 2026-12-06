@@ -1,8 +1,10 @@
 # 매매모아 NAS 실행 정의. 미검증 초안이다(docs/nas-deploy.md "배포 파일" 참고).
 #
-# 같은 폴더의 .env (nas.env.example 을 복사해 채운 것)를 읽는다.
-#   sudo docker-compose up -d         # DSM 7.1.1 Docker 패키지
-#   sudo docker compose up -d         # Container Manager (DSM 7.2 이상)
+# 같은 폴더의 .env (nas.env.example 을 복사해 채운 것)를 읽는다. 보통은 deploy/nas-install.sh 가
+# 이 파일을 /volume1/docker/maemae-moa/ 에 복사하고 .env 를 만든 뒤 실행한다.
+#   sudo docker-compose -p maemae-moa up -d    # DSM 7.1.1 Docker 패키지
+#   sudo docker compose -p maemae-moa up -d    # Container Manager (DSM 7.2 이상)
+# compose 가 없으면 nas-install.sh 가 같은 설정을 docker run 으로 실행한다. 여기를 고치면 그쪽도 맞춘다.
 #
 # 형식 2.4: 오래된 docker-compose(v1)에서도 mem_limit 을 그대로 쓸 수 있다.
 # 이미지는 여기서 빌드하지 않는다. 태그만 바꿔 올리고 되돌릴 수 있게 하기 위해서다.
@@ -45,16 +47,29 @@ services:
       MOA_OCR_LANG: "${MOA_OCR_LANG:-kor+eng}"
       # Tesseract(OpenMP) 스레드 수. 1이면 2코어 중 하나는 DSM과 앱 응답에 남는다.
       OMP_THREAD_LIMIT: "${MOA_OCR_THREADS:-1}"
+      # 체결 화면을 다시 읽는 횟수 상한(계약 F28). 비우면 앱 기본값(4).
+      MOA_OCR_PASSES: "${MOA_OCR_PASSES:-}"
+      # 앱 업데이트 알림(계약 F18). 비우면 꺼진다. 켤 때는 /apk (아래 읽기 전용 연결).
+      MOA_APK_DIR: "${MOA_APK_DIR:-}"
+      # GitHub Issues 등록(계약 F16·F17). 기본은 꺼짐. 키는 /secrets 안의 파일 경로로만 준다(키 내용을 .env 에 넣지 않는다).
+      # 사용자 토큰(MOA_GITHUB_TOKEN)과 Git 자격 증명(컨테이너에 git 없음)은 넘기지 않는다.
+      MOA_GITHUB_ENABLED: "${MOA_GITHUB_ENABLED:-0}"
+      MOA_GITHUB_REPOSITORY: "${MOA_GITHUB_REPOSITORY:-}"
+      MOA_GITHUB_APP_CLIENT_ID: "${MOA_GITHUB_APP_CLIENT_ID:-}"
+      MOA_GITHUB_APP_PRIVATE_KEY_FILE: "${MOA_GITHUB_APP_PRIVATE_KEY_FILE:-}"
 
     ports:
       - "${MOA_BIND:-0.0.0.0}:${MOA_PORT:-8765}:8765"
 
     # /data 안에 앱이 만드는 것: moa.sqlite3, originals/, thumbnails/, tmp/(업로드 배치와 전체 백업 zip을 만드는 곳,
-    # 시작할 때 비운다), .spool/(TMPDIR, 시작 스크립트가 지정), issues/(제보 첨부, 이슈 기능이 들어오면).
+    # 시작할 때 비운다), .spool/(TMPDIR, 시작 스크립트가 지정), issues/(제보 첨부).
+    # /apk 와 /secrets 는 읽기 전용이다. 비어 있어도 되고, 앱은 위 환경변수로 켤 때만 읽는다.
     # 전체 백업을 받는 동안 tmp/에 보관함 크기만큼의 zip이 잠깐 생기므로 그만큼 여유 공간이 있어야 한다(문서 4절).
     volumes:
       - "${MOA_DATA_PATH:?MOA_DATA_PATH 를 .env 에 넣으세요}:/data"
       - "${MOA_BACKUP_PATH:?MOA_BACKUP_PATH 를 .env 에 넣으세요}:/backup"
+      - "${MOA_APK_PATH:-/volume1/maemae-moa/apk}:/apk:ro"
+      - "${MOA_SECRETS_PATH:-/volume1/maemae-moa/secrets}:/secrets:ro"
 
     # /tmp 는 작게만 둔다. tmpfs 는 메모리 상한에 포함되므로 업로드 임시 파일은
     # 시작 스크립트가 /data/.spool (디스크)로 보낸다.
