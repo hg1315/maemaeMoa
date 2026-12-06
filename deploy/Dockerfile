@@ -3,6 +3,7 @@
 # 빌드 컨텍스트는 저장소 루트이고, git archive로 만든 깨끗한 사본을 쓴다
 # (data/, .venv/, .tools/ 가 이미지에 들어가지 않게 한다).
 #   docker build -f deploy/Dockerfile --build-arg MOA_COMMIT=<해시> -t maemae-moa:<해시> .
+# 보통은 deploy/nas-install.sh 가 이 명령으로 빌드한다(push-to-nas.ps1 로 올린 src 사본에서).
 #
 # BuildKit 전용 문법은 쓰지 않는다. DSM 7.1.1의 Docker 엔진은 20.10.3이다.
 # 기반 이미지를 Alpine으로 둔 이유는 docs/nas-deploy.md 1절 "조심할 것".

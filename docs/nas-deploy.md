@@ -4,7 +4,76 @@
 
 2026-11-28(L4): 자동 인식(B2·B4)·통계·전체 백업·글꼴·PWA·버전이 들어온 지금 앱에 맞춰 고쳤다. 대량 데이터 조회 시간(2-2절), 데이터 폴더와 여유 공간(4절), HTTPS와 홈 화면 설치(5절)를 더했고, 낡은 줄 번호 참조는 함수·표 이름으로 바꿨다.
 
+2026-12-06: 사용자 결정 "NAS에 이관", "별도의 계정으로 서버를 돌리고 싶어"에 따라 실제 이관을 준비했다. 대상 NAS는 192.168.50.94(DSM 판 미확인, DS220+로 추정). 앱 0.19.0 기준으로 `deploy/`를 다시 대조하고(제보 첨부 `issues/`, 앱 업데이트 알림 `MOA_APK_DIR`, GitHub 등록 F16·F17, 다시 읽기 횟수 `MOA_OCR_PASSES`), 설치 스크립트 `deploy/nas-install.sh`와 PC 쪽 올리기 도구 `deploy/push-to-nas.ps1`을 더했다. 절차는 맨 앞 "실제 이관 절차 (2026-12-06)"다.
+
 근거 표기: **[공식]** 공식 문서에서 확인(출처는 문서 끝), **[저장소]** 이 저장소에서 확인, **[측정]** 로컬 측정, **[추정]** 근거는 있으나 확인하지 못함, **[미확인]** NAS에서 직접 봐야 아는 것.
+
+## 실제 이관 절차 (2026-12-06)
+
+PC의 실제 서버(8765)는 이관이 끝날 때까지 그대로 둔다. PC 쪽에서 하는 일은 앱 화면에서 백업 zip을 받는 것과 소스 사본을 올리는 것뿐이고, PC의 `data/`를 직접 고치지 않는다. 앱은 NAS에서 Docker 컨테이너로, **관리자가 아닌 전용 계정 `moa`의 UID**로 돈다. 설치는 SSH로 관리자 계정이 한다.
+
+### A. DSM에서 사용자가 누를 것 (한 번만)
+
+1. **제어판 > 정보 센터**에서 DSM 판과 모델을 적는다(7.2 이상이면 Container Manager, 7.1이면 Docker 패키지).
+2. **제어판 > 공유 폴더 > 생성**: 이름 `maemae-moa`, 위치 볼륨 1(내장). 휴지통은 꺼도 된다. 암호화는 켜지 않는다(꺼진 동안 컨테이너가 빈 폴더로 뜨는 것을 막기 위해. 6절).
+3. **제어판 > 사용자 및 그룹 > 사용자 > 생성**: 이름 `moa`, 비밀번호는 길고 무작위로(로그인에 쓰지 않는다).
+   - 그룹: `users`만. **`administrators`에 넣지 않는다.**
+   - 공유 폴더 권한: `maemae-moa`만 읽기/쓰기, 나머지는 모두 접근 금지.
+   - 응용 프로그램 권한: **모두 거부**(SSH·File Station·SMB 포함).
+4. **제어판 > 사용자 및 그룹 > 고급 > 사용자 홈 서비스 활성화**를 켠다. 관리자 계정의 `~/.ssh/authorized_keys`가 홈 폴더에 있어야 키로 로그인된다.
+5. **패키지 센터**에서 **Container Manager**(DSM 7.2 이상) 또는 **Docker**(DSM 7.1)를 설치한다.
+6. **제어판 > 터미널 및 SNMP > 터미널 > SSH 서비스 활성화**를 켠다(포트 22 그대로). 공유기에 22번 포트포워딩이 없는지 본다.
+7. 관리자 계정에 PC의 공개 키를 등록한다. PC에서(처음 한 번은 비밀번호로 들어간다):
+
+   ```powershell
+   Get-Content $HOME\.ssh\nas_ed25519.pub | ssh <관리자>@192.168.50.94 "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+   ssh -i $HOME\.ssh\nas_ed25519 <관리자>@192.168.50.94 "id moa; sudo docker version --format '{{.Server.Version}}'"
+   ```
+
+   키로 들어가지지 않으면 홈 폴더 권한이 문제인 경우가 많다: NAS에서 `chmod 755 ~` 후 다시 시도한다 [추정: DSM sshd의 StrictModes]. 두 번째 줄은 `moa`의 UID와 Docker 엔진 판을 보여 준다(엔진이 20.10.3이면 9절 5단계의 스레드 시험을 먼저 한다).
+
+### B. PC 데이터 옮기기(읽기만)
+
+PC 8765의 데이터(`D:\project\maemae-moa-claude\data`)는 건드리지 않고, 앱이 만드는 한 시점의 사본을 쓴다.
+
+1. PC 브라우저로 `http://localhost:8765`에 로그인해 **설정 > 전체 백업 받기**로 zip을 받는다. 앱이 SQLite 백업 API로 DB 사본을 만들고 무결성 검사를 통과한 것만 담는다(`originals/`, `thumbnails/`, `issues/` 포함, 7절). zip은 실제 금융 기록이므로 저장소 폴더에 두지 않고, 옮긴 뒤 지운다.
+2. 받은 뒤부터 이관이 끝날 때까지 PC 앱에는 새 캡처를 올리지 않는다(올리면 NAS로 가지 않는다).
+3. zip을 관리자 홈 폴더에 올린다:
+
+   ```powershell
+   scp -i $HOME\.ssh\nas_ed25519 <받은 zip> <관리자>@192.168.50.94:maemae-moa-backup.zip
+   ```
+
+4. C의 설치 때 `--import-zip /volume1/homes/<관리자>/maemae-moa-backup.zip`을 붙인다. 설치 스크립트가 이미지 안의 Python으로, **`moa` UID로** 빈 `data` 폴더에 풀고(소유자가 처음부터 `moa`), `backup_db.py verify --hash`로 기록과 파일을 대조한다. `data`에 이미 `moa.sqlite3`이 있거나 폴더가 비어 있지 않으면 덮어쓰지 않고 멈춘다. 끝나면 NAS의 zip을 지운다(`rm ~/maemae-moa-backup.zip`).
+
+zip 대신 직접 복사하려면(대안): PC 서버를 멈출 수 없으므로 DB 파일을 그대로 복사하지 않는다. `deploy\backup_db.py snapshot --data <PC data> --out <저장소 밖 폴더> --keep 0`으로 DB 사본을 만들고(원본 DB는 읽기 전용으로 연다), `originals\`, `thumbnails\`, `issues\`를 복사해 함께 올린 뒤 NAS에서 `sudo chown -R <moa UID>:<moa GID> /volume1/maemae-moa/data`를 한다. zip 방식이 더 단순하다.
+
+### C. 소스 올리기와 설치
+
+1. PC에서(저장소 루트, 올릴 커밋 지정):
+
+   ```powershell
+   .\deploy\push-to-nas.ps1 -Host 192.168.50.94 -User <관리자> -Commit <커밋>
+   ```
+
+   `git archive`로 그 커밋의 추적 파일만 tar로 묶어(`data/`·`.venv/`·`.git` 없음) 관리자 홈에 올리고, NAS에서 sudo로 `/volume1/docker/maemae-moa/src`에 푼다(이전 사본은 `src.prev`). `src/.moa-commit`에 커밋 해시를 적는다. sudo 비밀번호를 한 번 묻는다. `-Install`을 붙이면 이어서 설치 스크립트까지 실행한다.
+2. NAS에서(SSH):
+
+   ```sh
+   sudo sh /volume1/docker/maemae-moa/src/deploy/nas-install.sh --import-zip /volume1/homes/<관리자>/maemae-moa-backup.zip
+   ```
+
+   스크립트가 하는 일: `id moa` 확인(없거나 관리자 그룹이면 멈추고 DSM에서 할 일을 알려 준다) → `/volume1/maemae-moa/{data,backup,apk,secrets}` 생성·소유자 `moa` → 이미지 `maemae-moa:<커밋 7자>` 빌드(있으면 건너뜀) → `/volume1/docker/maemae-moa/`에 `docker-compose.yml`과 `.env`(없을 때만 생성, 있으면 `MOA_IMAGE_TAG`만 교체) → (zip을 주면) 풀기·대조 → `docker compose`/`docker-compose`, 둘 다 없으면 같은 설정의 `docker run` → `http://127.0.0.1:8765/api/auth/status` 확인과 컨테이너 UID 확인. 여러 번 실행해도 된다. 업데이트는 1·2를 새 커밋으로 반복하면 되고(`--import-zip` 없이), 되돌리기는 `.env`의 `MOA_IMAGE_TAG`를 이전 태그로 바꾸고 스크립트를 커밋 인자로 그 태그를 주어 다시 실행한다.
+3. 확인: 집 Wi-Fi의 휴대폰에서 `http://192.168.50.94:8765`로 PC에서 쓰던 계정으로 로그인, 대시보드 숫자와 사진 원본이 PC와 같은지, 사진 한 장 올리기가 되는지 본다. 그다음 9절 9~12단계(검증·격리·백업 일정·재시작)를 한다.
+4. 확인이 끝나면 PC 앱을 끄고(사용자), 갤럭시 앱의 서버 주소를 NAS로 바꾼다. PC의 `data/`는 한동안 지우지 않고 둔다.
+
+### NAS에 접속해야 확인되는 것
+
+- DSM 판, Docker 엔진 판, `docker compose`·`docker-compose` 유무, 20.10.3에서 Alpine 이미지의 스레드(9절 5단계).
+- 빌드: 잠금 파일의 휠(특히 `cryptography`·`cffi`·`pydantic_core`의 musllinux 휠) 설치, 인식 데이터 내려받기, 이미지 크기.
+- 공유 폴더 ACL 위에서 `chown`·`chmod`가 먹는지, `moa` UID 컨테이너가 `data`에 쓰는지(설치 스크립트의 시작 점검이 실패하면 로그에 나온다).
+- sudo의 PATH에 `docker`가 있는지(스크립트가 패키지 경로를 더한다), `curl` 유무(없으면 `wget`이나 컨테이너 안 Python으로 확인).
+- 메모리(`docker stats`), 자동 인식 시간(9-1단계).
 
 ## 배포 파일
 
@@ -13,12 +82,14 @@
 | 파일 | 역할 | 검증 상태 |
 |---|---|---|
 | `deploy/Dockerfile` | 앱 이미지. 기반 `python:3.12-alpine3.24`, Tesseract 5.5.2와 인식 데이터(fast·best), `VERSION`·`app/`(종목명 사전 `app/data/` 포함)·`web/`(글꼴 `web/fonts/`·아이콘·manifest·서비스 워커 포함), 빌드 인자 `MOA_COMMIT`, root가 아닌 UID로 실행. 앱이 실행 중에 읽는 파일이 빠지면 빌드를 멈춘다. | **미검증 초안.** 빌드해 보지 못했다. 잠금 파일의 모든 패키지에 Python 3.12·musl·x86_64용 휠이 있음(pytesseract·packaging 포함)을 PyPI에서, Alpine 3.24에 `tesseract-ocr` 5.5.2가 있고 실행 파일이 `/usr/bin/tesseract`이며 busybox에 `nice`가 있음을 Alpine 패키지에서 확인했다. |
-| `deploy/docker-compose.yml` | 실행 정의: UID, 읽기 전용 루트, 메모리 상한, 연결 폴더 2개, 상태 점검, 자동 인식 설정. | **미검증 초안.** YAML 문법과 `.env` 변수 이름 대조만 했다. DSM의 docker-compose로 실행해 보지 못했다. |
-| `deploy/nas.env.example` | compose가 읽는 설정 예시. 비밀값 없음. | compose의 변수 19개와 이름이 일치함을 확인. |
+| `deploy/docker-compose.yml` | 실행 정의: UID, 읽기 전용 루트, 메모리 상한, 연결 폴더 4개(`data`·`backup`, 읽기 전용 `apk`·`secrets`), 상태 점검, 자동 인식·앱 업데이트 알림·GitHub 등록(기본 꺼짐) 설정. | **미검증 초안.** YAML 문법과 `.env` 변수 이름 대조만 했다. DSM의 docker-compose로 실행해 보지 못했다. |
+| `deploy/nas.env.example` | compose가 읽는 설정 예시. 비밀값 없음. | compose의 변수 28개와 이름이 일치함을 확인(2026-12-06). |
 | `deploy/entrypoint.py` | 컨테이너 시작 스크립트. 버전·커밋 한 줄 기록, 데이터 폴더 확인, 임시 폴더 지정, 자동 인식 설정 점검, uvicorn 실행. | **로컬 검증**(Windows, 실제 앱, 포트 8774). 컨테이너 안에서는 미검증. |
 | `deploy/backup_db.py` | DB 스냅샷(`snapshot`)과 기록·파일 대조(`verify`). | **로컬 검증**(Windows, 실제 앱). 컨테이너 안에서는 미검증. |
 | `deploy/fetch_tessdata.py` | 빌드 때 인식 데이터(best·fast, 한국어·영어)를 고정한 커밋에서 받아 SHA-256 확인. | **로컬 검증**: 실제로 받아 해시 일치, 다시 실행하면 건너뜀, 해시가 다르면 실패하고 파일을 남기지 않음. |
 | `deploy/tesseract-low` | Tesseract를 낮은 CPU 우선순위(nice 10)로 실행하는 감싸기. | **미검증 초안.** Windows에서는 돌려 볼 수 없다. |
+| `deploy/nas-install.sh` | NAS 설치·업데이트(POSIX sh, sudo). `moa` 계정 확인, 폴더 생성·소유자, 이미지 빌드, `.env`, (선택) 백업 zip 가져오기, compose 또는 `docker run`, 상태 확인. | **미검증 초안.** WSL(Ubuntu)에서 `sh -n`·`dash -n` 통과, 가짜 `docker`·`id`·`curl`로 네 경우(계정 없음, DB 없음, 첫 실행, 새 태그 재실행)를 돌려 봤다. zip 검사 코드는 정상·`moa.sqlite3` 없음·`..` 경로·모르는 항목 네 경우를 확인했다. 실제 DSM에서는 실행해 보지 못했다. |
+| `deploy/push-to-nas.ps1` | PC에서 `git archive` tar를 SSH 키로 올려 NAS의 `src`에 푼다. | **미검증 초안.** Windows PowerShell 5.1·7 구문 검사만 했다. |
 
 로컬 검증 내용(임시 폴더, 합성 이미지, 일회용 계정으로 31개 항목 통과): 데이터 폴더가 없거나 DB 없이 비어 있으면 시작을 거부한다. 1MB가 넘는 업로드의 임시 파일이 `data/.spool`에 생겼다가 사라진다. 업로드가 진행되는 중에 뜬 스냅샷이 무결성 검사를 통과한다. 원본·썸네일과 스냅샷만 새 폴더로 옮겨 앱을 띄우면 같은 계정으로 로그인되고 `/api/stats`가 같으며 원본이 열린다. 원본이 없거나 잘리거나(`--hash`를 주면) 내용이 바뀐 경우 `verify`가 실패한다. 자동 인식 설정 점검은 다섯 경우(정상, `MOA_OCR=off`, 실행 파일 없음, 언어 데이터 없음, 정해 둔 스레드 수 유지)를 확인했고, 시작할 때 남은 임시 파일 정리가 pytesseract의 `tess_*` 파일도 지운다.
 
@@ -26,7 +97,7 @@ L4 대조(Docker 없이 파일만 대조, 55개 항목 통과) [저장소]:
 - `COPY` 대상(`requirements.lock.txt`, `deploy/fetch_tessdata.py`, `VERSION`, `app`, `web`, `deploy/entrypoint.py`, `deploy/backup_db.py`, `deploy/tesseract-low`)이 모두 Git에 추적되어 `git archive` 사본에 들어간다. 종목명 사전, `web/fonts/*.woff2`, 아이콘, `web/manifest.webmanifest`, `web/sw.js`도 추적된다.
 - 앱이 실행 중에 찾는 경로가 이미지 안 경로와 같다: `app/config.py`의 `BASE_DIR`(=`/opt/moa`), `WEB_DIR`, `NAMES_FILE`, 그리고 `VERSION`.
 - `entrypoint.py`의 DB 파일 이름이 `app/runtime.py`의 `DATABASE_NAME`과 같고, 임시 폴더 `.spool`이 앱이 시작할 때 비우는 `tmp/`와 다르며, uvicorn 대상 `app.main:app`이 있다. 상태 점검 경로 `/api/auth/status`는 로그인 없이 열린다.
-- compose의 `environment:`로 넘기는 `MOA_*`는 모두 앱이나 시작 스크립트가 읽는다(`MOA_COMMIT`은 지금은 시작 스크립트만 읽고, 앱의 `GET /api/version`이 들어오면 앱도 읽는다). `MOA_OCR_THREADS`는 `OMP_THREAD_LIMIT`로, `MOA_TRUSTED_PROXY`는 uvicorn의 `FORWARDED_ALLOW_IPS`로 넘어간다. `nas.env.example`의 변수 19개와 compose의 변수 19개가 같다.
+- compose의 `environment:`로 넘기는 `MOA_*`는 모두 앱이나 시작 스크립트가 읽는다(`MOA_COMMIT`은 시작 스크립트와 앱의 `GET /api/version`이 읽는다). `MOA_OCR_THREADS`는 `OMP_THREAD_LIMIT`로, `MOA_TRUSTED_PROXY`는 uvicorn의 `FORWARDED_ALLOW_IPS`로 넘어간다. `nas.env.example`의 변수 19개와 compose의 변수 19개가 같다.
 - `backup_db.py`가 기대하는 저장 규칙(DB 이름, `assets`의 `id·format·size·sha256` 열, `originals/<id>.<확장자>`·`thumbnails/<id>.webp`, 확장자 표)이 앱과 같다.
 - 잠금 파일이 앱·배포 스크립트가 쓰는 외부 패키지(fastapi, starlette, Pillow, pytesseract, tzdata)를 모두 담고, 설치본과 판이 같다.
 - 빌드해 보지 못했으므로 Alpine 안에서의 실행(셸 문법, `nice`, 휠 설치)은 여전히 [미확인]이다.
@@ -263,12 +334,12 @@ CPU: Tesseract 하나가 2코어 중 하나를 인식 시간 내내 쓴다. 스�
 
 | 경로 | 내용 | 크기 |
 |---|---|---|
-| `moa.sqlite3` | 계정(비밀번호 해시)·세션·사진 정보·인식 결과·거래·태그·(이슈 기능이 들어오면) 제보 | 거래 5,000건·캡처 3,000장에 12.6MB(2-2절). 인식 본문 길이에 비례한다. |
+| `moa.sqlite3` | 계정(비밀번호 해시)·세션·사진 정보·인식 결과·거래·태그·제보 | 거래 5,000건·캡처 3,000장에 12.6MB(2-2절). 인식 본문 길이에 비례한다. |
 | `originals/` | 올린 원본 그대로 | 캡처 한 장 수백 KB~수 MB |
 | `thumbnails/` | WebP 썸네일(긴 변 480px) | 장당 수십 KB [추정] |
 | `tmp/` | 업로드 배치를 잠깐 두는 곳, **전체 백업 zip을 만드는 곳**. 앱이 시작할 때 비운다. | 평소 0. 백업 중에는 아래 |
 | `.spool/` | 시작 스크립트가 지정한 `TMPDIR`(1MB 넘는 업로드 조각, Tesseract 입력 이미지) | 평소 0. 업로드 중 최대 약 300MB |
-| `issues/` | 버그 제보·요청의 첨부 이미지(계약 "이슈", 이슈 하나에 3장·장당 5MB까지). 이슈 기능(B7)이 들어오면 생긴다. | 제보 수 × 최대 15MB |
+| `issues/` | 버그 제보·요청의 첨부 이미지(계약 "이슈", 이슈 하나에 3장·장당 5MB까지). | 제보 수 × 최대 15MB |
 
 필요한 여유 공간:
 - **전체 백업을 받을 때**(설정 화면 `전체 백업 받기`): `tmp/`에 DB 사본 + 원본 + 썸네일 크기의 zip이 다 만들어진 뒤 내려보낸다. 그만큼 여유가 있어야 하고, 모자라면 백업이 실패한다(데이터는 그대로). 예를 들어 캡처 3,000장이 장당 0.5MB면 약 1.5GB.
@@ -357,8 +428,8 @@ A로 옮길 때의 앱 설정(14단계):
 
 - **DB:** 실행 중인 SQLite 파일을 그냥 복사하면 깨진 사본이 될 수 있고, 저널·WAL 파일을 빼고 복사해도 안 된다 [공식 7]. `deploy/backup_db.py snapshot`이 SQLite 백업 API(Python `sqlite3.Connection.backup`)로 한 시점의 사본을 만들고, `PRAGMA integrity_check`를 통과한 것만 `backup/moa-날짜-시각.sqlite3`으로 남긴다. 기본 14개를 보관한다.
 - **순서:** DB 스냅샷 → 파일 백업. 반대로 하면 DB에는 있는데 파일이 없는 사진이 생길 수 있다.
-- **DB 안에 있는 것:** 계정·세션·사진 정보·인식 결과뿐 아니라 거래·태그(그리고 이슈 기능이 들어오면 제보)도 모두 `moa.sqlite3` 한 파일에 있다. 스냅샷 하나로 함께 보존된다.
-- **원본·썸네일:** Hyper Backup으로 전용 공유 폴더(`data`, `backup`)를 외장 USB 드라이브에 여러 버전으로 백업한다. `data` 폴더째 백업하므로 제보 첨부(`data/issues/`)도 들어간다. `backup_db.py verify`는 사진의 원본·썸네일만 대조하고 제보 첨부는 보지 않는다. 암호화를 켠다 [공식 22]. 암호를 잃으면 복구할 수 없다. Hyper Backup이 함께 가져가는 `data/moa.sqlite3`은 쓰는 도중에 찍혔을 수 있으므로 복구 때는 쓰지 않고 `backup/`의 스냅샷을 쓴다.
+- **DB 안에 있는 것:** 계정·세션·사진 정보·인식 결과뿐 아니라 거래·태그·제보도 모두 `moa.sqlite3` 한 파일에 있다. 스냅샷 하나로 함께 보존된다.
+- **원본·썸네일:** Hyper Backup으로 전용 공유 폴더(`data`, `backup`)를 외장 USB 드라이브에 여러 버전으로 백업한다. `data` 폴더째 백업하므로 제보 첨부(`data/issues/`)도 들어간다. `backup_db.py verify`는 사진의 원본·썸네일과 제보 첨부(크기)를 대조한다. 암호화를 켠다 [공식 22]. 암호를 잃으면 복구할 수 없다. Hyper Backup이 함께 가져가는 `data/moa.sqlite3`은 쓰는 도중에 찍혔을 수 있으므로 복구 때는 쓰지 않고 `backup/`의 스냅샷을 쓴다.
 - **일정:** 작업 스케줄러에서 root의 사용자 정의 스크립트로 매일(예: 03:30) 아래 명령을 돌리고, Hyper Backup은 그 뒤(예: 04:00)로 잡는다. "비정상 종료 때만 실행 결과 메일"을 켠다 [공식 23]. 스크립트는 실패하면 종료 코드 1을 낸다.
 
   ```sh
@@ -406,6 +477,8 @@ A로 옮길 때의 앱 설정(14단계):
 
 ## 8. 업데이트와 되돌리기
 
+2026-12-06부터는 아래 2~4를 `deploy/push-to-nas.ps1`과 `deploy/nas-install.sh`가 한다("실제 이관 절차" C). 사본 위치는 `src-<해시>/` 대신 `/volume1/docker/maemae-moa/src`(이전 것은 `src.prev`) 하나이고, 이미지 태그로 판을 구분한다. 아래는 손으로 할 때의 같은 내용이다.
+
 1. 업데이트 전에 DB 스냅샷을 만들고(7절 명령) `/api/stats` 숫자를 적어 둔다.
 2. PC에서 깨끗한 사본을 만들어 NAS의 `/volume1/docker/maemae-moa/src-<해시>/`에 올려 푼다. 저장소 폴더를 통째로 올리지 않는다(`data/`, `.venv` 유입 방지). `<해시>`는 짧은 커밋 해시 7자(`git rev-parse --short=7 HEAD`)로 맞춘다. 앱이 화면에 보여 주는 커밋과 같은 꼴이다.
 
@@ -424,7 +497,7 @@ A로 옮길 때의 앱 설정(14단계):
    빌드 중 `빌드 중단: … 가 없습니다`가 나오면 사본에 앱 파일(`VERSION`, 종목명 사전, 화면 파일, 글꼴)이 빠진 것이다. 사본을 다시 만든다.
 
 4. `.env`의 `MOA_IMAGE_TAG`를 새 해시로 바꾸고 `sudo docker-compose up -d`. 데이터는 연결한 폴더에 있으므로 유지된다.
-5. 확인: `sudo docker ps`의 상태, `sudo docker logs maemae-moa`의 `[매매모아] 버전 <VERSION> · <해시>` 줄(새 해시인지), 로그인, `/api/stats` 숫자 일치, 사진 열기, 업로드 한 장. 버전 기능(`GET /api/version`, 설정 화면 맨 아래)이 들어오면 화면에서도 같은 버전·커밋이 보여야 한다.
+5. 확인: `sudo docker ps`의 상태, `sudo docker logs maemae-moa`의 `[매매모아] 버전 <VERSION> · <해시>` 줄(새 해시인지), 로그인, `/api/stats` 숫자 일치, 사진 열기, 업로드 한 장. 설정 화면 맨 아래(`GET /api/version`)에도 같은 버전·커밋이 보여야 한다.
 6. 실패하면 `MOA_IMAGE_TAG`를 이전 해시로 되돌리고 `up -d`. 새 버전이 DB 구조를 바꿨다면 컨테이너를 멈추고 1의 스냅샷을 `data/moa.sqlite3`으로 되돌린 뒤 올린다(업데이트 이후 변경은 잃는다).
 
 ## 9. 구축 순서
@@ -476,7 +549,7 @@ sudo docker run -d --name maemae-moa --restart unless-stopped \
   -p 8765:8765 maemae-moa:<해시>
 ```
 
-자동 인식 설정(`MOA_OCR`, `MOA_TESSERACT_CMD`, `MOA_TESSDATA_DIR`, `MOA_OCR_LANG`, `OMP_THREAD_LIMIT`)은 이미지에 기본값이 들어 있어 이 명령에서는 생략했다. 바꿀 때만 `-e`로 넘긴다.
+자동 인식 설정(`MOA_OCR`, `MOA_TESSERACT_CMD`, `MOA_TESSDATA_DIR`, `MOA_OCR_LANG`, `OMP_THREAD_LIMIT`)은 이미지에 기본값이 들어 있어 이 명령에서는 생략했다. 바꿀 때만 `-e`로 넘긴다. compose와 같은 설정 전체(네트워크, `apk`·`secrets` 읽기 전용 연결, 상태 점검, F16·F17·F18 환경변수)는 `deploy/nas-install.sh`의 `docker run`이 기준이다.
 
 DSM 7.2 이상이면: 4단계가 Container Manager 설치로 바뀌고, 5단계 문제가 사라지며(엔진 20.10.23 이상 [공식 4]), 7단계를 Project 화면에서 같은 compose 파일로 할 수 있다.
 

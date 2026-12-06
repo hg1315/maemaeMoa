@@ -1,7 +1,8 @@
 """컨테이너 시작 스크립트.
 
-하는 일은 다섯 가지다.
+하는 일은 여섯 가지다.
 0. 이미지에 든 앱 버전과 커밋을 로그에 한 줄 남긴다(업데이트 뒤 docker logs로 어느 판이 떴는지 본다).
+   root(UID 0)로 실행되면 시작하지 않는다(NAS 전용 계정의 UID로만 돈다).
 1. 데이터 폴더가 제대로 연결되었는지 확인한다. 연결이 빠진 채로 뜨면 앱이 빈 DB로
    시작해서 "처음 접속한 사람이 소유자가 되는" 상태가 다시 열린다. 그 상태로는 띄우지 않는다.
 2. 업로드 임시 파일과 인식용 임시 이미지가 메모리(tmpfs)가 아니라 데이터 디스크에 쓰이도록 TMPDIR을 정한다.
@@ -106,6 +107,9 @@ def report_ocr() -> None:
 
 def main() -> None:
     report_version()
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is not None and geteuid() == 0:
+        stop("root(UID 0)로는 실행하지 않습니다. .env 의 MOA_UID·MOA_GID 에 NAS 전용 계정(moa)의 값을 넣으세요.")
     data = Path(os.environ.get("MOA_DATA_DIR") or "/data")
     check_data_dir(data)
     os.environ["MOA_DATA_DIR"] = str(data)
