@@ -1744,6 +1744,32 @@ html[data-android-shell='1'] .side-brand {
   text-decoration: none;
 }
 
+/* 제목 옆 판(제보 17). 좁은 화면에서는 말줄임, 아주 좁으면 숨긴다. */
+.brand {
+  min-width: 0;
+}
+
+.brand-version {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  align-self: center;
+}
+
+.brand-version[hidden] {
+  display: none;
+}
+
+@media (max-width: 300px) {
+  .brand-version {
+    display: none;
+  }
+}
+
 .brand-logo {
   display: block;
   flex: none;
@@ -1753,6 +1779,7 @@ html[data-android-shell='1'] .side-brand {
 
 .topbar-actions {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--s1);
 }
@@ -5784,40 +5811,17 @@ html[data-nav="back"]::view-transition-new(root) {
   background: var(--map-none);
 }
 
-/* 배당금 지도(F33): 손익이 아니므로 회색 한 가지의 진하기만 쓴다. */
+/* 배당금 지도(F33, 0.20.1 제보 16): 종목 지도의 수익(빨강) 단계를 그대로 빌려 쓴다(밝게·어둡게 모두).
+   받은 금액이 클수록 진한 빨강이다. 가장 옅은 단계(up-1)는 너무 흐려 건너뛴다. */
 :root {
-  --map-div-1: #eceef1;
-  --map-div-2: #d6dae0;
-  --map-div-3: #b3bac4;
-  --map-div-4: #7d8693;
-  --map-on-div-1: var(--map-ink);
-  --map-on-div-2: var(--map-ink);
-  --map-on-div-3: var(--map-ink);
-  --map-on-div-4: var(--map-paper);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --map-div-1: #262a31;
-    --map-div-2: #343941;
-    --map-div-3: #4a5059;
-    --map-div-4: #6b737e;
-    --map-on-div-1: var(--map-paper);
-    --map-on-div-2: var(--map-paper);
-    --map-on-div-3: var(--map-paper);
-    --map-on-div-4: var(--map-paper);
-  }
-}
-
-:root[data-theme="dark"] {
-  --map-div-1: #262a31;
-  --map-div-2: #343941;
-  --map-div-3: #4a5059;
-  --map-div-4: #6b737e;
-  --map-on-div-1: var(--map-paper);
-  --map-on-div-2: var(--map-paper);
-  --map-on-div-3: var(--map-paper);
-  --map-on-div-4: var(--map-paper);
+  --map-div-1: var(--map-up-2);
+  --map-div-2: var(--map-up-3);
+  --map-div-3: var(--map-up-4);
+  --map-div-4: var(--map-up-5);
+  --map-on-div-1: var(--map-on-up-2);
+  --map-on-div-2: var(--map-on-up-3);
+  --map-on-div-3: var(--map-on-up-4);
+  --map-on-div-4: var(--map-on-up-5);
 }
 
 .tm-div-1 rect {

@@ -40,7 +40,7 @@ import { renderCaptures, collectionHash, clearRecentCaptureSearches } from './vi
 import { clearCalendarMemory } from './calendar-zoom.js';
 import { renderAsset } from './view-asset.js';
 import { icon } from './icons.js';
-import { openIssueSheet, renderIssues } from './issues.js';
+import { getVersion, openIssueSheet, renderIssues } from './issues.js';
 import { renderReview } from './view-review.js';
 import { renderDividends } from './view-dividends.js';
 import { renderHelp, renderHelpPage } from './view-help.js';
@@ -54,7 +54,7 @@ import {
   showUploadScreen,
   uploadCounts,
 } from './upload.js';
-import { classifyMenuItem, openClassify } from './app-update.js';
+import { appVersion, classifyMenuItem, inApp, openClassify, parseVersion, versionText } from './app-update.js';
 import { maybeShowRecordNotice } from './record-notice.js';
 import { initServerMove, maybeShowServerNotice } from './server-move.js';
 
@@ -981,6 +981,28 @@ function leavePublicHelp() {
   }
 }
 
+/** 제목 옆 작은 판(제보 17). 앱 안이면 사용자 에이전트의 앱 판, 브라우저면 서버 판(GET /api/version). 모르면 숨긴다. */
+let brandVersionShown = false;
+function showBrandVersion() {
+  if (brandVersionShown) return;
+  const put = (v) => {
+    brandVersionShown = Boolean(v);
+    for (const node of document.querySelectorAll('.brand-version')) {
+      node.textContent = v ? `v${versionText(v)}` : '';
+      node.hidden = !v;
+    }
+  };
+  if (inApp()) {
+    put(appVersion());
+    brandVersionShown = true;
+    return;
+  }
+  getVersion().then(
+    (v) => put(v && parseVersion(v.version)),
+    () => {},
+  );
+}
+
 function enterApp(username) {
   const resumed = expired;
   expired = false;
@@ -993,6 +1015,7 @@ function enterApp(username) {
   els.app.hidden = false;
   els.loginForm.reset();
   els.setupForm.reset();
+  showBrandVersion();
   kickAnalysisWatch();
   if (resumed && hasSuspendedModals()) {
     // 입력하던 창(거래 시트 등)이 있으면: 밑의 화면을 그대로 두고 그 창을 입력하던 그대로 다시 띄운다.
