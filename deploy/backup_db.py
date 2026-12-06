@@ -130,9 +130,16 @@ def verify(data: Path, db: Path | None, with_hash: bool) -> None:
         if not {"id", "format", "size", "sha256"} <= columns:
             raise Failure("assets 표의 구조가 이 스크립트가 아는 것과 다릅니다. 스크립트를 앱 버전에 맞춰야 합니다.")
         assets = connection.execute("SELECT id, format, size, sha256 FROM assets ORDER BY seq").fetchall()
+        # 제보 첨부(data/issues/<id>.<확장자>). 이슈 기능이 없던 판의 DB에는 표가 없다.
+        attachments = (
+            connection.execute("SELECT id, format, size FROM issue_attachments ORDER BY created_at, id").fetchall()
+            if count(connection, "issue_attachments") is not None
+            else []
+        )
 
     problems: dict[str, list[str]] = {
         "원본 없음": [], "원본 크기 다름": [], "원본 해시 다름": [], "썸네일 없음": [], "알 수 없는 기록": [],
+        "제보 첨부 없음": [], "제보 첨부 크기 다름": [],
     }
     for asset_id, image_format, size, sha256 in assets:
         extension = EXTENSIONS.get(image_format)
@@ -150,6 +157,17 @@ def verify(data: Path, db: Path | None, with_hash: bool) -> None:
         if not thumbnail.is_file() or thumbnail.stat().st_size == 0:
             problems["썸네일 없음"].append(asset_id)
 
+    for attachment_id, image_format, size in attachments:
+        extension = EXTENSIONS.get(image_format)
+        if extension is None or not ASSET_ID.fullmatch(str(attachment_id)):
+            problems["알 수 없는 기록"].append(str(attachment_id))
+            continue
+        attached = data / "issues" / f"{attachment_id}.{extension}"
+        if not attached.is_file():
+            problems["제보 첨부 없음"].append(attachment_id)
+        elif attached.stat().st_size != size:
+            problems["제보 첨부 크기 다름"].append(attachment_id)
+
     known = {row[0] for row in assets}
     extra = sum(
         1
@@ -159,7 +177,7 @@ def verify(data: Path, db: Path | None, with_hash: bool) -> None:
         if path.is_file() and path.stem not in known
     )
     print(f"DB: {db_path}")
-    print(f"사진 기록 {len(assets)}건, 원본 대조 방식: {'크기 + SHA-256' if with_hash else '크기'}")
+    print(f"사진 기록 {len(assets)}건, 제보 첨부 {len(attachments)}건, 원본 대조 방식: {'크기 + SHA-256' if with_hash else '크기'}")
     failed = False
     for label, ids in problems.items():
         if ids:
@@ -171,7 +189,7 @@ def verify(data: Path, db: Path | None, with_hash: bool) -> None:
         print(f"  참고 - 기록에 없는 파일 {extra}개(스냅샷 뒤에 올린 사진이거나 남은 파일)")
     if failed:
         raise Failure("기록과 파일이 맞지 않습니다.")
-    print("결과: 모든 기록의 원본과 썸네일이 있습니다.")
+    print("결과: 모든 기록의 원본과 썸네일(제보 첨부 포함)이 있습니다.")
 
 
 def main() -> None:
