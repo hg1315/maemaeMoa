@@ -59,7 +59,6 @@ class SettingsActivity : ComponentActivity() {
         settings = AppSettings(this)
         setContentView(R.layout.activity_settings)
         fitSystemBars(findViewById(R.id.root))
-        ClassifySettings.bind(this, findViewById(R.id.classify_section))
         findViewById<ImageButton>(R.id.back).setOnClickListener { finish() }
 
         val host = runCatching { URI(connection.origin).authority }.getOrNull() ?: connection.origin

@@ -4,11 +4,9 @@
 //   (이 조회 때문에 로그인 화면으로 넘기지 않는다).
 // - '나중에'는 그 판을 이 기기의 브라우저 저장소에 기억한다. 저장에 실패해도 지금 화면에서는 띠를 닫는다.
 // - 받기는 같은 출처 /api/app/android/apk 링크다. 앱의 내려받기(세션 쿠키 포함)가 받는다. 파일 이름·판은 고르지 않는다.
-// - `+` 메뉴의 '캡처 분류하기'(계약 F20 구현 확정 '웹 + 메뉴')도 같은 판 읽기·비교를 쓴다(맨 아래 절).
 
 import { h } from './dom.js';
 import { api } from './api.js';
-import { icon } from './icons.js';
 
 export const APK_URL = '/api/app/android/apk';
 const LATER_KEY = 'moa-app-update-later';
@@ -201,70 +199,4 @@ export function appVersionBlock() {
     })
     .catch(() => {});
   return block;
-}
-
-// ---------- `+` 메뉴 '캡처 분류하기'(계약 F20 구현 확정 '웹 + 메뉴') ----------
-// 분류 화면은 안드로이드 앱(네이티브)에 있고, 웹은 앱 전용 주소를 열기만 한다(본 화면 WebView만 가로챈다. 서버 경로 없음).
-
-export const CLASSIFY_URL = 'maemaemoa://classify';
-export const CLASSIFY_MIN = [0, 14, 0]; // 분류 화면이 들어간 APK 판
-const TOKEN_MIN = [0, 11, 0]; // MaemaeMoaApp/ 토큰이 처음 붙은 APK 판
-
-/**
- * 이 화면에서 '캡처 분류하기'를 어떻게 보일까. 'open'(0.14.0 이상) | 'update'(0.11.0 이상 0.14.0 미만) | null(항목 없음).
- * 토큰 없는 예전 앱·일반 브라우저·판 형식이 깨진 앱, 그리고 0.11.0보다 낮은 판 토큰은 null이다.
- */
-export function classifyAccess(app = appVersion()) {
-  if (!app) return null;
-  if (compareVersions(app, CLASSIFY_MIN) >= 0) return 'open';
-  if (compareVersions(app, TOKEN_MIN) >= 0) return 'update';
-  return null;
-}
-
-/** 앱 전용 주소를 연다(앱의 본 화면 WebView가 가로채 분류 화면을 연다). */
-export function openClassify() {
-  globalThis.location.href = CLASSIFY_URL;
-}
-
-function menuParts(title, sub) {
-  return [
-    h('span', { class: 'choice-icon' }, icon('kind', { size: 22 })),
-    h('span', { class: 'choice-title' }, title),
-    h('span', { class: 'choice-sub' }, sub),
-  ];
-}
-
-/**
- * `+` 메뉴 항목(캡처 올리기 바로 아래). 보일 것이 없으면 null.
- * - 'open': 누르면 onOpen()(메뉴를 닫고 openClassify를 부르는 쪽은 app.js).
- * - 'update': 누를 수 없는 같은 모양의 칸에 '새 앱(0.14.0 이상)이 필요합니다.'. F18 조회의 서버 최신 APK 판이
- *   0.14.0 이상일 때만 받기(같은 /api/app/android/apk)와, 누른 뒤 설치 안내를 보인다. 그보다 낮거나 없으면 안내만
- *   (받아도 분류하기를 쓸 수 없다). F18 띠의 '나중에'와 무관하게 이 받기는 남는다(계약 a22e41d).
- */
-export function classifyMenuItem({ onOpen } = {}) {
-  const access = classifyAccess();
-  if (access === 'open') {
-    return h(
-      'button',
-      { type: 'button', class: 'choice is-sub classify-choice', onclick: () => (onOpen ? onOpen() : openClassify()) },
-      ...menuParts('캡처 분류하기', '폰의 스크린샷을 한 장씩 분류합니다.'),
-    );
-  }
-  if (access !== 'update') return null;
-  const hint = h('p', { class: 'update-hint', role: 'status' });
-  const actions = h('span', { class: 'choice-actions', hidden: true });
-  const item = h(
-    'div',
-    { class: 'choice is-sub is-static classify-choice' },
-    ...menuParts('캡처 분류하기', `새 앱(${versionText(CLASSIFY_MIN)} 이상)이 필요합니다.`),
-    actions,
-  );
-  serverLatest()
-    .then((latest) => {
-      if (!latest || compareVersions(latest, CLASSIFY_MIN) < 0) return;
-      actions.replaceChildren(downloadLink('받기', hint), hint);
-      actions.hidden = false;
-    })
-    .catch(() => {});
-  return item;
 }

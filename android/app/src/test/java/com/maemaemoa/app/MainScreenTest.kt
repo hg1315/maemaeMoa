@@ -46,19 +46,27 @@ class MainScreenTest : RoboTestBase() {
     }
 
     @Test
-    fun classifyLinkOpensTheNativeScreenOnlyForTheExactAppLink() {
+    fun classifyLinkNoLongerOpensAnything() {
         val (main, web) = open(server())
         val client = shadowOf(web).webViewClient
         // 화면을 여는 사이 사진 권한 요청 같은 다른 화면도 시작될 수 있어, 시작된 것 전부에서 찾는다.
         fun started(): List<Intent> = generateSequence { shadowOf(main).nextStartedActivity }.toList()
-        fun classify(intents: List<Intent>) = intents.filter { it.component?.className == ClassifyActivity::class.java.name }
         started()
-        assertTrue(client.shouldOverrideUrlLoading(web, request(ClassifyActivity.LINK)))
-        assertEquals(1, classify(started()).size)
-        // 다른 앱 전용 주소는 열지 않는다(막기만 한다): 분류 화면도, 외부 앱도 열리지 않는다.
-        assertTrue(client.shouldOverrideUrlLoading(web, request("maemaemoa://somewhere")))
-        val after = started()
-        assertTrue("$after", classify(after).isEmpty() && after.none { it.data?.scheme == "maemaemoa" })
+        // 캡처 분류하기는 0.20.1에서 뺐다(앱 제보 19). 옛 웹의 주소와 다른 앱 전용 주소는 막기만 한다.
+        for (link in listOf(ClassifyActivity.LINK, "maemaemoa://somewhere")) {
+            assertTrue(client.shouldOverrideUrlLoading(web, request(link)))
+            val after = started()
+            assertTrue("$after", after.none { it.component?.className == ClassifyActivity::class.java.name || it.data?.scheme == "maemaemoa" })
+        }
+    }
+
+    @Test
+    fun menuHasNoClassifyEntry() {
+        val (main, _) = open(server())
+        assertTrue(main.findViewById<android.view.View>(R.id.open_settings).performClick())
+        val menu = ShadowPopupMenu.getLatestPopupMenu().menu
+        val titles = (0 until menu.size()).map { menu.getItem(it).title.toString() }
+        assertFalse("$titles", titles.contains("캡처 분류하기"))
     }
 
     @Test

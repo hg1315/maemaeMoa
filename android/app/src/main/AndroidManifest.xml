@@ -55,7 +55,7 @@
             android:parentActivityName=".SettingsActivity"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- 캡처 분류하기(F20). 앱 안에서만 연다(웹의 maemaemoa://classify는 본 화면 WebView가 가로챈다. intent-filter 없음). -->
+        <!-- 캡처 분류하기(F20). 0.20.1에서 입구를 모두 뺐다(앱 제보 19): 메뉴·웹 링크·설정·공유 대상 없음. -->
         <activity
             android:name=".ClassifyActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
@@ -79,23 +79,12 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false" />
 
-        <!-- 캡처 후 바로 정리하기(공유): 사진 한 장·여러 장을 받는다. 받은 주소는 content:// 이미지만 쓴다. 새 권한 없음. -->
+        <!-- 캡처 후 바로 정리하기(공유, F20). 0.20.1에서 공유 대상 등록을 뺐다(앱 제보 19). -->
         <activity
             android:name=".ShareActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:exported="true"
-            android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="image/*" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND_MULTIPLE" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="image/*" />
-            </intent-filter>
-        </activity>
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <receiver
             android:name=".BootReceiver"

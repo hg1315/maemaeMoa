@@ -54,7 +54,7 @@ import {
   showUploadScreen,
   uploadCounts,
 } from './upload.js';
-import { appVersion, classifyMenuItem, inApp, openClassify, parseVersion, versionText } from './app-update.js';
+import { appVersion, inApp, parseVersion, versionText } from './app-update.js';
 import { maybeShowRecordNotice } from './record-notice.js';
 import { initServerMove, maybeShowServerNotice } from './server-move.js';
 
@@ -506,7 +506,7 @@ async function refreshChrome() {
   }
 }
 
-// ---------- + 기록: 캡처 올리기 / (앱) 캡처 분류하기 / 거래 직접 입력 / 배당금·이자 입력 ----------
+// ---------- + 기록: 캡처 올리기 / 거래 직접 입력 / 배당금·이자 입력 ----------
 // 새 기록의 입구는 여기 하나다(계약 F30). 빈 화면 안내의 기록하기 단추도 이 메뉴를 연다.
 
 /** 열린 화면에 맞춘 기본값: 달력에서 고른 날짜, 종목 상세의 종목(거래·배당금 모두). */
@@ -550,21 +550,12 @@ function openRecordChooser() {
   );
   const tradeBtn = choice('is-sub', 'pen', '거래 직접 입력', '캡처 없이 직접 적습니다.');
   const dividendBtn = choice('is-sub', 'plus', '배당금·이자 입력', '받은 배당금이나 CMA 이자를 적습니다.');
-  // 캡처 올리기 바로 아래(계약 F20 '웹 + 메뉴'): 앱 판에 따라 분류 화면 열기·새 앱 안내, 앱 밖이면 항목 없음.
-  // 창을 닫아 방문 기록을 되돌린 뒤 앱 전용 주소를 연다(거래 시트처럼 되돌리기가 이동을 지우지 않게).
-  const classifyItem = classifyMenuItem({
-    onOpen: async () => {
-      close();
-      await historySettled();
-      openClassify();
-    },
-  });
   const cancelBtn = h('button', { type: 'button', class: 'btn btn-block' }, '닫기');
   const dialog = h(
     'dialog',
     { class: 'dialog dialog-sheet chooser', 'aria-labelledby': titleId },
     h('h2', { class: 'dialog-title', id: titleId }, '무엇을 기록할까요?'),
-    h('div', { class: 'choice-list' }, uploadBtn, classifyItem, tradeBtn, dividendBtn),
+    h('div', { class: 'choice-list' }, uploadBtn, tradeBtn, dividendBtn),
     cancelBtn,
   );
   const close = openModal(dialog);

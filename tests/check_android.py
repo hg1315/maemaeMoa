@@ -68,7 +68,7 @@ SOURCE_CHECKS = [
     ("알림", r"VISIBILITY_(PRIVATE|SECRET|PUBLIC)", "잠금 화면 공개 범위", None),
     ("의존성", r"firebase|com\.google\.android\.gms|crashlytics|analytics|admob|compose", "금지된 SDK·Compose", False),
     # F20 캡처 분류하기(계약 F20 '원칙'·'폰 안 maemaemoa 폴더'·'구현 확정', main 975d47d)
-    ("F20", r"maemaemoa://classify|\"maemaemoa\"", "앱 전용 주소 maemaemoa://classify를 본 화면 WebView가 가로챔", True),
+    ("F20", r"maemaemoa://classify|\"maemaemoa\"", "앱 전용 주소 maemaemoa://classify(0.20.1부터 가로채 열지 않고 막기만 함, 제보 19)", None),
     ("F20", r"android:scheme=\"maemaemoa\"", "매니페스트가 앱 전용 주소를 받음(받지 않아야 함)", False),
     ("F20", r"createTrashRequest", "삭제는 휴지통 요청(Android 11 이상에서만)", True),
     ("F20", r"createWriteRequest", "이동 전 쓰기 허가 요청", True),
@@ -158,11 +158,9 @@ def check_apk(apk):
     actions = set(re.findall(r'android:name\(0x01010003\)="(android\.intent\.action\.SEND(?:_MULTIPLE)?)"', tree))
     mimes = set(re.findall(r'android:mimeType\([^)]*\)="([^"]+)"', tree))
     print("  공유 받기 action:", sorted(actions) or "없음", "/ mimeType:", sorted(mimes) or "없음")
-    for need in ("android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"):
-        if need not in actions:
-            print(f"  결함 후보: 공유 대상 {need.rsplit('.', 1)[-1]} 없음(계약 F20 '캡처 후 바로 정리하기')")
-    if mimes and not any(m.startswith("image/") for m in mimes):
-        print("  결함 후보: 공유 받기 mimeType에 image/*가 없음")
+    # 0.20.1(앱 제보 19): 캡처 분류하기의 입구를 모두 뺐다. 공유 대상으로 등록하지 않아야 한다.
+    for found in sorted(actions):
+        print(f"  결함 후보: 공유 대상 {found.rsplit('.', 1)[-1]}이 남음(0.20.1 제보 19: 캡처 분류하기 입구 없음)")
     with open(apk, "rb") as handle:
         blob = handle.read()
     for label, pattern in (("사설 주소 하드코딩", rb"192\.168\.\d+\.\d+"), ("토큰 같은 긴 문자열", rb"Bearer [A-Za-z0-9_-]{30,}")):
