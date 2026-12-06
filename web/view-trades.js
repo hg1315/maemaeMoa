@@ -323,8 +323,8 @@ export async function renderTrades(container, route, ctx) {
           'div',
           { class: 'head-actions' },
           reportButton(),
-          // 배당금은 거래가 아니라 따로 본다(F24).
-          h('a', { class: 'btn btn-small', href: '#/dividends' }, '배당금'),
+          // 배당금·이자는 거래가 아니라 따로 본다(F24·F34).
+          h('a', { class: 'btn btn-small', href: '#/dividends' }, '배당·이자'),
         ),
       ),
       periodNav,

@@ -6,9 +6,10 @@ import { h } from './dom.js';
 import { svg } from './charts.js';
 import { getInstrumentMap } from './state.js';
 import { formatDateWeekday, periodRange, todayYmd } from './dates.js';
-import { NONE, formatCompact, formatCount, formatPercent, formatPnl, formatShares, formatWon, groupDigits, isNum } from './format.js';
+import { NONE, foldName, formatCompact, formatCount, formatPercent, formatPnl, formatShares, formatWon, groupDigits, isNum } from './format.js';
 import { dataTable } from './table.js';
 import { inflateSmall, squarify } from './treemap.js';
+import { dividendTotalsByName } from './dividends.js';
 
 const VIEWS = [
   ['map', '지도'],
@@ -197,7 +198,7 @@ function charWidth(ch, fontSize) {
   return fontSize * 0.58;
 }
 
-function textWidth(text, fontSize) {
+export function textWidth(text, fontSize) {
   let total = 0;
   for (const ch of text) total += charWidth(ch, fontSize);
   return total;
@@ -254,8 +255,16 @@ function pnlSpan(n) {
   return h('span', { class: cls }, text);
 }
 
-function detailNode(item) {
+/** 지도와 같은 기간의 그 종목 배당금(F35). divTotals가 없으면(요약 API 없음·실패) undefined로 줄·열을 뺀다. */
+function dividendOf(item, divTotals) {
+  if (!divTotals) return undefined;
+  const value = divTotals.get(foldName(item.name));
+  return isNum(value) ? value : null;
+}
+
+function detailNode(item, divTotals) {
   const row = (term, value) => h('div', { class: 'sum-row' }, h('dt', null, term), h('dd', { class: 'num' }, value));
+  const dividend = dividendOf(item, divTotals);
   const nodes = [
     h('p', { class: 'map-detail-title' }, h('strong', null, item.name), h('span', { class: 'map-detail-group' }, item.group)),
     h(
@@ -267,6 +276,7 @@ function detailNode(item) {
       row('매수 금액', formatWon(num(item.buy_amount))),
       row('실현손익', pnlSpan(num(item.realized_pnl))),
       row('실현 수익률', formatPercent(num(item.return_rate), 1, true)),
+      dividend === undefined ? null : row('배당금', isNum(dividend) ? formatWon(dividend) : '—'),
       row('거래', formatCount(num(item.trades))),
     ),
   ];
@@ -317,7 +327,7 @@ export function splitByCategory(items, catOf = categoryOf) {
     .filter((group) => group.items.length > 0);
 }
 
-function tableNode(items, size, category = 'all') {
+function tableNode(items, size, category = 'all', divTotals = null) {
   const columns = [
     { label: '종목', cell: (r) => h('a', { href: oneHash(r.name) }, r.name) },
     { label: '묶음', cell: (r) => r.group },
@@ -325,8 +335,11 @@ function tableNode(items, size, category = 'all') {
     { label: '매수 금액', cls: 'num', cell: (r) => formatWon(num(r.buy_amount)) },
     { label: '실현손익', cls: 'num', cell: (r) => pnlSpan(num(r.realized_pnl)) },
     { label: '실현 수익률', cls: 'num', cell: (r) => formatPercent(num(r.return_rate), 1, true) },
+    divTotals
+      ? { label: '배당금', cls: 'num', cell: (r) => (isNum(dividendOf(r, divTotals)) ? formatWon(dividendOf(r, divTotals)) : '—') }
+      : null,
     { label: '거래', cls: 'num', cell: (r) => formatCount(num(r.trades)) },
-  ];
+  ].filter(Boolean);
   const basis = `${label(SIZES, size)} 기준`;
   // 전체 보기: 개별주·ETF 표를 나눠 보인다(묶음마다 머리글과 종목 수). 거른 보기·옛 서버는 표 하나.
   const groups = category === 'all' ? splitByCategory(items) : null;
@@ -412,6 +425,8 @@ export async function renderMap(container, route) {
   container.replaceChildren(root);
 
   let data;
+  // 같은 기간의 종목별 배당금(F35). 실패하면 배당금 열·줄만 숨긴다.
+  const divTotalsPromise = dividendTotalsByName(range).catch(() => null);
   try {
     data = await getInstrumentMap({
       from: range.from,
@@ -424,6 +439,7 @@ export async function renderMap(container, route) {
     return;
   }
   const all = (Array.isArray(data.items) ? data.items : []).filter((item) => item && typeof item.name === 'string' && item.name);
+  const divTotals = await divTotalsPromise;
   // 서버가 이미 걸렀다. 구분이 실린 응답이면 한 번 더 맞춰 보고, 구분이 하나도 없는 옛 서버 응답이면 거를 수 없다고 알린다.
   const known = all.some((item) => categoryOf(item));
   const unsupported = category !== 'all' && all.length > 0 && !known;
@@ -471,7 +487,7 @@ export async function renderMap(container, route) {
   card.hidden = false;
   legend.replaceChildren(...legendNode(color, maxAbsPnl));
   notes.replaceChildren(...[inflatedNote, missingNote, excludedNote].filter(Boolean));
-  tableBox.replaceChildren(tableNode(items, size, category));
+  tableBox.replaceChildren(tableNode(items, size, category, divTotals));
 
   if (!drawn.length) {
     frame.replaceChildren(h('p', { class: 'empty' }, `${label(SIZES, size)} 값이 있는 종목이 없어 지도를 그릴 수 없습니다. 다른 크기 기준을 골라 보세요.`));
@@ -480,7 +496,7 @@ export async function renderMap(container, route) {
   }
 
   function showDetail(item) {
-    detail.replaceChildren(...detailNode(item));
+    detail.replaceChildren(...detailNode(item, divTotals));
   }
 
   function cellNode(item, c) {

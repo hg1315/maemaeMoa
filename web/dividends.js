@@ -1,12 +1,12 @@
-// 배당금(계약 F24): 줄 표시, 목록(더 보기), 입력·수정 시트.
-// - 배당금은 거래가 아니다. 실현손익·매수·매도 합계에 섞지 않고, 손익이 아니므로 빨강·파랑을 쓰지 않는다.
+// 배당금·이자(계약 F24·F34): 줄 표시, 목록(더 보기), 입력·수정 시트.
+// - 배당금과 이자는 거래가 아니다. 실현손익·매수·매도 합계에 섞지 않고, 손익이 아니므로 빨강·파랑을 쓰지 않는다.
 // - 저장하는 값은 사용자가 적은 값뿐이다. 주당 배당금·수익률은 계산하지도 보이지도 않는다.
 
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
 import { confirmDialog, focusSheetStart, instrumentPickerButton, openModal, toast } from './components.js';
-import { formatShares, formatWon, groupDigits, isNum, normalizeName } from './format.js';
+import { foldName, formatShares, formatWon, groupDigits, isNum, normalizeName } from './format.js';
 import { formatDateLong, formatDateWeekday, isValidYmd, todayYmd } from './dates.js';
 import { numberInput, parseDigits } from './trades.js';
 
@@ -20,6 +20,84 @@ export function isDividendsUnsupported(err) {
   return Boolean(err) && (err.status === 404 || err.status === 405);
 }
 
+// ---------- 종류(F34): 배당금 | 이자 ----------
+
+export const KINDS = ['dividend', 'interest'];
+export const KIND_TEXT = { dividend: '배당금', interest: '이자' };
+const KIND_KEY = 'moa-dividend-kind';
+const DEFAULT_ACCOUNT = 'CMA';
+
+/** 기록의 종류. kind가 없으면(옛 서버) 배당금이다. */
+export function kindOf(item) {
+  return item && item.kind === 'interest' ? 'interest' : 'dividend';
+}
+
+/** summary 응답이 종류(kind)를 아는 서버의 것인가. 옛 서버는 dividend_amount·interest_amount를 싣지 않는다. */
+export function summaryKnowsKind(res) {
+  return Boolean(res) && typeof res === 'object' && 'dividend_amount' in res && 'interest_amount' in res;
+}
+
+function rememberedKind() {
+  try {
+    return KINDS.includes(localStorage.getItem(KIND_KEY)) ? localStorage.getItem(KIND_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberKind(kind) {
+  try {
+    localStorage.setItem(KIND_KEY, kind);
+  } catch {
+    // 저장소를 못 써도 이번 시트에서는 그대로 동작한다.
+  }
+}
+
+// 서버가 이자를 아는지와 전에 쓴 계좌 이름. 한 번 물어 본 결과를 기억하고, 이자를 저장하면 다시 묻는다.
+let interestProbe = null;
+
+/** {supported: true|false|null(모름), accounts: [이름]} */
+function probeInterest() {
+  if (!interestProbe) {
+    interestProbe = api.dividendSummary({ kind: 'interest' }).then(
+      (res) => {
+        const supported = summaryKnowsKind(res);
+        const rows = supported && Array.isArray(res.by_instrument) ? res.by_instrument : [];
+        const accounts = [];
+        for (const row of rows) {
+          if (row && kindOf(row) === 'interest' && typeof row.instrument === 'string' && row.instrument && !accounts.includes(row.instrument)) {
+            accounts.push(row.instrument);
+          }
+        }
+        return { supported, accounts };
+      },
+      (err) => {
+        interestProbe = null;
+        return { supported: isDividendsUnsupported(err) ? false : null, accounts: [] };
+      },
+    );
+  }
+  return interestProbe;
+}
+
+// ---------- 종목별 배당금 합(F35) ----------
+
+/**
+ * 기간 안 종목별 배당금 합: Map(접은 이름 → 원). 이자는 빼고, 같은 종목 판정은 거래와 같은 이름 접기다.
+ * range: {from, to}(없으면 전체 기간). 요약 API가 없거나 실패하면 reject한다(부르는 쪽에서 배당금 칸만 숨긴다).
+ */
+export async function dividendTotalsByName(range = {}) {
+  const res = await api.dividendSummary({ from: range.from, to: range.to, kind: 'dividend' });
+  if (!res || !Array.isArray(res.by_instrument)) throw new Error('배당금 합계를 읽지 못했습니다.');
+  const totals = new Map();
+  for (const row of res.by_instrument) {
+    if (!row || kindOf(row) !== 'dividend' || typeof row.instrument !== 'string' || !isNum(row.amount)) continue;
+    const key = foldName(row.instrument);
+    totals.set(key, (totals.get(key) || 0) + row.amount);
+  }
+  return totals;
+}
+
 // ---------- 배당금 한 줄 ----------
 
 /**
@@ -28,14 +106,22 @@ export function isDividendsUnsupported(err) {
  */
 export function dividendRow(item, { onEdit, showDate = true, showInstrument = true } = {}) {
   const name = typeof item.instrument === 'string' ? item.instrument : '';
-  const qty = isNum(item.quantity) ? formatShares(item.quantity) : '수량 —';
+  const interest = kindOf(item) === 'interest';
+  // 이자에는 수량이 없으므로 수량 자리를 비운다(F34).
+  const qty = interest ? null : isNum(item.quantity) ? formatShares(item.quantity) : '수량 —';
   const line = [];
   if (showDate && isValidYmd(item.date)) line.push(formatDateWeekday(item.date));
-  if (showInstrument) line.push(qty);
+  if (showInstrument && qty) line.push(qty);
+  const head = showInstrument ? name : qty || name;
   const body = h(
     'span',
     { class: 'trade-body' },
-    h('span', { class: 'trade-inst' }, showInstrument ? name : qty),
+    h(
+      'span',
+      { class: 'trade-inst' },
+      head,
+      interest ? h('span', { class: 'badge badge-int kind-tag' }, '이자') : null,
+    ),
     line.length
       ? h(
           'span',
@@ -49,9 +135,9 @@ export function dividendRow(item, { onEdit, showDate = true, showInstrument = tr
     'span',
     { class: 'trade-end' },
     h('span', { class: 'trade-amount num' }, formatWon(isNum(item.amount) ? item.amount : null)),
-    h('span', { class: 'trade-amount-sub' }, '받은 배당금'),
+    h('span', { class: 'trade-amount-sub' }, interest ? '받은 이자' : '받은 배당금'),
   );
-  const avatar = h('span', { class: 'trade-avatar div-avatar', 'aria-hidden': 'true' }, '배당');
+  const avatar = h('span', { class: `trade-avatar div-avatar${interest ? ' int-avatar' : ''}`, 'aria-hidden': 'true' }, interest ? '이자' : '배당');
   const cls = 'trade-main has-avatar';
   const main = onEdit
     ? h('button', { type: 'button', class: cls, onclick: () => onEdit(item) }, avatar, body, end)
@@ -193,28 +279,34 @@ export function dividendPager({ query, pageSize = 100, groupByDate = false, rowO
 
 // ---------- 입력·수정 시트 ----------
 
-const SERVER_FIELDS = { date: 'date', instrument: 'instrument', quantity: 'quantity', amount: 'amount', note: 'note' };
 const ERROR_FIELDS = [
   ['수량', 'quantity'],
   ['금액', 'amount'],
   ['날짜', 'date'],
+  ['계좌', 'instrument'],
   ['종목', 'instrument'],
   ['메모', 'note'],
+  ['종류', 'kind'],
 ];
+const SERVER_FIELDS = ['date', 'instrument', 'quantity', 'amount', 'note', 'kind'];
 
 function fieldForError(err) {
-  if (err.field && SERVER_FIELDS[err.field]) return SERVER_FIELDS[err.field];
+  if (err.field && SERVER_FIELDS.includes(err.field)) return err.field;
   for (const [word, key] of ERROR_FIELDS) if (err.message.includes(word)) return key;
   return null;
 }
 
 /**
- * 배당금 입력(dividend 없음) 또는 고치기·지우기 시트.
+ * 배당금·이자 입력(dividend 없음) 또는 고치기·지우기 시트(F24·F34).
+ * 맨 위의 `배당금 | 이자` 전환은 마지막으로 고른 것을 이 기기에 기억한다(처음은 배당금).
+ * 종목 상세처럼 종목이 정해진 곳(defaults.instrument)에서 열면 배당금으로 연다. 이자를 모르는 옛 서버면 전환을 숨긴다.
  * defaults: {date, instrument}. onSaved(dividend), onDeleted(dividend).
  */
 export function openDividendDialog({ dividend = null, defaults = {}, onSaved, onDeleted } = {}) {
   const editing = Boolean(dividend && dividend.id);
   const base = editing ? dividend : {};
+  const baseKind = editing ? kindOf(base) : null;
+  let kind = editing ? baseKind : defaults.instrument ? 'dividend' : rememberedKind() || 'dividend';
   const titleId = uid('dlg');
   let saving = false;
   let asking = false;
@@ -247,31 +339,65 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
     autocapitalize: 'off',
     enterkeyhint: 'next',
     placeholder: '종목 이름',
-    value: editing ? base.instrument || '' : defaults.instrument || '',
+    value: editing && baseKind === 'dividend' ? base.instrument || '' : defaults.instrument || '',
+  });
+  const acctIn = h('input', {
+    type: 'text',
+    class: 'input',
+    maxlength: 60,
+    required: true,
+    autocomplete: 'off',
+    autocapitalize: 'off',
+    enterkeyhint: 'next',
+    placeholder: '계좌 이름',
+    value: editing && baseKind === 'interest' ? base.instrument || '' : DEFAULT_ACCOUNT,
   });
   const qtyIn = numberInput(base.quantity);
   const amountIn = numberInput(base.amount);
   amountIn.required = true;
   const noteIn = h('textarea', { class: 'input', rows: 2, maxlength: 1000, value: base.note || '' });
 
+  // 전에 쓴 계좌 이름(서버가 알려 줄 때만). 누르면 계좌 칸에 넣는다.
+  const acctChips = h('div', { class: 'chip-row acct-chips', role: 'group', 'aria-label': '전에 쓴 계좌', hidden: true });
+  function syncAcctChips() {
+    const value = normalizeName(acctIn.value);
+    for (const btn of acctChips.children) btn.setAttribute('aria-pressed', String(btn.dataset.name === value));
+  }
+  function showAccounts(names) {
+    const list = [DEFAULT_ACCOUNT, ...names.filter((name) => name !== DEFAULT_ACCOUNT)].slice(0, 8);
+    if (list.length < 2) return;
+    acctChips.replaceChildren(
+      ...list.map((name) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'chip-btn chip-btn-small',
+            'data-name': name,
+            onclick: () => {
+              acctIn.value = name;
+              acctIn.dispatchEvent(new Event('input'));
+              acctIn.focus();
+            },
+          },
+          name,
+        ),
+      ),
+    );
+    acctChips.hidden = false;
+    syncAcctChips();
+  }
+
   const formMsg = h('p', { class: 'form-msg is-error', role: 'alert' });
   const cancelBtn = h('button', { type: 'button', class: 'btn' }, '취소');
   const saveBtn = h('button', { type: 'submit', class: 'btn btn-primary' }, '저장');
-  const deleteBtn = editing ? h('button', { type: 'button', class: 'btn btn-danger btn-block' }, '이 배당금 기록 지우기') : null;
+  const deleteBtn = editing ? h('button', { type: 'button', class: 'btn btn-danger btn-block' }, `이 ${KIND_TEXT[baseKind]} 기록 지우기`) : null;
 
-  const fieldset = h(
-    'fieldset',
-    { class: 'fieldset' },
-    fieldBox('date', '받은 날', dateIn),
-    fieldBox('instrument', '종목', instIn, { extra: instrumentPickerButton({ input: instIn }) }),
-    h(
-      'div',
-      { class: 'field-pair' },
-      fieldBox('quantity', '수량(주, 선택)', qtyIn),
-      fieldBox('amount', '받은 금액(원)', amountIn),
-    ),
-    fieldBox('note', '메모', noteIn),
-  );
+  const instBox = fieldBox('instrument', '종목', instIn, { extra: instrumentPickerButton({ input: instIn }) });
+  const acctBox = fieldBox('account', '계좌', acctIn, { extra: acctChips, hint: 'CMA처럼 이자를 받은 계좌 이름을 적습니다.' });
+  const qtyBox = fieldBox('quantity', '수량(주, 선택)', qtyIn);
+  const pair = h('div', { class: 'field-pair' }, qtyBox, fieldBox('amount', '받은 금액(원)', amountIn));
+  const fieldset = h('fieldset', { class: 'fieldset' }, fieldBox('date', '받은 날', dateIn), instBox, acctBox, pair, fieldBox('note', '메모', noteIn));
   const form = h(
     'form',
     { class: 'form sheet-form', novalidate: true },
@@ -280,23 +406,56 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
     deleteBtn,
     h('div', { class: 'dialog-actions sheet-actions' }, cancelBtn, saveBtn),
   );
-  const title = h('h2', { class: 'dialog-title', id: titleId, tabindex: '-1' }, editing ? '배당금 고치기' : '배당금 입력');
+  const title = h('h2', { class: 'dialog-title', id: titleId, tabindex: '-1' });
+  const kindBtns = KINDS.map((key) =>
+    h('button', { type: 'button', class: 'seg-btn', 'data-kind': key, onclick: () => setKind(key, true) }, KIND_TEXT[key]),
+  );
+  const kindSwitch = h('div', { class: 'segmented segmented-fill seg-2 kind-switch', role: 'group', 'aria-label': '기록 종류' }, kindBtns);
+  const hint = h('p', { class: 'hint' });
   const dialog = h(
     'dialog',
     { class: 'dialog dialog-sheet trade-sheet dividend-sheet', 'aria-labelledby': titleId },
-    h(
-      'div',
-      { class: 'sheet-head' },
-      title,
-      h('p', { class: 'hint' }, '실제로 받은 배당금을 적습니다. 배당금은 실현손익·매수·매도 합계에 더하지 않고 따로 모읍니다.'),
-    ),
+    h('div', { class: 'sheet-head' }, title, kindSwitch, hint),
     form,
   );
 
+  function setKind(next, byUser = false) {
+    if (!KINDS.includes(next)) return;
+    const changed = next !== kind;
+    kind = next;
+    const interest = kind === 'interest';
+    const word = KIND_TEXT[kind];
+    title.textContent = `${word} ${editing ? '고치기' : '입력'}`;
+    hint.textContent = interest
+      ? '실제로 받은 이자를 적습니다. 이자는 실현손익·매수·매도 합계에 더하지 않고 배당금과 함께 따로 모읍니다.'
+      : '실제로 받은 배당금을 적습니다. 배당금은 실현손익·매수·매도 합계에 더하지 않고 따로 모읍니다.';
+    for (const btn of kindBtns) btn.setAttribute('aria-pressed', String(btn.dataset.kind === kind));
+    instBox.hidden = interest;
+    acctBox.hidden = !interest;
+    qtyBox.hidden = interest;
+    pair.classList.toggle('is-single', interest);
+    if (byUser) rememberKind(kind);
+    if (changed) clearErrors();
+  }
+  setKind(kind);
+
+  // 옛 서버(이자를 모름)면 전환을 숨기고 배당금으로만 적는다. 고칠 때도 같다.
+  probeInterest().then(({ supported, accounts }) => {
+    if (supported === false) {
+      kindSwitch.hidden = true;
+      if (kind === 'interest' && !editing) setKind('dividend');
+      return;
+    }
+    if (supported) showAccounts(accounts);
+  });
+
   // ----- 오류 -----
 
+  // 서버의 instrument·quantity 오류는 지금 보이는 칸에 단다.
+  const keyOf = (key) => (key === 'instrument' && kind === 'interest' ? 'account' : key === 'kind' ? null : key);
+
   function setError(key, message) {
-    const f = fields[key];
+    const f = fields[keyOf(key)];
     if (!f) return false;
     f.msg.textContent = message;
     f.control.setAttribute('aria-invalid', 'true');
@@ -316,7 +475,7 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
   }
 
   function focusField(key) {
-    const f = fields[key];
+    const f = fields[keyOf(key)];
     if (!f) return;
     f.control.focus();
     f.control.scrollIntoView({ block: 'center' });
@@ -325,6 +484,7 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
   for (const [key, control, type] of [
     ['date', dateIn, 'change'],
     ['instrument', instIn, 'input'],
+    ['account', acctIn, 'input'],
     ['quantity', qtyIn, 'input'],
     ['amount', amountIn, 'input'],
     ['note', noteIn, 'input'],
@@ -334,18 +494,22 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
       formMsg.textContent = '';
     });
   }
+  acctIn.addEventListener('input', syncAcctChips);
 
   // ----- 값 -----
 
   const digitsKey = (input) => input.value.replace(/[,\s]/g, '');
-  const snapshot = () => JSON.stringify([dateIn.value, instIn.value.trim(), digitsKey(qtyIn), digitsKey(amountIn), noteIn.value]);
+  // 새 기록은 종류만 바꿔서는 버릴 내용이 생기지 않는다.
+  const snapshot = () =>
+    JSON.stringify([editing ? kind : '', dateIn.value, instIn.value.trim(), acctIn.value.trim(), digitsKey(qtyIn), digitsKey(amountIn), noteIn.value]);
 
   /** 숫자로 읽을 수 없는 칸과 빈 필수 칸만 여기서 막는다. 그 밖의 규칙은 서버가 판단한다. */
   function collect() {
     const errors = [];
+    const interest = kind === 'interest';
     if (!isValidYmd(dateIn.value)) errors.push(['date', '받은 날을 고르세요.']);
-    const instrument = normalizeName(instIn.value);
-    if (!instrument) errors.push(['instrument', '종목을 넣으세요.']);
+    const instrument = normalizeName((interest ? acctIn : instIn).value);
+    if (!instrument) errors.push(['instrument', interest ? '계좌 이름을 넣으세요.' : '종목을 넣으세요.']);
     const read = (key, input) => {
       const n = parseDigits(input.value);
       if (n === null) return null;
@@ -359,17 +523,21 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
       }
       return n;
     };
-    const quantity = read('quantity', qtyIn);
+    const quantity = interest ? null : read('quantity', qtyIn);
     const amount = read('amount', amountIn);
     if (amount === null && !errors.some(([key]) => key === 'amount')) errors.push(['amount', '받은 금액을 넣으세요.']);
     if (errors.length) return { errors };
-    return { value: { date: dateIn.value, instrument, quantity, amount, note: noteIn.value } };
+    const value = { date: dateIn.value, instrument, quantity, amount, note: noteIn.value };
+    // 옛 서버에는 kind를 보내지 않는다(배당금만 있다). 이자는 저장 전에 서버가 아는지 확인한다.
+    if (interest || (editing && baseKind !== kind)) value.kind = kind;
+    return { value };
   }
 
   function setBusy(busy, label) {
     fieldset.disabled = busy;
     saveBtn.disabled = busy;
     cancelBtn.disabled = busy;
+    for (const btn of kindBtns) btn.disabled = busy;
     if (deleteBtn) deleteBtn.disabled = busy;
     saveBtn.textContent = busy && label ? label : '저장';
   }
@@ -408,7 +576,7 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
     asking = true;
     const ok = await confirmDialog({
       title: '입력한 내용을 버릴까요?',
-      message: '저장하지 않은 배당금 내용은 사라집니다.',
+      message: `저장하지 않은 ${KIND_TEXT[kind]} 내용은 사라집니다.`,
       confirmLabel: '버리기',
       cancelLabel: '계속 입력',
       danger: true,
@@ -444,7 +612,7 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
     if (editing) {
       const patch = {};
       for (const [key, value] of Object.entries(body)) {
-        const before = key === 'note' ? base.note || '' : base[key] ?? null;
+        const before = key === 'note' ? base.note || '' : key === 'kind' ? baseKind : base[key] ?? null;
         if (value !== before) patch[key] = value;
       }
       if (!Object.keys(patch).length) {
@@ -453,13 +621,24 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
       }
       body = patch;
     }
+    const savedKind = kind;
     saving = true;
     setBusy(true, '저장하는 중…');
     try {
+      // 이자를 모르는 옛 서버는 kind를 버리고 배당금으로 저장하므로 미리 막는다.
+      if (body.kind === 'interest' && (await probeInterest()).supported === false) {
+        saving = false;
+        setBusy(false);
+        kindSwitch.hidden = true;
+        formMsg.textContent = '이 서버는 아직 이자 기록을 지원하지 않습니다. 서버를 0.20.0 이상으로 올리면 쓸 수 있습니다.';
+        return;
+      }
       const saved = editing ? await api.patchDividend(base.id, body) : await api.createDividend(body);
+      if (savedKind === 'interest') interestProbe = null;
       bumpData();
       close();
-      toast(editing ? '배당금 기록을 고쳤습니다' : '배당금을 기록했습니다');
+      const word = KIND_TEXT[savedKind];
+      toast(editing ? `${word} 기록을 고쳤습니다` : savedKind === 'interest' ? '이자를 기록했습니다' : '배당금을 기록했습니다');
       if (onSaved) onSaved(saved);
     } catch (err) {
       saving = false;
@@ -471,8 +650,9 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
   if (deleteBtn) {
     deleteBtn.addEventListener('click', async () => {
       if (saving) return;
+      const word = KIND_TEXT[baseKind];
       const ok = await confirmDialog({
-        title: '이 배당금 기록을 지울까요?',
+        title: `이 ${word} 기록을 지울까요?`,
         message: '지우면 되돌릴 수 없습니다.',
         confirmLabel: '지우기',
         danger: true,
@@ -482,9 +662,10 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
       setBusy(true, '지우는 중…');
       try {
         await api.deleteDividend(base.id);
+        if (baseKind === 'interest') interestProbe = null;
         bumpData();
         close();
-        toast('배당금 기록을 지웠습니다');
+        toast(`${word} 기록을 지웠습니다`);
         if (onDeleted) onDeleted(base);
       } catch (err) {
         saving = false;
@@ -494,20 +675,20 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
     });
   }
 
-  // 자판의 Enter: 다음 칸으로, 금액 칸에서는 저장.
-  const order = [instIn, qtyIn, amountIn];
+  // 자판의 Enter: 다음 칸으로, 금액 칸에서는 저장. 숨은 칸은 건너뛴다.
+  const order = [instIn, acctIn, qtyIn, amountIn];
   for (const el of order) {
     el.setAttribute('enterkeyhint', el === amountIn ? 'done' : 'next');
     el.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
-      const at = order.indexOf(el);
-      if (at < order.length - 1) order[at + 1].focus();
+      const next = order.slice(order.indexOf(el) + 1).find((input) => !input.closest('[hidden]'));
+      if (next) next.focus();
       else if (form.requestSubmit) form.requestSubmit(saveBtn);
       else saveBtn.click();
     });
   }
 
-  focusSheetStart(title, editing ? null : instIn);
+  focusSheetStart(title, editing ? null : kind === 'interest' ? acctIn : instIn);
   return close;
 }
