@@ -445,7 +445,9 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
       ? '실제로 받은 이자를 적습니다. 이자는 실현손익·매수·매도 합계에 더하지 않고 배당금과 함께 따로 모읍니다.'
       : '실제로 받은 배당금을 적습니다. 배당금은 실현손익·매수·매도 합계에 더하지 않고 따로 모읍니다.';
     for (const btn of kindBtns) btn.setAttribute('aria-pressed', String(btn.dataset.kind === kind));
-    if (interest && !monthIn.value && isValidYmd(dateIn.value)) monthIn.value = dateIn.value.slice(0, 7);
+    // 종류를 바꿀 때 고른 날짜와 달을 서로 맞춘다.
+    if (changed && interest && isValidYmd(dateIn.value)) monthIn.value = dateIn.value.slice(0, 7);
+    if (changed && !interest && /^\d{4}-\d{2}$/.test(monthIn.value) && dateIn.value.slice(0, 7) !== monthIn.value) dateIn.value = `${monthIn.value}-01`;
     dateBox.hidden = interest;
     monthBox.hidden = !interest;
     instBox.hidden = interest;
