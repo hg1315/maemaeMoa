@@ -84,6 +84,7 @@ class PermissionAndLayoutTest : RoboTestBase() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val main = controller.get()
         assertEquals("사진 권한 필요", main.text(R.id.status))
+        assertEquals("v" + BuildConfig.VERSION_NAME, main.text(R.id.app_version))
 
         grant(Manifest.permission.READ_MEDIA_IMAGES)
         controller.pause().resume()

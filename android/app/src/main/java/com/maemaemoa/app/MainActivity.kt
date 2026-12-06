@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
         errorText = findViewById(R.id.error_text)
         progress = findViewById(R.id.progress)
         status = findViewById(R.id.status)
+        findViewById<TextView>(R.id.app_version).text = "v" + BuildConfig.VERSION_NAME
         findViewById<Button>(R.id.photo_action).setOnClickListener { photos.requestFromButton() }
         findViewById<ImageButton>(R.id.open_settings).setOnClickListener { anchor ->
             PopupMenu(this, anchor).apply {
