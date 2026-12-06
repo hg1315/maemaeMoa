@@ -23,6 +23,12 @@ import {
 
 let toastTimer = null;
 let toastDone = null; // 지금 알림이 사라질 때 부를 함수(실행 취소 알림의 '그대로 두기')
+let toastFilter = null;
+
+/** fn(message)가 true면 그 알림을 띄우지 않는다(서버 옮기기 시트가 오류 알림을 대신할 때, 계약 F37). */
+export function setToastFilter(fn) {
+  toastFilter = fn;
+}
 
 /**
  * 잠깐 뜨는 알림(하단 탭 위, aria-live로 화면 낭독기가 읽는다).
@@ -32,6 +38,7 @@ let toastDone = null; // 지금 알림이 사라질 때 부를 함수(실행 취
 export function toast(message, { action = null, duration = null, onExpire = null } = {}) {
   const el = document.getElementById('toast');
   if (!el) return;
+  if (toastFilter && toastFilter(message)) return;
   // 앞 알림이 실행 취소 알림이면 덮기 전에 그대로 진행시킨다.
   if (toastDone) {
     const fn = toastDone;

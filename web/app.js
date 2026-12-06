@@ -56,6 +56,7 @@ import {
 } from './upload.js';
 import { classifyMenuItem, openClassify } from './app-update.js';
 import { maybeShowRecordNotice } from './record-notice.js';
+import { initServerMove, maybeShowServerNotice } from './server-move.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -448,10 +449,16 @@ async function routeNow({ force = false, keepDetail = false, keepModals = false 
   noticeAfterMain(r);
 }
 
-/** 입력 위치 변경 안내(F31): 로그인한 뒤 본 화면에서 한 번. 사용 안내·올리기·로그인 화면, 다른 창이 열려 있으면 다음 본 화면으로 미룬다. */
+/** 서버 옮기기·새 소식(F37)을 먼저, 그다음 입력 위치 변경 안내(F31): 로그인한 뒤 본 화면에서 한 번. 사용 안내·올리기·로그인 화면, 다른 창이 열려 있으면 다음 본 화면으로 미룬다. */
 function noticeAfterMain(r) {
-  if (!active || shown !== 'main' || r.name === 'help' || main.key !== r.key) return;
-  maybeShowRecordNotice({ onRecord: () => ctx.openRecord() });
+  const ok = () => active && shown === 'main' && r.name !== 'help' && main.key === r.key;
+  if (!ok()) return;
+  maybeShowServerNotice({
+    canShow: ok,
+    after: () => {
+      if (ok()) maybeShowRecordNotice({ onRecord: () => ctx.openRecord() });
+    },
+  });
 }
 
 // ---------- 상단·탭 ----------
@@ -1212,6 +1219,7 @@ function boot() {
   initUpload(els.upload);
   els.bootRetry.addEventListener('click', checkStatus);
   takeSharedFiles();
+  initServerMove();
 
   setUnauthorizedHandler(() => {
     if (!active) return;

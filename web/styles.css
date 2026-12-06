@@ -1861,6 +1861,61 @@ html[data-android-shell='1'] .side-brand {
   font-weight: 600;
 }
 
+/* 서버 옮기기와 새 소식(계약 F37): F31 안내와 같은 아래 시트 */
+.news-sheet::backdrop {
+  background: rgb(0 0 0 / 0.25);
+}
+
+.news-sheet p {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.news-heading {
+  margin-top: var(--s4);
+  font-size: var(--fs-md, 1rem);
+  font-weight: 700;
+}
+
+.news-list {
+  display: grid;
+  gap: var(--s2);
+  margin: var(--s3) 0 var(--s4);
+  padding-left: var(--s5);
+  list-style: disc;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.news-actions {
+  display: grid;
+  gap: var(--s2);
+}
+
+.news-actions > :only-child,
+.news-actions > .news-update,
+.news-actions > .news-update + .btn {
+  grid-column: 1 / -1;
+}
+
+.news-update {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+}
+
+.news-update-text {
+  font-weight: 700;
+}
+
+.news-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
 .tab-text {
   display: none;
 }

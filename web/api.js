@@ -43,6 +43,20 @@ function notifyUnauthorized() {
   if (unauthorizedHandler) unauthorizedHandler();
 }
 
+let serverMovedHandler = null;
+
+/** 쓰기가 409 server_moved(계약 F37)를 받으면 fn(move_to, detail)을 부른다(서버 옮기기 시트를 열기 위한 훅). */
+export function setServerMovedHandler(fn) {
+  serverMovedHandler = fn;
+}
+
+/** 409 server_moved면 훅을 부르고 오류에 code를 단다. */
+function noteServerMoved(status, body, error) {
+  if (status !== 409 || !body || body.code !== 'server_moved') return;
+  error.code = 'server_moved';
+  if (serverMovedHandler) serverMovedHandler(typeof body.move_to === 'string' ? body.move_to : null, error.message);
+}
+
 function withQuery(path, query) {
   if (!query) return path;
   const params = new URLSearchParams();
@@ -84,6 +98,7 @@ async function request(method, path, { query, body, session = true } = {}) {
     const error = new ApiError(response.status, messageFor(response.status, data), fieldOf(data));
     const retry = Number.parseInt(response.headers.get('Retry-After') || '', 10);
     if (Number.isFinite(retry) && retry > 0) error.retryAfter = retry; // 초
+    noteServerMoved(response.status, data, error);
     throw error;
   }
   if (data === null || typeof data !== 'object') {
@@ -202,6 +217,9 @@ export const api = {
   // 앱 업데이트 알림(계약 F18). 알림은 덤이라 401이어도 로그인 화면으로 넘기지 않는다(session: false).
   // → {available, latest:{version_name, version_code, size, sha256, published_at}|null}
   androidApp: () => request('GET', '/api/app/android', { session: false }),
+
+  // 서버 옮기기(계약 F37). 안내라서 401이어도 로그인 화면으로 넘기지 않는다. → {move_to: 출처|null, app_min}
+  serverMove: () => request('GET', '/api/server/move', { session: false }),
 };
 
 function issuePath(id) {
@@ -229,7 +247,9 @@ async function postForm(path, form) {
   }
   if (!response.ok) {
     if (response.status === 401) notifyUnauthorized();
-    throw new ApiError(response.status, messageFor(response.status, data), fieldOf(data));
+    const error = new ApiError(response.status, messageFor(response.status, data), fieldOf(data));
+    noteServerMoved(response.status, data, error);
+    throw error;
   }
   if (!data || typeof data !== 'object') throw new ApiError(response.status, '서버 응답을 읽지 못했습니다.');
   return data;
@@ -276,7 +296,9 @@ export function uploadFile(file, metadata, { onProgress, onStart, lastModified =
         return;
       }
       if (xhr.status === 401) notifyUnauthorized();
-      reject(new ApiError(xhr.status, messageFor(xhr.status, data), fieldOf(data)));
+      const error = new ApiError(xhr.status, messageFor(xhr.status, data), fieldOf(data));
+      noteServerMoved(xhr.status, data, error);
+      reject(error);
     });
     xhr.addEventListener('error', () => reject(new ApiError(0, NETWORK_MESSAGE)));
     xhr.addEventListener('abort', () => reject(new ApiError(-1, '올리기를 취소했습니다.')));

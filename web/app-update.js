@@ -28,7 +28,7 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-function versionText(v) {
+export function versionText(v) {
   return `${v[0]}.${v[1]}.${v[2]}`;
 }
 
@@ -36,6 +36,15 @@ function versionText(v) {
 export function appVersionFromUA(ua) {
   const m = /(?:^|\s)MaemaeMoaApp\/(\S+)(?=\s|$)/.exec(typeof ua === 'string' ? ua : '');
   return m ? parseVersion(m[1]) : null;
+}
+
+/** 이 화면이 앱(MaemaeMoaApp/ 토큰이 있는 WebView) 안인가. 판 형식이 깨져도 true. */
+export function inApp() {
+  try {
+    return /(?:^|\s)MaemaeMoaApp\//.test(String((globalThis.navigator && globalThis.navigator.userAgent) || ''));
+  } catch {
+    return false;
+  }
 }
 
 let appVersionCache;
@@ -120,7 +129,7 @@ export function isDismissed(latest) {
 
 // ---------- 화면 ----------
 
-function downloadLink(label, hint) {
+export function downloadLink(label, hint) {
   return h(
     'a',
     {
