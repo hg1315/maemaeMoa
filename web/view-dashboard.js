@@ -228,19 +228,28 @@ function chipPeriod(key, current, today) {
   return { key };
 }
 
-/** 배당금 주소(F33): 홈에서 고른 범위 그대로. 이번 달은 그 달의 월별로 연다. */
-function dividendsLink(period, today = todayYmd()) {
+/** 배당금 주소(F33): 홈에서 고른 범위 그대로. 이번 달은 그 달의 월별로 연다. kind(F34)를 주면 그 종류만. */
+function dividendsLink(period, kind, today = todayYmd()) {
   const p = typeof period === 'string' ? { key: period } : period || { key: 'all' };
-  if (p.key === 'month') return dividendsHash({ period: 'm', month: currentMonth(today) });
-  if (p.key === 'm') return dividendsHash({ period: 'm', month: p.month });
-  if (p.key === 'y') return dividendsHash({ period: 'y', year: p.year });
-  return dividendsHash({});
+  if (p.key === 'month') return dividendsHash({ period: 'm', month: currentMonth(today), kind });
+  if (p.key === 'm') return dividendsHash({ period: 'm', month: p.month, kind });
+  if (p.key === 'y') return dividendsHash({ period: 'y', year: p.year, kind });
+  return dividendsHash({ kind });
 }
 
-/** 거래가 없을 때 배당금만 따로 한 줄(F24). dividend_amount가 없으면(옛 서버·기록 없음) 없다. */
+/**
+ * 거래가 없을 때 배당금·이자만 따로 한 줄(F24·F34). 둘 다 값이 없으면(옛 서버·기록 없음) 없다.
+ * 끝의 금액은 받은 돈의 합이고, 아래 줄에 배당금·이자를 나눠 보인다.
+ */
 function dividendRowCard(t, period) {
-  if (!t || !isNum(t.dividend_amount)) return null;
-  const count = num(t.dividends);
+  if (!t) return null;
+  const dividend = num(t.dividend_amount);
+  const interest = num(t.interest_amount);
+  if (!isNum(dividend) && !isNum(interest)) return null;
+  const parts = [];
+  if (isNum(dividend)) parts.push(`배당금 ${formatWon(dividend)}`);
+  if (isNum(interest)) parts.push(`이자 ${formatWon(interest)}`);
+  const sub = isNum(interest) ? parts.join(' · ') : isNum(num(t.dividends)) ? `${groupDigits(t.dividends)}건 · 실현손익과 따로 모읍니다` : '실현손익과 따로 모읍니다';
   return h(
     'section',
     { class: 'card list-card' },
@@ -251,10 +260,10 @@ function dividendRowCard(t, period) {
       h(
         'span',
         { class: 'row-main' },
-        h('span', { class: 'row-title' }, '배당금'),
-        h('span', { class: 'row-sub' }, isNum(count) ? `${groupDigits(count)}건 · 실현손익과 따로 모읍니다` : '실현손익과 따로 모읍니다'),
+        h('span', { class: 'row-title' }, 'interest_amount' in t ? '배당·이자' : '배당금'),
+        h('span', { class: 'row-sub' }, sub),
       ),
-      h('span', { class: 'row-end' }, h('span', { class: 'row-end-main num' }, formatWon(t.dividend_amount))),
+      h('span', { class: 'row-end' }, h('span', { class: 'row-end-main num' }, formatWon((dividend || 0) + (interest || 0)))),
       h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
     ),
   );
@@ -349,7 +358,14 @@ function summaryCard(t, listHash, period) {
       isNum(t.dividend_amount)
         ? tile(
             isNum(num(t.dividends)) ? `배당금 (${groupDigits(t.dividends)}건)` : '배당금',
-            h('a', { class: 'sum-link num', href: dividendsLink(period) }, formatWon(t.dividend_amount), h('span', { 'aria-hidden': 'true' }, ' ›')),
+            h('a', { class: 'sum-link num', href: dividendsLink(period, 'dividend') }, formatWon(t.dividend_amount), h('span', { 'aria-hidden': 'true' }, ' ›')),
+          )
+        : null,
+      // 이자(F34): 값이 있을 때만 배당금 옆에. 누르면 같은 기간의 이자만.
+      isNum(t.interest_amount)
+        ? tile(
+            isNum(num(t.interest)) ? `이자 (${groupDigits(t.interest)}건)` : '이자',
+            h('a', { class: 'sum-link num', href: dividendsLink(period, 'interest') }, formatWon(t.interest_amount), h('span', { 'aria-hidden': 'true' }, ' ›')),
           )
         : null,
     ),

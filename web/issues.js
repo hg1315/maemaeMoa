@@ -11,6 +11,7 @@ import { formatDateTime } from './dates.js';
 import { assetHash, formatBytes, thumbUrl } from './format.js';
 import { icon } from './icons.js';
 import { githubCard } from './issues-github.js';
+import { answerCard, answerPreview } from './issue-answer.js';
 
 export const ISSUE_KIND_LABEL = { bug: '버그', request: '요청' };
 export const ISSUE_STATUS_LABEL = { open: '열림', in_progress: '처리 중', done: '처리됨', wontfix: '안 하기로 함' };
@@ -587,10 +588,19 @@ function dateOf(iso) {
 function issueRow(issue) {
   const sub = [`#${issue.id}`, ISSUE_KIND_LABEL[issue.kind] || '', dateOf(issue.created_at)].filter(Boolean).join(' · ');
   const shots = Array.isArray(issue.attachments) && issue.attachments.length ? ` · 스크린샷 ${issue.attachments.length}장` : '';
+  // 상태를 쉬운 말로(F36): 처리된 제보는 답변 첫 줄, 처리 중은 "고치고 있어요". 열림은 번호·종류·날짜만.
+  const closed = issue.status === 'done' || issue.status === 'wontfix';
+  const said = closed ? answerPreview(issue.resolution) : issue.status === 'in_progress' ? '고치고 있어요' : '';
   return h(
     'a',
     { class: 'row-link issue-row', href: issueHash(issue.id) },
-    h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, issue.title || '(제목 없음)'), h('span', { class: 'row-sub' }, sub + shots)),
+    h(
+      'span',
+      { class: 'row-main' },
+      h('span', { class: 'row-title' }, issue.title || '(제목 없음)'),
+      said ? h('span', { class: 'row-sub issue-said' }, said) : null,
+      h('span', { class: `row-sub${said ? ' issue-meta' : ''}` }, sub + shots),
+    ),
     h('span', { class: 'row-end' }, statusBadge(issue.status)),
   );
 }
@@ -771,29 +781,24 @@ async function renderIssueDetail(container, rawId, ctx) {
       actionMsg,
     );
 
-    const resolution = typeof issue.resolution === 'string' ? issue.resolution : '';
-    const fixedIn = typeof issue.fixed_in === 'string' ? issue.fixed_in : '';
-    const result = h(
-      'section',
-      { class: 'card detail-panel', 'aria-label': '처리 내용' },
-      h('h2', { class: 'section-title' }, '처리 내용'),
-      resolution ? h('p', { class: 'issue-text' }, resolution) : h('p', { class: 'hint' }, closed ? '처리 내용을 남기지 않았습니다.' : '아직 처리 전입니다.'),
-      fixedIn ? h('dl', { class: 'info' }, h('dt', null, '고친 버전'), h('dd', null, fixedIn)) : null,
-    );
+    // 답변(F36): 상태 한 줄과 쉬운 글. 고친 버전은 상태 줄에 붙인다.
+    const result = answerCard(issue);
 
+    // 함께 보낸 정보는 기술 정보라 접어 둔다(F36).
     const ctxRows = contextRows(issue.context);
     const appVersion = versionLabel({ version: issue.app_version, commit: issue.app_commit });
     const sent = h(
-      'section',
-      { class: 'card detail-panel', 'aria-label': '함께 보낸 정보' },
-      h('h2', { class: 'section-title' }, '함께 보낸 정보'),
+      'details',
+      { class: 'card detail-panel sent-panel' },
+      h('summary', { class: 'sent-summary' }, '함께 보낸 정보(기술 정보)'),
       ctxRows.length || appVersion
         ? h('dl', { class: 'info ctx-list' }, ctxRows, appVersion ? [h('dt', null, '앱 버전'), h('dd', null, appVersion)] : null)
         : null,
       ctxRows.length ? null : h('p', { class: 'hint' }, '화면 정보는 보내지 않았습니다.'),
     );
 
-    body.replaceChildren(main, gh.el, shotsCard(), result, sent);
+    // 순서(F36): 제보 내용 → 답변 → 스크린샷 → GitHub → 함께 보낸 정보.
+    body.replaceChildren(main, result, shotsCard(), gh.el, sent);
     painted = true;
   }
 

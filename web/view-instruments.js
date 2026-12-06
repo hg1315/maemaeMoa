@@ -11,7 +11,8 @@ import { foldName, formatCount, formatWon, groupDigits, isNum } from './format.j
 import { formatDateWeekday, isValidYmd } from './dates.js';
 import { pnlNode, tradePager } from './trades.js';
 import { ORDER_TEXT, rememberOrder, rememberedOrder, tradesHash } from './view-trades.js';
-import { dividendPager, isDividendsUnsupported } from './dividends.js';
+import { dividendPager, dividendTotalsByName, isDividendsUnsupported } from './dividends.js';
+import { dividendsHash } from './view-dividends.js';
 import {
   CATEGORIES,
   categoryOf,
@@ -348,9 +349,11 @@ async function renderOne(container, name) {
   // 배당금(F24): 이 종목에 기록이 있을 때만 합계와 줄. 옛 서버(배당금 API 없음)면 묶음이 없다.
   const divSum = h('p', { class: 'hint', role: 'status' });
   const divBlock = h('section', { class: 'card day-block dividend-block', hidden: true });
+  // 종목 화면에서는 배당금만 부른다(F34: 같은 이름의 이자 기록은 섞지 않는다).
   const divPager = dividendPager({
-    query: { instrument: name },
+    query: { instrument: name, kind: 'dividend' },
     pageSize: 20,
+    onChange: () => loadSummary(),
     rowOpts: { showInstrument: false },
     renderEmpty: () => h('p', { class: 'hint' }, '이 종목의 배당금 기록이 없습니다.'),
     onFirst: (res) => {
@@ -369,7 +372,7 @@ async function renderOne(container, name) {
     },
   });
   divBlock.append(
-    h('div', { class: 'block-head' }, h('h2', { class: 'block-title' }, '배당금'), h('div', { class: 'block-actions' }, h('a', { class: 'btn btn-small', href: '#/dividends' }, '배당금 목록'))),
+    h('div', { class: 'block-head' }, h('h2', { class: 'block-title' }, '배당금'), h('div', { class: 'block-actions' }, h('a', { class: 'btn btn-small', href: dividendsHash({ kind: 'dividend', view: 'list', instrument: name }) }, '배당금 목록'))),
     divSum,
     divPager.el,
   );
@@ -402,12 +405,15 @@ async function renderOne(container, name) {
     summaryToken += 1;
     const token = summaryToken;
     let dash;
+    // 이 종목의 전체 기간 배당금(F35). 못 읽으면 배당금 줄만 뺀다.
+    const divTotals = dividendTotalsByName({}).catch(() => null);
     try {
       dash = await getDashboard({});
     } catch {
       if (token === summaryToken) summary.replaceChildren();
       return;
     }
+    const totals = await divTotals;
     if (token !== summaryToken) return;
     const key = foldName(name);
     const row = (Array.isArray(dash.by_instrument) ? dash.by_instrument : []).find(
@@ -417,7 +423,9 @@ async function renderOne(container, name) {
       summary.replaceChildren();
       return;
     }
-    const line = (label, value) => h('div', { class: 'sum-row' }, h('dt', null, label), h('dd', { class: 'num' }, value));
+    const line = (label, value, cls = '') => h('div', { class: `sum-row ${cls}`.trim() }, h('dt', null, label), h('dd', { class: 'num' }, value));
+    const dividend = totals ? (totals.get(key) ?? null) : undefined;
+    const realized = num(row.realized_pnl);
     summary.replaceChildren(
       h(
         'section',
@@ -429,8 +437,17 @@ async function renderOne(container, name) {
           { class: 'sum-rows' },
           line('매수 금액', formatWon(num(row.buy_amount))),
           line('매도 금액', formatWon(num(row.sell_amount))),
+          dividend === undefined ? null : line('배당금', isNum(dividend) ? formatWon(dividend) : '—', 'sum-row-dividend'),
           line('거래', formatCount(num(row.trades))),
           line('마지막 거래', isValidYmd(row.last_date) ? formatDateWeekday(row.last_date) : '—'),
+          // 배당금이 있을 때만. 판 적이 없으면 실현손익을 0으로 보고, 팔았는데 실현손익을 모르면 합도 모른다(—).
+          isNum(dividend)
+            ? line(
+                '실현손익 + 배당금',
+                isNum(realized) || !(num(row.sell_amount) > 0) ? pnlNode((realized ?? 0) + dividend) : '—',
+                'sum-row-total',
+              )
+            : null,
         ),
       ),
     );

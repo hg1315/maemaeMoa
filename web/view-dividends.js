@@ -1,7 +1,10 @@
-// 배당금(#/dividends, 계약 F24·F33): 기간(전체/연도별/월별)과 이동 줄, 보기(지도/목록), 합계, 연도별·월별 나눠 보기.
-// 주소: #/dividends?period=y&year=YYYY | period=m&month=YYYY-MM, view=map|list, instrument=이름(목록), order=asc.
+// 배당·이자(#/dividends, 계약 F24·F33·F34): 기간(전체/연도별/월별)과 이동 줄, 종류(전체/배당금/이자), 보기(지도/목록),
+// 합계, 연도별·월별 나눠 보기.
+// 주소: #/dividends?period=y&year=YYYY | period=m&month=YYYY-MM, kind=dividend|interest, view=map|list,
+// instrument=이름(목록), order=asc.
 // 옛 period=year·lastyear는 올해·지난해 연도별로 연다. 보기와 순서는 이 기기에 따로 기억한다.
-// 배당금 API가 없는 옛 서버면 안내만 보인다. 금액은 손익이 아니므로 빨강·파랑을 쓰지 않는다(지도도 중립 색 한 가지).
+// 배당금 API가 없는 옛 서버면 안내만 보인다. 종류를 모르는 옛 서버면 종류 전환을 숨기고 배당금만 보인다.
+// 금액은 손익이 아니므로 빨강·파랑을 쓰지 않는다(배당금은 회색, 이자는 따뜻한 회갈색 계열).
 
 import { h } from './dom.js';
 import { api } from './api.js';
@@ -9,11 +12,11 @@ import { svg } from './charts.js';
 import { formatCount, formatWon, groupDigits, isNum } from './format.js';
 import { formatMonth, todayYmd } from './dates.js';
 import { icon } from './icons.js';
-import { DIVIDENDS_UNSUPPORTED, dividendPager, isDividendsUnsupported } from './dividends.js';
+import { DIVIDENDS_UNSUPPORTED, KINDS, KIND_TEXT, dividendPager, isDividendsUnsupported, kindOf, summaryKnowsKind } from './dividends.js';
 import { recordButton, recordHint } from './components.js';
 import { dataTable } from './table.js';
 import { inflateSmall, squarify } from './treemap.js';
-import { fitName, fitsWhole } from './view-map.js';
+import { fitName, fitsWhole, textWidth } from './view-map.js';
 import { currentMonth, currentYear, formatYear, monthRange, pastMonth, pastYear, periodStepper, yearRange } from './period-step.js';
 
 const PERIOD_OPTIONS = [
@@ -55,10 +58,10 @@ function remember(key, allowed, value) {
 }
 
 /**
- * 배당금 주소. period: ''|'y'|'m'(year·month와 함께). view는 준 때만, order는 오래된순일 때만 싣는다.
- * instrument는 목록에서만 쓴다.
+ * 배당금 주소. period: ''|'y'|'m'(year·month와 함께). kind: 'dividend'|'interest'(전체면 뺀다).
+ * view는 준 때만, order는 오래된순일 때만 싣는다. instrument는 목록에서만 쓴다.
  */
-export function dividendsHash({ period, year, month, view, instrument, order } = {}) {
+export function dividendsHash({ period, year, month, kind, view, instrument, order } = {}) {
   const p = new URLSearchParams();
   if (period === 'y' && year) {
     p.set('period', 'y');
@@ -67,6 +70,7 @@ export function dividendsHash({ period, year, month, view, instrument, order } =
     p.set('period', 'm');
     p.set('month', month);
   }
+  if (KINDS.includes(kind)) p.set('kind', kind);
   if (VIEW_KEYS.includes(view)) p.set('view', view);
   if (instrument && view !== 'map') p.set('instrument', instrument);
   if (order === 'asc') p.set('order', 'asc');
@@ -111,16 +115,27 @@ function cleanSummary(res) {
   return {
     total_amount: num(res && res.total_amount),
     count: isNum(res && res.count) ? res.count : 0,
+    knowsKind: summaryKnowsKind(res),
+    dividend_amount: num(res && res.dividend_amount),
+    interest_amount: num(res && res.interest_amount),
     by_instrument: list(res && res.by_instrument).filter((row) => typeof row.instrument === 'string' && row.instrument),
     by_month: list(res && res.by_month).filter((row) => typeof row.month === 'string'),
     by_year: list(res && res.by_year).filter((row) => typeof row.year === 'string'),
   };
 }
 
+/** 나눠 보기 한 줄: 합계와 배당금·이자(없으면 0). */
+function splitRow(found) {
+  const amount = found && isNum(found.amount) ? found.amount : 0;
+  const dividend = found && isNum(found.dividend_amount) ? found.dividend_amount : found && !isNum(found.interest_amount) ? amount : 0;
+  const interest = found && isNum(found.interest_amount) ? found.interest_amount : 0;
+  return { amount, dividend, interest, count: found && isNum(found.count) ? found.count : 0 };
+}
+
 // ---------- 나눠 보기 ----------
 
-/** 연도별의 월별 막대(1~12월, 기록 없는 달은 0). */
-function monthBars(year, rows) {
+/** 연도별의 월별 막대(1~12월, 기록 없는 달은 0). stacked: 배당금 위에 이자를 쌓는다(F34). */
+function monthBars(year, rows, { stacked = false, what = '배당금' } = {}) {
   const W = 320;
   const H = 150;
   const padX = 6;
@@ -134,24 +149,35 @@ function monthBars(year, rows) {
     class: 'chart-svg',
     viewBox: `0 0 ${W} ${H}`,
     role: 'img',
-    'aria-label': `${formatYear(year)} 월별 배당금 막대 그래프. 같은 값을 아래 표로 볼 수 있습니다.`,
+    'aria-label': `${formatYear(year)} 월별 ${what} 막대 그래프${stacked ? '(배당금 위에 이자를 쌓음)' : ''}. 같은 값을 아래 표로 볼 수 있습니다.`,
     focusable: 'false',
   });
   root.append(
     svg('line', { class: 'chart-grid', x1: padX, x2: W - padX, y1: top, y2: top }),
     svg('line', { class: 'chart-axis', x1: padX, x2: W - padX, y1: top + plotH, y2: top + plotH }),
   );
+  const bar = (cls, x, y, hgt, label) =>
+    svg(
+      'rect',
+      { class: cls, x: x.toFixed(2), y: y.toFixed(2), width: barW.toFixed(2), height: hgt.toFixed(2), rx: 1.5 },
+      svg('title', null, label),
+    );
   rows.forEach((r, i) => {
     const cx = padX + slot * (i + 0.5);
+    const x = cx - barW / 2;
     if (max > 0 && r.amount > 0) {
-      const hgt = Math.max(1.5, (r.amount / max) * plotH);
-      root.append(
-        svg(
-          'rect',
-          { class: 'bar-div', x: (cx - barW / 2).toFixed(2), y: (top + plotH - hgt).toFixed(2), width: barW.toFixed(2), height: hgt.toFixed(2), rx: 1.5 },
-          svg('title', null, `${i + 1}월 ${formatWon(r.amount)}`),
-        ),
-      );
+      const total = Math.max(1.5, (r.amount / max) * plotH);
+      const base = top + plotH;
+      if (stacked && r.interest > 0) {
+        // 이자가 있으면 배당금(아래)과 이자(위)로 나눈다. 아주 작은 쪽도 보이게 1px은 남긴다.
+        const intH = r.dividend > 0 ? Math.min(total - 1, Math.max(1, (r.interest / r.amount) * total)) : total;
+        const divH = total - intH;
+        const tip = `${i + 1}월 합계 ${formatWon(r.amount)} (배당금 ${formatWon(r.dividend)} · 이자 ${formatWon(r.interest)})`;
+        if (divH > 0) root.append(bar('bar-div', x, base - divH, divH, tip));
+        root.append(bar('bar-int', x, base - total, intH, tip));
+      } else {
+        root.append(bar(what === '이자' ? 'bar-int' : 'bar-div', x, base - total, total, `${i + 1}월 ${formatWon(r.amount)}`));
+      }
     }
     root.append(svg('text', { class: 'chart-label', x: cx.toFixed(2), y: H - 7, 'text-anchor': 'middle' }, `${i + 1}`));
   });
@@ -159,25 +185,45 @@ function monthBars(year, rows) {
     'div',
     { class: 'chart' },
     root,
-    h('p', { class: 'hint' }, max > 0 ? `가장 높은 막대 ${formatWon(max)}. 아래 숫자는 달입니다.` : '이 해에는 받은 배당금이 없습니다.'),
+    stacked ? kindLegend() : null,
+    h('p', { class: 'hint' }, max > 0 ? `가장 높은 막대 ${formatWon(max)}. 아래 숫자는 달입니다.` : `이 해에는 받은 ${what}${what === '이자' ? '가' : '이'} 없습니다.`),
   );
 }
 
-function breakdownNode(per, summary, today, hashOf) {
+/** 배당금 / 이자 범례(지도와 막대 공용). */
+function kindLegend() {
+  const item = (cls, text) => h('span', { class: 'map-legend-item' }, h('span', { class: `tm-swatch ${cls}`, 'aria-hidden': 'true' }), text);
+  return h('p', { class: 'hint map-legend-text kind-legend' }, item('tm-div-4', '배당금'), item('tm-int-4', '이자'));
+}
+
+/** 나눠 보기 표의 금액 열. split이면 배당금·이자·합계, 아니면 금액 하나. */
+function amountColumns(split) {
+  if (!split) return [{ label: '금액', cls: 'num', cell: (r) => formatWon(r.amount) }];
+  return [
+    { label: '배당금', cls: 'num', cell: (r) => formatWon(r.dividend) },
+    { label: '이자', cls: 'num', cell: (r) => formatWon(r.interest) },
+    { label: '합계', cls: 'num', cell: (r) => formatWon(r.amount) },
+  ];
+}
+
+function breakdownNode(per, summary, today, hashOf, kind) {
   if (!summary || summary.count === 0) return null;
+  // 전체(배당금+이자)이고 서버가 종류를 알 때만 나눠 보인다.
+  const split = summary.knowsKind && !kind;
+  const what = kind === 'interest' ? '이자' : split ? '배당금·이자' : '배당금';
   if (per.key === '') {
-    const rows = summary.by_year;
+    const rows = summary.by_year.map((r) => ({ year: r.year, ...splitRow(r) }));
     if (!rows.length) return null;
     return h(
       'section',
       { class: 'card dash-section dividend-breakdown' },
       h('h2', { class: 'section-title' }, '연도별 합계'),
       dataTable({
-        caption: '연도별 배당금 합계',
+        caption: `연도별 ${what} 합계`,
         columns: [
           { label: '해', cell: (r) => (pastYear(r.year, today) ? h('a', { href: hashOf({ period: 'y', year: r.year }) }, formatYear(r.year)) : formatYear(r.year)) },
-          { label: '금액', cls: 'num', cell: (r) => formatWon(num(r.amount)) },
-          { label: '건수', cls: 'num', cell: (r) => formatCount(num(r.count)) },
+          ...amountColumns(split),
+          { label: '건수', cls: 'num', cell: (r) => formatCount(r.count) },
         ],
         rows,
       }),
@@ -187,26 +233,25 @@ function breakdownNode(per, summary, today, hashOf) {
     const byMonth = new Map(summary.by_month.map((r) => [r.month, r]));
     const rows = Array.from({ length: 12 }, (_, i) => {
       const month = `${per.year}-${String(i + 1).padStart(2, '0')}`;
-      const found = byMonth.get(month);
-      return { month, amount: found && isNum(found.amount) ? found.amount : 0, count: found && isNum(found.count) ? found.count : 0 };
+      return { month, ...splitRow(byMonth.get(month)) };
     });
     return h(
       'section',
       { class: 'card dash-section dividend-breakdown' },
       h('h2', { class: 'section-title' }, '월별 합계'),
-      monthBars(per.year, rows),
+      monthBars(per.year, rows, { stacked: split, what }),
       h(
         'details',
         { class: 'map-table' },
         h('summary', { class: 'map-table-summary' }, '표로 보기 (12개월)'),
         dataTable({
-          caption: `${formatYear(per.year)} 월별 배당금 합계`,
+          caption: `${formatYear(per.year)} 월별 ${what} 합계`,
           columns: [
             {
               label: '달',
               cell: (r) => (pastMonth(r.month, today) ? h('a', { href: hashOf({ period: 'm', month: r.month }) }, formatMonth(r.month)) : formatMonth(r.month)),
             },
-            { label: '금액', cls: 'num', cell: (r) => formatWon(r.amount) },
+            ...amountColumns(split),
             { label: '건수', cls: 'num', cell: (r) => formatCount(r.count) },
           ],
           rows,
@@ -219,33 +264,52 @@ function breakdownNode(per, summary, today, hashOf) {
 
 // ---------- 지도 ----------
 
-function stepClass(amount, max) {
+function stepClass(amount, max, kind) {
   const ratio = max > 0 ? amount / max : 1;
   const index = DIV_STEPS.findIndex((edge) => ratio < edge);
-  return `tm-div-${index === -1 ? 4 : index + 1}`;
+  return `tm-${kind === 'interest' ? 'int' : 'div'}-${index === -1 ? 4 : index + 1}`;
 }
 
-function mapNode(summary, per, hashOf) {
+/** 지도·표의 이름 칸: 이자면 이름 옆에 `이자` 꼬리표. */
+function nameCell(r, href) {
+  return h(
+    'a',
+    { href },
+    r.instrument,
+    kindOf(r) === 'interest' ? h('span', { class: 'badge badge-int kind-tag' }, '이자') : null,
+  );
+}
+
+function mapNode(summary, per, hashOf, kind) {
   const items = summary.by_instrument;
   const drawn = items.filter((item) => isNum(item.amount) && item.amount > 0);
-  const listHash = (name) => hashOf({ view: 'list', instrument: name });
+  // 종류를 아는 서버면 눌렀을 때 그 종류·그 이름으로 거른 목록으로 간다.
+  const listHash = (item) => hashOf({ view: 'list', instrument: item.instrument, kind: summary.knowsKind ? kindOf(item) : undefined });
+  const hasInterest = summary.knowsKind && items.some((item) => kindOf(item) === 'interest');
+  const what = kind === 'interest' ? '이자' : hasInterest ? '배당금·이자' : '배당금';
+  const unit = kind === 'interest' ? '계좌' : hasInterest ? '항목' : '종목';
   const frame = h('div', { class: 'map-frame' });
-  const inflatedNote = h('p', { class: 'hint', hidden: true }, '작은 종목은 보이도록 키웠습니다. 칸 넓이가 금액과 정확히 비례하지는 않습니다.');
+  const inflatedNote = h('p', { class: 'hint', hidden: true }, '작은 칸은 보이도록 키웠습니다. 칸 넓이가 금액과 정확히 비례하지는 않습니다.');
   const card = h(
     'section',
     { class: 'card map-card dividend-map' },
     frame,
-    h('p', { class: 'hint map-note' }, '칸 크기는 받은 배당금이고, 금액이 클수록 진합니다. 칸을 누르면 그 종목의 배당금 목록으로 갑니다.'),
+    !kind && hasInterest ? kindLegend() : null,
+    h(
+      'p',
+      { class: 'hint map-note' },
+      `칸 크기는 받은 ${what}이고, 금액이 클수록 진합니다. 칸을 누르면 그 ${kind === 'interest' ? '계좌의 이자' : hasInterest ? '종목·계좌의' : '종목의 배당금'} 목록으로 갑니다.`,
+    ),
     inflatedNote,
   );
   const table = h(
     'details',
     { class: 'card map-table' },
-    h('summary', { class: 'map-table-summary' }, `표로 보기 (${groupDigits(items.length)}개 종목)`),
+    h('summary', { class: 'map-table-summary' }, `표로 보기 (${groupDigits(items.length)}개 ${unit})`),
     dataTable({
-      caption: `종목별 배당금, ${periodText(per)}`,
+      caption: `${unit}별 ${what}, ${periodText(per)}`,
       columns: [
-        { label: '종목', cell: (r) => h('a', { href: listHash(r.instrument) }, r.instrument) },
+        { label: kind === 'interest' ? '계좌' : hasInterest ? '종목·계좌' : '종목', cell: (r) => nameCell(r, listHash(r)) },
         { label: '금액', cls: 'num', cell: (r) => formatWon(num(r.amount)) },
         { label: '건수', cls: 'num', cell: (r) => formatCount(num(r.count)) },
       ],
@@ -253,7 +317,7 @@ function mapNode(summary, per, hashOf) {
     }),
   );
   if (!drawn.length) {
-    frame.append(h('p', { class: 'empty' }, '금액이 있는 배당금이 없어 지도를 그릴 수 없습니다.'));
+    frame.append(h('p', { class: 'empty' }, `금액이 있는 ${what} 기록이 없어 지도를 그릴 수 없습니다.`));
     return [card, table];
   }
   const max = Math.max(...drawn.map((item) => item.amount));
@@ -264,24 +328,38 @@ function mapNode(summary, per, hashOf) {
     const w = Math.max(0, c.w - GAP * 2);
     const hgt = Math.max(0, c.h - GAP * 2);
     const amountText = formatWon(item.amount);
+    const interest = summary.knowsKind && kindOf(item) === 'interest';
     const cell = svg('a', {
-      href: listHash(item.instrument),
-      class: `tm-cell ${stepClass(item.amount, max)}`,
-      'aria-label': `${item.instrument}, ${amountText}, ${formatCount(num(item.count))}`,
+      href: listHash(item),
+      class: `tm-cell ${stepClass(item.amount, max, interest ? 'interest' : 'dividend')}`,
+      'aria-label': `${item.instrument}${interest ? ' 이자' : ''}, ${amountText}, ${formatCount(num(item.count))}`,
     });
     cell.appendChild(svg('rect', { x, y, width: w, height: hgt, rx: 4 }));
     const big = w >= 120 && hgt >= 64;
     const nameSize = big ? 15 : 12;
     const valueSize = big ? 14 : 11;
     const pad = big ? 8 : 5;
-    const nameText = fitName(item.instrument, w - pad * 2, nameSize);
+    // 이자 칸은 이름 옆에 작은 `이자` 꼬리표. 자리가 모자라면 꼬리표를 빼고(색·범례·읽기 이름으로 구분) 이름을 살린다.
+    const tag = ' 이자';
+    const tagSize = Math.max(10, nameSize - 3);
+    const tagW = interest ? textWidth(tag, tagSize) : 0;
+    let nameText = fitName(item.instrument, w - pad * 2 - tagW, nameSize);
+    const withTag = interest && nameText === item.instrument;
+    if (interest && !withTag) nameText = fitName(item.instrument, w - pad * 2, nameSize);
+    const nameNode = (ny) =>
+      svg(
+        'text',
+        { x: x + pad, y: ny, class: 'tm-name', 'font-size': nameSize },
+        nameText,
+        withTag ? svg('tspan', { class: 'tm-tag', 'font-size': tagSize }, tag) : null,
+      );
     if (nameText && hgt >= nameSize + valueSize + pad * 2 + 3) {
-      cell.appendChild(svg('text', { x: x + pad, y: y + pad + nameSize * 0.9, class: 'tm-name', 'font-size': nameSize }, nameText));
+      cell.appendChild(nameNode(y + pad + nameSize * 0.9));
       if (fitsWhole(amountText, w - pad * 2, valueSize)) {
         cell.appendChild(svg('text', { x: x + pad, y: y + pad + nameSize + valueSize + 2, class: 'tm-value', 'font-size': valueSize }, amountText));
       }
     } else if (nameText && hgt >= nameSize + pad * 1.5) {
-      cell.appendChild(svg('text', { x: x + pad, y: y + hgt / 2 + nameSize * 0.35, class: 'tm-name', 'font-size': nameSize }, nameText));
+      cell.appendChild(nameNode(y + hgt / 2 + nameSize * 0.35));
     }
     return cell;
   }
@@ -301,7 +379,7 @@ function mapNode(summary, per, hashOf) {
       width,
       height,
       role: 'group',
-      'aria-label': `배당금 지도, ${drawn.length}개 종목. 크기는 받은 배당금`,
+      'aria-label': `${what} 지도, ${drawn.length}개 ${unit}. 크기는 받은 금액`,
     });
     drawn.forEach((item, i) => map.appendChild(cellNode(item, cells[i])));
     frame.replaceChildren(map);
@@ -325,12 +403,13 @@ function mapNode(summary, per, hashOf) {
 
 // ---------- 화면 ----------
 
-function emptyNode(per) {
+function emptyNode(per, kind, knowsKind) {
+  const what = kind === 'interest' ? '이자' : kind === 'dividend' || !knowsKind ? '배당금' : '배당금이나 이자';
   return h(
     'div',
     { class: 'empty' },
-    h('p', { class: 'empty-title' }, per.key ? `${periodText(per)}에 받은 배당금 기록이 없습니다.` : '받은 배당금을 기록해 보세요'),
-    h('p', null, recordHint('에서 배당금 입력을 고르세요.')),
+    h('p', { class: 'empty-title' }, per.key ? `${periodText(per)}에 받은 ${what} 기록이 없습니다.` : `받은 ${what}${what.endsWith('이자') ? '를' : '을'} 기록해 보세요`),
+    h('p', null, recordHint(knowsKind ? '에서 배당금·이자 입력을 고르세요.' : '에서 배당금 입력을 고르세요.')),
     h('div', { class: 'empty-actions' }, recordButton()),
   );
 }
@@ -346,8 +425,10 @@ export async function renderDividends(container, route, ctx) {
   const askedOrder = ORDERS.includes(params.get('order')) ? params.get('order') : null;
   const order = askedOrder || remembered(ORDER_KEY, ORDERS) || 'desc';
   if (askedOrder) remember(ORDER_KEY, ORDERS, askedOrder);
+  // 종류(F34): 주소에만 둔다(기본 전체). 종류를 모르는 옛 서버면 아래에서 전체로 되돌린다.
+  let kind = KINDS.includes(params.get('kind')) ? params.get('kind') : '';
 
-  const state = { period: per.key, year: per.year, month: per.month, view: askedView || undefined, instrument: instrument || undefined, order };
+  const state = { period: per.key, year: per.year, month: per.month, kind: kind || undefined, view: askedView || undefined, instrument: instrument || undefined, order };
   const hashOf = (over) => dividendsHash({ ...state, ...over });
   if ((per.fixed || (!askedOrder && order !== 'desc')) && ctx.replaceRoute) ctx.replaceRoute(hashOf({}));
 
@@ -392,10 +473,28 @@ export async function renderDividends(container, route, ctx) {
       : null,
   );
 
+  // ----- 종류(F34) -----
+  // 서버가 종류를 아는지는 합계를 읽은 뒤에 안다. 그때까지 숨겨 둔다.
+  const kindNav = h(
+    'nav',
+    { class: 'segmented segmented-fill seg-3 kind-nav', 'aria-label': '종류', hidden: true },
+    [['', '전체'], ...KINDS.map((key) => [key, KIND_TEXT[key]])].map(([key, text]) =>
+      h(
+        'a',
+        {
+          class: 'seg-btn',
+          href: hashOf({ kind: key || undefined, instrument: undefined }),
+          'aria-current': key === kind ? 'page' : null,
+        },
+        text,
+      ),
+    ),
+  );
+
   // ----- 보기 -----
   const viewNav = h(
     'nav',
-    { class: 'segmented segmented-fill seg-2 map-switch', 'aria-label': '배당금 보기' },
+    { class: 'segmented segmented-fill seg-2 map-switch', 'aria-label': '지도·목록 보기' },
     VIEWS.map(([key, text]) =>
       h(
         'a',
@@ -413,16 +512,12 @@ export async function renderDividends(container, route, ctx) {
   // ----- 합계 -----
   const heroAmount = h('p', { class: 'summary-hero num' }, '…');
   const heroCount = h('p', { class: 'hint', role: 'status' });
-  const summaryCard = h(
-    'section',
-    { class: 'card summary dividend-summary', 'aria-label': '배당금 합계' },
-    h('p', { class: 'summary-label' }, `받은 배당금 · ${label}`),
-    heroAmount,
-    heroCount,
-  );
+  const summaryLabel = h('p', { class: 'summary-label' }, `받은 ${kind === 'interest' ? '이자' : '배당금'} · ${label}`);
+  const summaryCard = h('section', { class: 'card summary dividend-summary', 'aria-label': '받은 돈 합계' }, summaryLabel, heroAmount, heroCount);
   const breakdownBox = h('div', { class: 'dividend-breakdown-box' });
   const notice = h('p', { class: 'notice notice-soft', role: 'status', hidden: true });
   const unsupported = h('p', { class: 'notice', role: 'status', hidden: true }, DIVIDENDS_UNSUPPORTED);
+  const footHint = h('p', { class: 'hint' }, '배당금과 이자는 실현손익·매수·매도 합계에 더하지 않습니다.');
   const content = h('div', { class: 'dividend-content' }, h('p', { class: 'list-status', role: 'status' }, '불러오는 중…'));
 
   container.replaceChildren(
@@ -433,14 +528,15 @@ export async function renderDividends(container, route, ctx) {
         'header',
         { class: 'view-head is-sub' },
         h('button', { type: 'button', class: 'icon-btn', 'aria-label': '뒤로', onclick: () => ctx.back('#/home') }, icon('back')),
-        h('h1', { class: 'view-title' }, '배당금'),
+        h('h1', { class: 'view-title' }, '배당·이자'),
       ),
       unsupported,
       periodNav,
+      kindNav,
       viewNav,
       summaryCard,
       breakdownBox,
-      h('p', { class: 'hint' }, '배당금은 실현손익·매수·매도 합계에 더하지 않습니다.'),
+      footHint,
       notice,
       content,
     ),
@@ -448,26 +544,46 @@ export async function renderDividends(container, route, ctx) {
 
   function showUnsupported() {
     unsupported.hidden = false;
-    for (const el of [periodNav, viewNav, summaryCard, breakdownBox, notice, content]) el.hidden = true;
+    for (const el of [periodNav, kindNav, viewNav, summaryCard, breakdownBox, notice, content]) el.hidden = true;
   }
 
   let summary = null;
   let summaryMissing = false;
 
+  /** 종류를 모르는 옛 서버: 전환을 숨기고 지금처럼 배당금만 보인다. 주소의 kind도 뺀다. */
+  function dropKind() {
+    kindNav.hidden = true;
+    footHint.textContent = '배당금은 실현손익·매수·매도 합계에 더하지 않습니다.';
+    if (!kind) return;
+    kind = '';
+    state.kind = undefined;
+    summaryLabel.textContent = `받은 배당금 · ${label}`;
+    if (ctx.replaceRoute) ctx.replaceRoute(hashOf({}));
+  }
+
   async function loadSummary() {
     try {
-      summary = cleanSummary(await api.dividendSummary({ from: range.from, to: range.to }));
+      summary = cleanSummary(await api.dividendSummary({ from: range.from, to: range.to, kind: kind || undefined }));
     } catch (err) {
       summary = null;
       if (isDividendsUnsupported(err)) {
         summaryMissing = true;
+        dropKind();
         return null;
       }
       return err;
     }
+    if (summary.knowsKind) kindNav.hidden = false;
+    else dropKind();
+    if (summary.knowsKind && !kind) summaryLabel.textContent = `받은 배당금·이자 · ${label}`;
     heroAmount.textContent = formatWon(summary.total_amount);
-    heroCount.textContent = `${groupDigits(summary.count)}건`;
-    breakdownBox.replaceChildren(...[breakdownNode(per, summary, today, hashOf)].filter(Boolean));
+    // 전체일 때는 배당금과 이자를 나눠 함께 적는다(F34).
+    const parts = [`${groupDigits(summary.count)}건`];
+    if (summary.knowsKind && !kind && summary.count > 0) {
+      parts.push(`배당금 ${formatWon(summary.dividend_amount ?? 0)}`, `이자 ${formatWon(summary.interest_amount ?? 0)}`);
+    }
+    heroCount.textContent = parts.join(' · ');
+    breakdownBox.replaceChildren(...[breakdownNode(per, summary, today, hashOf, kind)].filter(Boolean));
     return null;
   }
 
@@ -492,6 +608,9 @@ export async function renderDividends(container, route, ctx) {
     );
     const countText = h('p', { class: 'trades-count' });
     const listHead = h('div', { class: 'trades-list-head' }, countText, orderBtn);
+    const knowsKind = Boolean(summary && summary.knowsKind);
+    const nameWord = kind === 'interest' ? '계좌' : kind === 'dividend' || !knowsKind ? '종목' : '이름';
+    const listWhat = kind === 'interest' ? '이자' : kind === 'dividend' || !knowsKind ? '배당금' : '배당금·이자';
     const filter = instrument
       ? h(
           'div',
@@ -499,14 +618,14 @@ export async function renderDividends(container, route, ctx) {
           h(
             'span',
             { class: 'chip' },
-            h('span', { class: 'chip-text' }, `종목: ${instrument}`),
-            h('a', { class: 'chip-remove', href: hashOf({ instrument: undefined }), 'aria-label': `종목 ${instrument} 거르기 지우기` }, '×'),
+            h('span', { class: 'chip-text' }, `${nameWord}: ${instrument}`),
+            h('a', { class: 'chip-remove', href: hashOf({ instrument: undefined }), 'aria-label': `${nameWord} ${instrument} 거르기 지우기` }, '×'),
           ),
         )
       : null;
     const listCard = h('section', { class: 'card list-card' });
     const pager = dividendPager({
-      query: { ...range, instrument: instrument || undefined, order: order === 'asc' ? 'asc' : undefined },
+      query: { ...range, kind: kind || undefined, instrument: instrument || undefined, order: order === 'asc' ? 'asc' : undefined },
       pageSize: 100,
       groupByDate: true,
       rowOpts: instrument ? { showInstrument: false } : {},
@@ -515,13 +634,13 @@ export async function renderDividends(container, route, ctx) {
           ? h(
               'div',
               { class: 'empty' },
-              h('p', { class: 'empty-title' }, `${per.key ? `${label}에 ` : ''}${instrument} 배당금 기록이 없습니다.`),
-              h('div', { class: 'empty-actions' }, h('a', { class: 'btn', href: hashOf({ instrument: undefined }) }, '모든 종목 보기')),
+              h('p', { class: 'empty-title' }, `${per.key ? `${label}에 ` : ''}${instrument} ${listWhat} 기록이 없습니다.`),
+              h('div', { class: 'empty-actions' }, h('a', { class: 'btn', href: hashOf({ instrument: undefined }) }, `모든 ${nameWord} 보기`)),
             )
-          : emptyNode(per),
+          : emptyNode(per, kind, knowsKind),
       onFirst: (res) => {
         const total = typeof res.total === 'number' ? res.total : null;
-        countText.textContent = total === null ? '' : `배당금 ${groupDigits(total)}건`;
+        countText.textContent = total === null ? '' : `${listWhat} ${groupDigits(total)}건`;
         // 요약 API가 없는 서버면 목록 응답으로 합계를 채운다(거르지 않았을 때만).
         if (!summary && !instrument) {
           heroAmount.textContent = formatWon(num(res.total_amount));
@@ -549,7 +668,7 @@ export async function renderDividends(container, route, ctx) {
     heroCount.textContent = '';
     if (view === 'map') {
       content.replaceChildren(
-        h('p', { class: 'list-status', role: 'alert' }, `배당금을 불러오지 못했습니다. ${summaryError.message}`),
+        h('p', { class: 'list-status', role: 'alert' }, `배당금·이자를 불러오지 못했습니다. ${summaryError.message}`),
         h('button', { type: 'button', class: 'btn', onclick: () => ctx.reload() }, '다시 시도'),
       );
       return;
@@ -569,8 +688,8 @@ export async function renderDividends(container, route, ctx) {
   // 지도
   if (ctx.setRefresher) ctx.setRefresher(null);
   if (!summary || summary.count === 0) {
-    content.replaceChildren(emptyNode(per));
+    content.replaceChildren(emptyNode(per, kind, summary ? summary.knowsKind : false));
     return;
   }
-  content.replaceChildren(...mapNode(summary, per, hashOf));
+  content.replaceChildren(...mapNode(summary, per, hashOf, kind));
 }

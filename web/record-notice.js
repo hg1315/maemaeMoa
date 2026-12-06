@@ -47,7 +47,7 @@ export function maybeShowRecordNotice({ onRecord } = {}) {
       'ul',
       { class: 'record-notice-list' },
       h('li', null, '+ > 거래 직접 입력'),
-      h('li', null, '+ > 배당금 입력'),
+      h('li', null, '+ > 배당금·이자 입력'),
       h('li', null, '+ > 캡처 올리기'),
     ),
     h('p', { class: 'hint' }, '달력에서 날짜를, 종목 화면에서 종목을 고른 채로 누르면 그 값이 미리 채워집니다.'),
