@@ -1,4 +1,6 @@
 // F20 웹 '+' 메뉴의 앱 판 조건 UI 점검(Claude 검증, 준비만 — 총괄 UI 슬롯에서 돈다).
+// 0.20.1(앱 제보 19)부터 '캡처 분류하기' 입구를 뺐다. 이제 모든 사용자 에이전트·앱 판·서버 APK 상태에서 분류하기 항목·새 앱 안내·받기가
+//   없어야 한다(아래 910행 규칙은 이력). 지금 메뉴의 가로 넘침만 그대로 본다.
 // 기준: 계약 F20(main a22e41d) '들어가는 곳'(859행)과 '구현 확정'의 웹 '+' 메뉴 줄(910행), F18 '대상과 앱 버전'·'해석 확정'(앱 판별).
 //   910 "MaemaeMoaApp/ 판이 0.14.0 이상이면 '캡처 분류하기'(→ maemaemoa://classify), 0.11.0 이상 0.14.0 미만이면 같은 자리에
 //        '새 앱(0.14.0 이상)이 필요합니다'와 F18 받기(서버 최신 APK 판이 0.14.0 이상일 때만 받기 단추. 그보다 낮으면 안내만).
@@ -134,6 +136,12 @@ async function openHome() {
   await until(() => cdp.eval(`[...document.querySelectorAll('main')].some(m=>m.getBoundingClientRect().width>0)`), '홈 내용이 나오지 않음');
   await pause(1500);          // F18 조회가 끝날 시간
   await settle();
+  // 한 번만 뜨는 안내 시트(예: F30 '입력은 이제 + 한 곳에서')가 '+'를 가리면 '확인'·'닫기'로 닫는다.
+  for (let i = 0; i < 3; i++) {
+    const closed = await cdp.eval(`(()=>{const d=[...document.querySelectorAll('dialog[open]')].pop();if(!d)return false;const b=[...d.querySelectorAll('button')].find(x=>['확인','닫기'].includes(x.textContent.trim()));if(!b)return false;b.click();return true})()`);
+    if (!closed) break;
+    await settle();
+  }
 }
 
 // ---- 페이지 안 함수(공개 DOM만) ----
@@ -199,26 +207,9 @@ async function scenario(userAgent, width = 390) { await as(userAgent, width); aw
 function expectNone(s, label) {
   assert.equal(s.classify, null, `${label}: '${CLASSIFY}' 항목이 보임`);
   assert(!s.notice, `${label}: '${NOTICE}' 안내가 보임`);
+  assert.equal(s.download, null, `${label}: 메뉴에 받기가 있음`);
   assert(!s.anyClassifyText && !s.anyNoticeText, `${label}: 화면 어딘가에 분류하기·새 앱 안내 글자가 있음`);
 }
-function expectClassify(s, label) {
-  assert(s.classify, `${label}: '${CLASSIFY}' 항목이 없음 ${JSON.stringify(s.items)}`);
-  assert.equal(s.after, 'classify', `${label}: '${UPLOAD}' 바로 다음이 '${CLASSIFY}'가 아님(다음: ${s.afterText})`);
-  assert(s.classify.below, `${label}: '${CLASSIFY}'가 '${UPLOAD}' 아래에 있지 않음`);
-  assert(!s.notice, `${label}: 0.14.0 이상인데 '${NOTICE}'가 보임`);
-  assert.equal(s.download, null, `${label}: 0.14.0 이상인데 메뉴에 받기가 있음`);
-}
-function expectNotice(s, label, withDownload) {
-  assert.equal(s.classify, null, `${label}: 0.14.0 미만인데 '${CLASSIFY}' 항목이 보임`);
-  assert(s.notice, `${label}: '${NOTICE}' 안내가 없음 ${JSON.stringify(s.items)}`);
-  assert.equal(s.after, 'notice', `${label}: '${UPLOAD}' 바로 다음 자리에 안내가 없음(다음: ${s.afterText})`);
-  assert(s.noticeBelow, `${label}: 안내가 '${UPLOAD}' 아래에 있지 않음`);
-  if (withDownload) {
-    assert(s.download, `${label}: 서버 최신 APK(${current?.version_name})가 0.14.0 이상인데 받기가 없음`);
-    assert.equal(s.download.href, `${BASE}/api/app/android/apk`, `${label}: 받기가 같은 출처 /api/app/android/apk가 아님`);
-  } else assert.equal(s.download, null, `${label}: 서버 최신 APK가 없거나 0.14.0 미만(${current?.version_name ?? '없음'})인데 받기가 있음`);
-}
-
 try {
   assert(!(await portOpen()), `포트 ${PORT}가 이미 쓰이고 있습니다.`);
   release('0.14.0', 5);
@@ -284,84 +275,39 @@ try {
     await check(`판 형식이 깨진 앱 토큰(${v}): 분류하기·새 앱 안내 없음(910행)`, async () => { expectNone(await scenario(UA.app(v)), `앱 ${v}`); });
   }
 
-  // ---- 0.14.0 이상: 캡처 분류하기 ----
-  for (const v of ['0.14.0', '0.14.1', '0.14.10', '0.15.0', '1.0.0']) {
-    await check(`앱 ${v}: '${UPLOAD}' 바로 아래 '${CLASSIFY}', 새 앱 안내·받기 없음`, async () => {
+  // ---- 0.20.1(앱 제보 19): 캡처 분류하기 입구를 뺐다. 어느 앱 판·서버 APK 상태에서도 항목·안내·받기가 없다 ----
+  const apps = ['0.11.0', '0.12.1', '0.13.0', '0.13.9', '0.14.0', '0.14.1', '0.14.10', '0.15.0', '0.20.0', '0.20.1', '1.0.0'];
+  for (const v of apps) {
+    await check(`앱 ${v}, 서버 최신 0.14.0: '${CLASSIFY}'·'${NOTICE}'·받기 없음(제보 19)`, async () => {
       const s = await scenario(UA.app(v));
-      report.notes.push(`앱 ${v} 메뉴: ${JSON.stringify(s.items)} / 분류하기 ${JSON.stringify(s.classify)}`);
-      expectClassify(s, `앱 ${v}`);
+      report.notes.push(`앱 ${v} 메뉴: ${JSON.stringify(s.items)}`);
+      expectNone(s, `앱 ${v}`);
     });
   }
-  await check(`MaemaeMoaApp/ 토큰만(MaemaeMoaAndroid/1 없음) 0.14.0도 앱: '${CLASSIFY}'`, async () => { expectClassify(await scenario(UA.tokenOnly('0.14.0')), '토큰만 0.14.0'); });
-  await check(`앱 0.14.0: '${CLASSIFY}'를 누르면 ${CLASSIFY_URL}로 이동을 요청하고 서버에는 새 경로 요청이 없음, 화면은 그대로`, async () => {
-    const s = await scenario(UA.app('0.14.0'));
-    assert(s.classify, `'${CLASSIFY}' 없음`);
-    if (s.classify.tag === 'a') assert.equal(s.classify.href, CLASSIFY_URL, `링크 주소가 ${CLASSIFY_URL}가 아님: ${s.classify.href}`);
+  await check(`MaemaeMoaApp/ 토큰만(MaemaeMoaAndroid/1 없음) 0.14.0: 분류하기·새 앱 안내 없음`, async () => { expectNone(await scenario(UA.tokenOnly('0.14.0')), '토큰만 0.14.0'); });
+  for (const [server, setup] of [['0.15.0', () => release('0.15.0', 6)], ['0.13.0', () => release('0.13.0', 4)], ['없음', () => withdraw()]]) {
+    await check(`서버 최신 APK ${server}: 앱 0.13.0·0.14.0 모두 분류하기·새 앱 안내·받기 없음`, async () => {
+      setup();
+      expectNone(await scenario(UA.app('0.13.0')), `앱 0.13.0·서버 ${server}`);
+      expectNone(await scenario(UA.app('0.14.0')), `앱 0.14.0·서버 ${server}`);
+    });
+  }
+  await check(`앱 0.14.0: 메뉴를 열어도 ${CLASSIFY_URL}로 이동하거나 분류 경로를 서버에 요청하지 않음`, async () => {
     const navMark = report.navigations.length, launchMark = report.expected_launch.length, pathMark = serverPaths.length;
-    const before = await cdp.eval('location.href');
-    await cdp.eval(`(()=>{const e=[...document.querySelectorAll('a,button,[role=menuitem],[role=button],[role=link]')].find(x=>(x.textContent||'').replace(/\\s+/g,' ').trim().startsWith(${JSON.stringify(CLASSIFY)})&&x.getBoundingClientRect().width>0);e.click();return true})()`);
-    await pause(1500);
-    const navs = report.navigations.slice(navMark).map((n) => n.url);
-    const launched = report.expected_launch.slice(launchMark);
-    report.notes.push(`분류하기 누른 뒤 내비게이션: ${JSON.stringify(navs)} / 실행 기록: ${launched.length}건`);
-    assert(navs.includes(CLASSIFY_URL) || launched.length > 0 || (s.classify.tag === 'a' && s.classify.href === CLASSIFY_URL),
-      `${CLASSIFY_URL}로 이동을 요청한 흔적이 없음`);
-    const bad = serverPaths.slice(pathMark).filter((p) => /classify|분류/i.test(decodeURIComponent(p)));
-    assert.deepEqual(bad, [], '분류하기로 서버에 새 경로를 요청함');
-    assert.equal(await cdp.eval('location.origin'), BASE, '분류하기를 누른 뒤 웹 화면이 다른 곳으로 바뀜');
-    assert.equal(await cdp.eval('location.href'), before, '분류하기를 누른 뒤 웹 주소가 바뀜');
+    expectNone(await scenario(UA.app('0.14.0')), '앱 0.14.0');
+    await pause(500);
+    assert(!report.navigations.slice(navMark).some((n) => n.url.startsWith(CLASSIFY_URL)), `${CLASSIFY_URL}로 이동을 요청함`);
+    assert.equal(report.expected_launch.length, launchMark, `${CLASSIFY_URL} 실행 기록이 있음`);
+    assert.deepEqual(serverPaths.slice(pathMark).filter((p) => /classify|분류/i.test(decodeURIComponent(p))), [], '분류 경로를 서버에 요청함');
   });
 
-  // ---- 0.11.0 이상 0.14.0 미만: 새 앱 안내 + 받기(서버 최신 APK 판이 0.14.0 이상일 때만, '나중에'와 무관) ----
-  for (const v of ['0.11.0', '0.12.1', '0.13.0', '0.13.9']) {
-    await check(`앱 ${v}, 서버 최신 0.14.0: '${UPLOAD}' 바로 아래 '${NOTICE}' + 받기(같은 출처 APK), 분류하기 없음`, async () => {
-      const s = await scenario(UA.app(v));
-      report.notes.push(`앱 ${v} 메뉴: ${JSON.stringify(s.items)} / 받기 ${JSON.stringify(s.download)}`);
-      expectNotice(s, `앱 ${v}`, true);
-    });
-  }
-  await check('받기 링크가 주는 바이트가 서버 최신 APK(latest.json의 크기·SHA-256)와 같음', async () => {
-    const s = await scenario(UA.app('0.13.0'));
-    expectNotice(s, '앱 0.13.0', true);
-    const got = await cdp.eval(`fetch(${JSON.stringify(s.download.href)}).then(async r=>{const b=new Uint8Array(await r.arrayBuffer());const h=await crypto.subtle.digest('SHA-256',b);return {status:r.status,size:b.length,sha:[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join('')}})`);
-    assert.deepEqual(got, { status: 200, size: current.size, sha: current.sha256 }, '받기 바이트가 최신 APK와 다름');
-  });
-  await check("앱 0.13.0: 홈 띠에서 '나중에'를 눌러도 메뉴의 받기는 남음(910행: '나중에'와 무관)", async () => {
-    await as(UA.app('0.13.0')); await openHome();
-    const closed = await cdp.eval(`(()=>{const b=[...document.querySelectorAll('a,button')].find(x=>x.textContent.trim()==='나중에'&&x.getBoundingClientRect().width>0);if(!b)return false;b.click();return true})()`);
-    report.notes.push(`나중에 누름: ${closed}`);
-    assert(closed, "F18 띠의 '나중에'가 없음(판정 전제)");
-    await settle();
-    expectNotice(await openMenu(), '나중에 뒤', true);
-  });
-  await check('앱 0.13.0, 서버 최신 0.15.0(0.14.0 이상): 새 앱 안내 + 받기', async () => {
-    release('0.15.0', 6);
-    expectNotice(await scenario(UA.app('0.13.0')), '앱 0.13.0·서버 0.15.0', true);
-  });
-  for (const v of ['0.11.0', '0.12.1']) {
-    await check(`앱 ${v}, 서버 최신 0.13.0(앱보다 높지만 0.14.0 미만): 새 앱 안내만, 받기 없음(910행: 받아도 분류하기를 쓸 수 없음)`, async () => {
-      release('0.13.0', 4);
-      expectNotice(await scenario(UA.app(v)), `앱 ${v}·서버 0.13.0`, false);
-    });
-  }
-  await check('앱 0.13.0, 서버 최신 0.13.0(같은 판): 새 앱 안내, 받기 없음', async () => {
-    expectNotice(await scenario(UA.app('0.13.0')), '앱 0.13.0·서버 0.13.0', false);
-  });
-  await check('앱 0.13.0, 서버에 APK 없음(latest.json 없음): 새 앱 안내, 받기 없음', async () => {
-    withdraw();
-    expectNotice(await scenario(UA.app('0.13.0')), '앱 0.13.0·서버 없음', false);
-  });
-  await check('앱 0.14.0, 서버에 APK 없음: 분류하기는 그대로(서버 상태와 무관)', async () => {
-    expectClassify(await scenario(UA.app('0.14.0')), '앱 0.14.0·서버 없음');
-  });
-
-  // ---- 폭 ----
+  // ---- 폭: 지금 메뉴('캡처 올리기' 등)가 좁은 화면에서도 가로로 넘치지 않음 ----
   release('0.14.0', 5);
   for (const w of [390, 360]) {
-    await check(`${w}px: 앱 0.13.0 안내+받기, 앱 0.14.0 분류하기 메뉴에서 가로 넘침 없음`, async () => {
-      const a = await scenario(UA.app('0.13.0'), w); expectNotice(a, `${w}px 앱 0.13.0`, true);
+    await check(`${w}px: 앱 0.13.0·0.14.0 '+' 메뉴에서 가로 넘침 없음, 분류하기·안내 없음`, async () => {
+      const a = await scenario(UA.app('0.13.0'), w); expectNone(a, `${w}px 앱 0.13.0`);
       assert(a.overflowX <= 0, `${w}px 앱 0.13.0 메뉴 가로 넘침 ${a.overflowX}`); await snap(`menu-0.13.0-${w}`);
-      const b = await scenario(UA.app('0.14.0'), w); expectClassify(b, `${w}px 앱 0.14.0`);
+      const b = await scenario(UA.app('0.14.0'), w); expectNone(b, `${w}px 앱 0.14.0`);
       assert(b.overflowX <= 0, `${w}px 앱 0.14.0 메뉴 가로 넘침 ${b.overflowX}`); await snap(`menu-0.14.0-${w}`);
     });
   }
