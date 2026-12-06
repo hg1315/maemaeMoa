@@ -6033,10 +6033,27 @@ a.chip-remove {
 
 /* ================= 배당금(F24) ================= */
 
-/* 배당금은 손익이 아니므로 빨강·파랑 대신 무채색 표시 */
+/* 배당금 동그라미는 하늘색(제보 26). 이자(.int-avatar)는 아래에서 따로 덮는다 */
+:root {
+  --div-soft: #e0f2fe;
+  --div-ink: #0369a1;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --div-soft: #0c3a52;
+    --div-ink: #bae6fd;
+  }
+}
+
+:root[data-theme="dark"] {
+  --div-soft: #0c3a52;
+  --div-ink: #bae6fd;
+}
+
 .div-avatar {
-  background: var(--fill);
-  color: var(--text-2);
+  background: var(--div-soft);
+  color: var(--div-ink);
 }
 
 .dividend-summary .summary-hero {
