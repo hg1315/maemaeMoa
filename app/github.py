@@ -87,6 +87,8 @@ LABEL_KINDS = {label: kind for kind, label in KIND_LABELS.items()}
 DESIRED: dict[str, tuple[str, str | None]] = {
     "open": ("open", None),
     "in_progress": ("open", None),
+    # F38 확인 필요: 사용자 답을 기다리는 동안 GitHub에서는 열린 채로 둔다(라벨은 바꾸지 않는다).
+    "question": ("open", None),
     "done": ("closed", "completed"),
     "wontfix": ("closed", "not_planned"),
 }

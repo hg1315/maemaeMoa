@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from .runtime import Runtime
 
 KINDS = ("bug", "request")
-STATUSES = ("open", "in_progress", "done", "wontfix")
+STATUSES = ("open", "in_progress", "question", "done", "wontfix")
 CLOSED = frozenset({"done", "wontfix"})
 STATUS_FILTERS = (*STATUSES, "active")
 CONTEXT_KEYS = ("route", "viewport", "user_agent", "theme")

@@ -185,6 +185,21 @@ class IssueToolWriteTests(IssueToolCase):
         self.assertEqual((meta["status"], meta["fixed_in"]), ("done", "0.7.1"))
         self.assertIn("추가했습니다", text)
 
+    def test_ask_sets_question_with_note(self):
+        """F38: ask N --note는 확인 필요로 바꾸고 물어볼 말을 처리 내용에 남긴다."""
+        issue_id = str(self.fourth["id"])
+        self.tool("ask", issue_id, "--note", "입력한 날짜가 맞는지 확인해 주세요")
+        asked = self.api_issue(issue_id)
+        self.assertEqual((asked["status"], asked["resolution"], asked["closed_at"]),
+                         ("question", "입력한 날짜가 맞는지 확인해 주세요", None))
+        self.assertEqual(self.issues()["counts"]["question"], 1)
+        self.assertIn("확인 필요", self.tool("list", "--status", "question").stdout)
+        self.assertIn("확인 필요", self.tool("show", issue_id).stdout)
+        for args in (("ask", issue_id, "--note", "  "), ("ask", issue_id), ("ask", "999", "--note", "확인")):
+            with self.subTest(args):
+                self.assertNotEqual(self.tool(*args, check=False).returncode, 0)
+        self.assertEqual(self.api_issue(issue_id)["resolution"], "입력한 날짜가 맞는지 확인해 주세요")
+
 
 if __name__ == "__main__":
     import unittest

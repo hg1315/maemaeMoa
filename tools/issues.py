@@ -9,13 +9,15 @@
     python tools/issues.py --data <데이터 폴더> start 12
     python tools/issues.py --data <데이터 폴더> close 12 --fixed-in 1a2b3c4 [--note "달력 다음 달 버튼 고침"]
     python tools/issues.py --data <데이터 폴더> reopen 12
+    python tools/issues.py --data <데이터 폴더> ask 12 --note "입력한 날짜가 맞는지 확인해 주세요"
 
 데이터 폴더:
 - list·show: --data → MOA_DATA_DIR → 저장소의 data/. DB를 읽기 전용으로 연다.
-- sync·start·close·reopen: 명시한 --data 또는 비어 있지 않은 MOA_DATA_DIR가 있어야 한다. 없으면 실제 자료를
+- sync·start·close·reopen·ask: 명시한 --data 또는 비어 있지 않은 MOA_DATA_DIR가 있어야 한다. 없으면 실제 자료를
   추측해 고르지 않고 종료 코드 2로 거절한다.
-- start·close·reopen은 짧은 트랜잭션으로 고친다(busy timeout 15초). 서버가 켜져 있어도 된다.
+- start·close·reopen·ask는 짧은 트랜잭션으로 고친다(busy timeout 15초). 서버가 켜져 있어도 된다.
 - close에서 --note를 빼면 기존 처리 내용을 그대로 둔다. --note ""처럼 빈 문자열을 명시하면 처리 내용을 비운다.
+- ask(계약 F38)는 상태를 question(확인 필요)으로 바꾸고 --note를 처리 내용으로 남긴다. 사용자가 앱에서 답하면 다시 열림이 된다.
 
 sync:
 - 이슈 하나에 0012-bug.md 하나를 만들거나 고친다. 기본 출력은 저장소의 Git 밖 .team/issues/다.
@@ -47,9 +49,9 @@ DEFAULT_OUT = REPO / ".team" / "issues"
 # 저장소 안에서 sync 출력을 허용하는 맨 위 폴더(둘 다 .gitignore에 있다).
 REPO_OUT_ROOTS = (".team", "issues")
 DATABASE_NAME = "moa.sqlite3"
-STATUSES = ("open", "in_progress", "done", "wontfix")
+STATUSES = ("open", "in_progress", "question", "done", "wontfix")
 KINDS = ("bug", "request")
-STATUS_LABELS = {"open": "열림", "in_progress": "처리 중", "done": "처리됨", "wontfix": "안 함"}
+STATUS_LABELS = {"open": "열림", "in_progress": "처리 중", "question": "확인 필요", "done": "처리됨", "wontfix": "안 함"}
 KIND_LABELS = {"bug": "버그", "request": "요청"}
 CONTEXT_LABELS = {"route": "화면 주소", "viewport": "화면 크기", "user_agent": "브라우저", "theme": "테마"}
 FIXED_IN_MAX, RESOLUTION_MAX = 40, 2000
@@ -284,7 +286,11 @@ def _set_status(args: argparse.Namespace, status: str, **extra: object) -> None:
                 closed_at = None
             columns = {"status": status, "closed_at": closed_at, "updated_at": now, **extra}
             assignments = ", ".join(f"{column} = ?" for column in columns)
-            connection.execute(f"UPDATE issues SET {assignments} WHERE id = ?", [*columns.values(), args.id])
+            try:
+                connection.execute(f"UPDATE issues SET {assignments} WHERE id = ?", [*columns.values(), args.id])
+            except sqlite3.IntegrityError:
+                # 5판 전 DB는 question을 받지 않는다(서버를 새 버전으로 한 번 켜면 판이 오른다).
+                raise Failure("이 DB는 아직 이 상태를 받지 못합니다. 새 버전 서버를 한 번 실행한 뒤 다시 해 주세요.") from None
             connection.execute("COMMIT")
         except BaseException:
             if connection.in_transaction:
@@ -312,6 +318,15 @@ def command_close(args: argparse.Namespace) -> None:
             raise Failure(f"--note는 {RESOLUTION_MAX}자까지입니다.")
         extra["resolution"] = args.note
     _set_status(args, "done", **extra)
+
+
+def command_ask(args: argparse.Namespace) -> None:
+    note = args.note.strip()
+    if not note:
+        raise Failure("--note에 사용자에게 물어볼 내용을 적어 주세요.")
+    if len(note) > RESOLUTION_MAX:
+        raise Failure(f"--note는 {RESOLUTION_MAX}자까지입니다.")
+    _set_status(args, "question", resolution=note)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -348,6 +363,11 @@ def build_parser() -> argparse.ArgumentParser:
     close.add_argument("--fixed-in", required=True, help="고친 커밋 해시나 버전(40자 이하)")
     close.add_argument("--note", default=None, help="처리 내용(2000자 이하). 빼면 기존 처리 내용을 유지, 빈 문자열이면 비움")
     close.set_defaults(handler=command_close)
+
+    ask = commands.add_parser("ask", parents=[common], help="사용자에게 되묻기(확인 필요)")
+    ask.add_argument("id", type=int)
+    ask.add_argument("--note", required=True, help="사용자에게 물어볼 내용(2000자 이하). 처리 내용에 남는다")
+    ask.set_defaults(handler=command_ask)
     return parser
 
 

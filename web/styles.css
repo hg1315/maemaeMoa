@@ -6353,6 +6353,48 @@ a.chip-remove {
   color: var(--accent);
 }
 
+/* 확인 필요(F38): 사용자의 답을 기다린다. 눈에 띄게 진한 바탕. */
+.answer-status.is-question {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.badge-ask {
+  background: var(--warn);
+  color: var(--surface);
+}
+
+.issue-row.is-asking .issue-said {
+  color: var(--warn);
+  font-weight: 700;
+}
+
+.issue-ask-note {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0 0 var(--s3);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-weight: 700;
+}
+
+.issue-ask-icon {
+  display: inline-flex;
+  flex: none;
+}
+
+.issue-reply {
+  gap: var(--s3);
+  border: 2px solid var(--warn);
+}
+
+.issue-reply > * {
+  margin: 0;
+}
+
 .answer-body {
   display: grid;
   gap: var(--s3);

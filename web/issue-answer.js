@@ -20,6 +20,7 @@ const PREVIEW_MAX = 40;
 const STATUS_LINE = {
   done: { icon: 'checkCircle', cls: 'is-done', text: '반영했어요' },
   in_progress: { icon: 'refresh', cls: 'is-progress', text: '고치고 있어요' },
+  question: { icon: 'report', cls: 'is-question', text: '확인이 필요해요. 아래에 답을 남겨 주세요' },
   open: { icon: 'eye', cls: 'is-open', text: '확인하기 전이에요' },
   wontfix: { icon: 'close', cls: 'is-wontfix', text: '이번에는 반영하지 않기로 했어요' },
 };

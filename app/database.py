@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS issues (
     kind TEXT NOT NULL CHECK (kind IN ('bug', 'request')),
     title TEXT NOT NULL,
     body TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'done', 'wontfix')),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'question', 'done', 'wontfix')),
     resolution TEXT NOT NULL DEFAULT '',
     fixed_in TEXT,
     context TEXT NOT NULL DEFAULT '{}',
@@ -191,7 +191,7 @@ CREATE TABLE IF NOT EXISTS github_links (
 );
 """
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DATABASE_NAME = "moa.sqlite3"
 
 

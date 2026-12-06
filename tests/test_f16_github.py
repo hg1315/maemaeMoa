@@ -821,7 +821,8 @@ class PreviewTests(F16Case):
 
     def test_desired_state_follows_local_status(self):
         issue = self.new_issue(title="상태 대응")
-        for status, expected in (("in_progress", ("open", None)), ("done", ("closed", "completed")),
+        for status, expected in (("in_progress", ("open", None)), ("question", ("open", None)),
+                                 ("done", ("closed", "completed")),
                                  ("wontfix", ("closed", "not_planned")), ("open", ("open", None))):
             with self.subTest(status):
                 self.patch_issue_ok(issue["id"], {"status": status})
@@ -959,6 +960,22 @@ class SyncRefreshTests(F16Case):
         self.patch_issue_ok(issue["id"], {"status": "open"})
         self.assertEqual(self.sync(issue["id"]).status_code, OK)
         self.assertEqual(self.github.remote(number)["state"], "open")
+
+    def test_question_maps_to_open(self):
+        """F38: 확인 필요(question)는 GitHub에서 열린 채로 둔다."""
+        issue = self.new_issue(title="되묻기 대응")
+        _, state = self.publish_ok(issue["id"], "제목", "요약")
+        number = state["number"]
+        self.patch_issue_ok(issue["id"], {"status": "question"})
+        self.assertFalse(self.status(issue["id"])["needs_sync"], "열림과 같은 GitHub 상태라 반영할 것이 없다")
+        self.patch_issue_ok(issue["id"], {"status": "done"})
+        self.assertEqual(self.sync(issue["id"]).status_code, OK)
+        self.assertEqual(self.github.remote(number)["state"], "closed")
+        self.patch_issue_ok(issue["id"], {"status": "question"})
+        self.assertTrue(self.status(issue["id"])["needs_sync"])
+        self.assertEqual(self.sync(issue["id"]).status_code, OK)
+        self.assertEqual(self.github.remote(number)["state"], "open")
+        self.assertFalse(self.status(issue["id"])["needs_sync"])
 
     def test_refresh_reads_remote_without_touching_local(self):
         issue = self.new_issue(title="원격 확인")

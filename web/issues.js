@@ -14,8 +14,8 @@ import { githubCard } from './issues-github.js';
 import { answerCard, answerPreview } from './issue-answer.js';
 
 export const ISSUE_KIND_LABEL = { bug: '버그', request: '요청' };
-export const ISSUE_STATUS_LABEL = { open: '열림', in_progress: '처리 중', done: '처리됨', wontfix: '안 하기로 함' };
-const STATUS_BADGE = { open: 'badge', in_progress: 'badge badge-info', done: 'badge badge-ok', wontfix: 'badge' };
+export const ISSUE_STATUS_LABEL = { open: '열림', in_progress: '처리 중', question: '확인 필요', done: '처리됨', wontfix: '안 하기로 함' };
+const STATUS_BADGE = { open: 'badge', in_progress: 'badge badge-info', question: 'badge badge-ask', done: 'badge badge-ok', wontfix: 'badge' };
 
 const TITLE_MAX = 120;
 const BODY_MAX = 5000;
@@ -589,11 +589,19 @@ function issueRow(issue) {
   const sub = [`#${issue.id}`, ISSUE_KIND_LABEL[issue.kind] || '', dateOf(issue.created_at)].filter(Boolean).join(' · ');
   const shots = Array.isArray(issue.attachments) && issue.attachments.length ? ` · 스크린샷 ${issue.attachments.length}장` : '';
   // 상태를 쉬운 말로(F36): 처리된 제보는 답변 첫 줄, 처리 중은 "고치고 있어요". 열림은 번호·종류·날짜만.
+  // 확인 필요(F38)는 되물은 말 첫 줄을 보여 준다.
   const closed = issue.status === 'done' || issue.status === 'wontfix';
-  const said = closed ? answerPreview(issue.resolution) : issue.status === 'in_progress' ? '고치고 있어요' : '';
+  const asking = issue.status === 'question';
+  const said = closed
+    ? answerPreview(issue.resolution)
+    : asking
+      ? answerPreview(issue.resolution) || '확인이 필요해요'
+      : issue.status === 'in_progress'
+        ? '고치고 있어요'
+        : '';
   return h(
     'a',
-    { class: 'row-link issue-row', href: issueHash(issue.id) },
+    { class: `row-link issue-row${asking ? ' is-asking' : ''}`, href: issueHash(issue.id) },
     h(
       'span',
       { class: 'row-main' },
@@ -648,10 +656,14 @@ export async function renderIssues(container, route, ctx) {
   let total = 0;
   try {
     if (tab === 'open') {
-      const res = await api.listIssues({ status: 'active', limit: LIST_LIMIT });
-      items = validIssues(res.items);
+      // active(open+in_progress)에는 확인 필요(F38)가 없다. 따로 읽어 맨 위에 둔다(답을 기다리는 제보).
+      const [res, asked] = await Promise.all([
+        api.listIssues({ status: 'active', limit: LIST_LIMIT }),
+        api.listIssues({ status: 'question', limit: LIST_LIMIT }),
+      ]);
+      items = [...validIssues(asked.items), ...validIssues(res.items)];
       counts = res.counts;
-      total = typeof res.total === 'number' ? res.total : items.length;
+      total = (typeof res.total === 'number' ? res.total : 0) + (typeof asked.total === 'number' ? asked.total : 0);
     } else {
       // 계약에 '처리됨 전체'(done+wontfix) 필터가 없어 둘을 따로 읽어 합친다(최신순 = id 큰 순).
       const [done, wont] = await Promise.all([
@@ -670,7 +682,7 @@ export async function renderIssues(container, route, ctx) {
   if (!status.isConnected) return;
   status.textContent = '';
   const n = (key) => (counts && Number.isInteger(counts[key]) ? counts[key] : null);
-  const openCount = n('open') !== null && n('in_progress') !== null ? n('open') + n('in_progress') : null;
+  const openCount = n('open') !== null && n('in_progress') !== null ? n('open') + n('in_progress') + (n('question') || 0) : null;
   const closedCount = n('done') !== null && n('wontfix') !== null ? n('done') + n('wontfix') : null;
   if (openCount !== null) openLink.append(h('span', { class: 'chip-count seg-count' }, String(openCount)));
   if (closedCount !== null) closedLink.append(h('span', { class: 'chip-count seg-count' }, String(closedCount)));
@@ -690,7 +702,19 @@ export async function renderIssues(container, route, ctx) {
     return;
   }
   // replaceChildren에 null을 넘기면 "null" 글자가 들어가므로 있는 것만 넘긴다.
-  const nodes = [h('div', { class: 'card list-card' }, h('div', { class: 'row-list' }, items.map(issueRow)))];
+  const nodes = [];
+  const asking = items.filter((item) => item.status === 'question').length;
+  if (tab === 'open' && asking) {
+    nodes.push(
+      h(
+        'p',
+        { class: 'issue-ask-note', role: 'note' },
+        h('span', { class: 'issue-ask-icon', 'aria-hidden': 'true' }, icon('report', { size: 18 })),
+        `확인이 필요한 제보가 ${asking}건 있어요. 열어서 답을 남겨 주세요.`,
+      ),
+    );
+  }
+  nodes.push(h('div', { class: 'card list-card' }, h('div', { class: 'row-list' }, items.map(issueRow))));
   if (total > items.length) nodes.push(h('p', { class: 'hint' }, `최근 ${items.length}건만 보입니다.`));
   body.replaceChildren(...nodes);
 }
@@ -783,6 +807,7 @@ async function renderIssueDetail(container, rawId, ctx) {
 
     // 답변(F36): 상태 한 줄과 쉬운 글. 고친 버전은 상태 줄에 붙인다.
     const result = answerCard(issue);
+    const reply = issue.status === 'question' ? replyCard() : null;
 
     // 함께 보낸 정보는 기술 정보라 접어 둔다(F36).
     const ctxRows = contextRows(issue.context);
@@ -797,9 +822,78 @@ async function renderIssueDetail(container, rawId, ctx) {
       ctxRows.length ? null : h('p', { class: 'hint' }, '화면 정보는 보내지 않았습니다.'),
     );
 
-    // 순서(F36): 제보 내용 → 답변 → 스크린샷 → GitHub → 함께 보낸 정보.
-    body.replaceChildren(main, result, shotsCard(), gh.el, sent);
+    // 순서(F36): 제보 내용 → 답변 → (확인 필요면 답하기, F38) → 스크린샷 → GitHub → 함께 보낸 정보.
+    body.replaceChildren(...[main, result, reply, shotsCard(), gh.el, sent].filter(Boolean));
     painted = true;
+  }
+
+  // 답하기(F38): 쓰던 글은 다시 그려도 남긴다.
+  let draft = '';
+  const replyMsg = h('p', { class: 'form-msg', role: 'status' });
+
+  function replyCard() {
+    const input = h('textarea', { class: 'input issue-reply-input', id: uid('r'), rows: 4, maxlength: BODY_MAX, disabled: busy, value: draft });
+    input.addEventListener('input', () => {
+      draft = input.value;
+      if (replyMsg.classList.contains('is-error')) say(replyMsg, '');
+    });
+    const sendBtn = h('button', { type: 'submit', class: 'btn btn-primary', disabled: busy }, '답 보내기');
+    const form = h(
+      'form',
+      { class: 'card detail-panel issue-reply', 'aria-label': '답하기', novalidate: true },
+      h('h2', { class: 'section-title' }, h('label', { for: input.id }, '답하기')),
+      h('p', { class: 'hint' }, '보내면 제보 내용 아래에 답이 붙고, 다시 확인해 드려요.'),
+      input,
+      h('div', { class: 'detail-actions' }, sendBtn),
+      replyMsg,
+    );
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      sendReply();
+    });
+    return form;
+  }
+
+  function today() {
+    const d = new Date();
+    const pad = (v) => String(v).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  async function sendReply() {
+    if (busy) return;
+    const text = draft.trim();
+    if (!text) {
+      say(replyMsg, '답을 적어 주세요.', true);
+      return;
+    }
+    if (isOffline()) {
+      say(replyMsg, OFFLINE_MSG, true);
+      return;
+    }
+    const next = `${issue.body || ''}\n\n— 답변 (${today()})\n${text}`;
+    // 서버는 글자(코드 포인트) 수로 센다.
+    const over = Array.from(next).length - BODY_MAX;
+    if (over > 0) {
+      say(replyMsg, `내용은 답까지 합쳐 ${BODY_MAX}자까지 보낼 수 있어요. ${over}자 줄여 주세요.`, true);
+      return;
+    }
+    busy = true;
+    say(replyMsg, '보내는 중…');
+    paint();
+    try {
+      issue = await api.patchIssue(issue.id, { body: next, status: 'open' });
+      draft = '';
+      busy = false;
+      paint();
+      gh.setIssue(issue);
+      say(replyMsg, '');
+      say(actionMsg, '답을 보냈어요. 확인한 뒤 다시 알려 드릴게요.');
+    } catch (err) {
+      busy = false;
+      paint();
+      say(replyMsg, err.status === 0 ? '연결이 끊겨 보내지 못했습니다. 다시 보내 주세요.' : err.message, true);
+    }
   }
 
   function dateTime(label, iso) {

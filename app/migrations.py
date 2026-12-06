@@ -28,6 +28,52 @@ def upgrade(connection: sqlite3.Connection, version: int) -> None:
         _multi_admin(connection)
     if version < 4:
         _space_uuid(connection)
+    if version < 5:
+        _issue_question(connection)
+
+
+_ISSUES_V5 = """CREATE TABLE issues_v5 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('bug', 'request')),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'question', 'done', 'wontfix')),
+    resolution TEXT NOT NULL DEFAULT '',
+    fixed_in TEXT,
+    context TEXT NOT NULL DEFAULT '{}',
+    app_version TEXT,
+    app_commit TEXT,
+    asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    closed_at TEXT
+)"""
+_ISSUE_COLUMNS = (
+    "id, kind, title, body, status, resolution, fixed_in, context, app_version, app_commit, asset_id, "
+    "created_at, updated_at, closed_at"
+)
+
+
+def _issue_question(connection: sqlite3.Connection) -> None:
+    """5판(계약 F38): 제보 상태에 question(확인 필요)을 더한다. CHECK 제약은 ALTER로 못 바꾸므로 3판과 같은 순서
+    (새 표 → 복사 → 옛 표 지우기 → 이름 바꾸기)로 다시 만든다. 외래키가 꺼져 있어 첨부·GitHub 대응 행은 그대로 남고
+    이름을 바꾼 뒤 새 표를 가리킨다. id를 그대로 옮기고, AUTOINCREMENT 순번(지운 번호를 다시 쓰지 않음)도 되살린다.
+    이미 question을 받는 표(새 DB)는 건드리지 않는다."""
+    if "'question'" in _table_sql(connection, "issues"):
+        return
+    sequence = connection.execute("SELECT seq FROM sqlite_sequence WHERE name = 'issues'").fetchone()
+    connection.execute(_ISSUES_V5)
+    connection.execute(f"INSERT INTO issues_v5 ({_ISSUE_COLUMNS}) SELECT {_ISSUE_COLUMNS} FROM issues ORDER BY id")
+    connection.execute("DROP TABLE issues")
+    connection.execute("ALTER TABLE issues_v5 RENAME TO issues")
+    connection.execute("CREATE INDEX IF NOT EXISTS issues_by_status ON issues (status, id)")
+    connection.execute("CREATE INDEX IF NOT EXISTS issues_by_asset ON issues (asset_id)")
+    if sequence is not None:
+        connection.execute(
+            "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'issues'", (sequence[0],)
+        )
+        if connection.execute("SELECT changes()").fetchone()[0] == 0:
+            connection.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('issues', ?)", (sequence[0],))
 
 
 def _space_uuid(connection: sqlite3.Connection) -> None:

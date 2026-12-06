@@ -17,7 +17,7 @@ const INTEGRATION_FRESH_MS = 60000;
 
 const KIND_TEXT = { bug: '버그', request: '요청' };
 const LABEL_TEXT = { bug: 'bug', request: 'enhancement' };
-const LOCAL_STATUS_TEXT = { open: '열림', in_progress: '처리 중', done: '처리됨', wontfix: '안 하기로 함' };
+const LOCAL_STATUS_TEXT = { open: '열림', in_progress: '처리 중', question: '확인 필요', done: '처리됨', wontfix: '안 하기로 함' };
 
 // 연동을 쓸 수 없는 이유(GET /api/integrations/github의 reason). 값·경로·계정은 보이지 않는다.
 const REASON_TEXT = {

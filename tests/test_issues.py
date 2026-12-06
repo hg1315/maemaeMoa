@@ -28,7 +28,7 @@ ISSUE_KEYS = {
     "asset_id", "attachments", "created_at", "updated_at", "closed_at",
 }
 ATTACHMENT_KEYS = {"id", "url", "width", "height"}
-STATUSES = ("open", "in_progress", "done", "wontfix")
+STATUSES = ("open", "in_progress", "question", "done", "wontfix")
 COUNT_KEYS = set(STATUSES)
 ATTACHMENT_COUNT_STATUSES = (413, 422)   # A71: 이슈당 3장을 넘는 첨부
 SQLITE_MAGIC = b"SQLite format 3\x00"
@@ -425,7 +425,7 @@ class IssueListTests(IssueCase):
         body = self.issues()
         self.assertEqual(self.ids(body), [5, 4, 3, 2, 1])
         self.assertEqual(body["total"], 5)
-        self.assertEqual(body["counts"], {"open": 2, "in_progress": 1, "done": 1, "wontfix": 1})
+        self.assertEqual(body["counts"], {"open": 2, "in_progress": 1, "question": 0, "done": 1, "wontfix": 1})
 
     def test_filters_and_counts_ignore_filters(self):
         for params, expected in (
@@ -437,7 +437,7 @@ class IssueListTests(IssueCase):
                 body = self.issues(**params)
                 self.assertEqual(self.ids(body), expected)
                 self.assertEqual(body["total"], len(expected))
-                self.assertEqual(body["counts"], {"open": 2, "in_progress": 1, "done": 1, "wontfix": 1},
+                self.assertEqual(body["counts"], {"open": 2, "in_progress": 1, "question": 0, "done": 1, "wontfix": 1},
                                  "counts는 필터와 무관한 전체 수")
 
     def test_paging_and_validation(self):
@@ -459,8 +459,24 @@ class IssueListTests(IssueCase):
 
     def test_list_follows_status_changes(self):
         self.patch_issue_ok(5, {"status": "done"})
-        self.assertEqual(self.issues()["counts"], {"open": 1, "in_progress": 1, "done": 2, "wontfix": 1})
+        self.assertEqual(self.issues()["counts"], {"open": 1, "in_progress": 1, "question": 0, "done": 2, "wontfix": 1})
         self.assertEqual(self.ids(self.issues(status="active")), [2, 1])
+
+    def test_question_status(self):
+        """F38: question은 닫힌 상태가 아니고, active에서 빠지며, counts에 따로 센다."""
+        asked = self.patch_issue_ok(1, {"status": "question", "resolution": "입력한 날짜가 맞는지 확인해 주세요."})
+        self.assertEqual((asked["status"], asked["closed_at"]), ("question", None))
+        self.assertEqual(asked["resolution"], "입력한 날짜가 맞는지 확인해 주세요.")
+        body = self.issues()
+        self.assertEqual(body["counts"], {"open": 1, "in_progress": 1, "question": 1, "done": 1, "wontfix": 1})
+        self.assertEqual(self.ids(self.issues(status="question")), [1])
+        self.assertEqual(self.ids(self.issues(status="active")), [5, 2], "active는 open+in_progress만")
+        # 닫힌 제보를 되물으면 closed_at이 비고, 답과 함께 다시 열 수 있다.
+        self.assertIsNone(self.patch_issue_ok(3, {"status": "question"})["closed_at"])
+        replied = self.patch_issue_ok(1, {"status": "open", "body": "이슈 1\n\n— 답변 (2026-12-06)\n날짜는 맞아요"})
+        self.assertEqual((replied["status"], replied["closed_at"]), ("open", None))
+        self.assertTrue(replied["body"].endswith("날짜는 맞아요"))
+        self.assertEqual(self.ids(self.issues(status="question")), [3])
 
 
 # ---------------------------------------------------------------------------
@@ -607,6 +623,99 @@ class IssueBackupTests(IssueCase):
         finally:
             connection.close()
         self.assertTrue(found, "백업 DB에 이슈가 없습니다.")
+
+
+# ---------------------------------------------------------------------------
+# F38: 옛 DB(question을 받지 않는 CHECK) 판 올리기
+# ---------------------------------------------------------------------------
+
+OLD_ISSUES_SQL = """CREATE TABLE issues (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('bug', 'request')),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'done', 'wontfix')),
+    resolution TEXT NOT NULL DEFAULT '',
+    fixed_in TEXT,
+    context TEXT NOT NULL DEFAULT '{}',
+    app_version TEXT,
+    app_commit TEXT,
+    asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    closed_at TEXT
+)"""
+
+
+class IssueQuestionMigrationTests(IssueCase):
+    def make_old_database(self):
+        """지금 서버로 제보 1·2·3을 만들고(2에 첨부, 3은 닫음, 4는 지움) 표를 4판 모양으로 되돌린다."""
+        for n in range(1, 5):
+            self.new_issue(title=f"옛 제보 {n}", body=f"내용 {n}")
+        self.attachment = self.attach_ok(2, unique_png())["attachments"][0]
+        self.patch_issue_ok(3, {"status": "done", "resolution": "고쳤습니다.", "fixed_in": "0.20.4"})
+        self.assertEqual(self.client.delete("/api/issues/4").json(), {"ok": True})
+        self.before = {item["id"]: item for item in self.issues()["items"]}
+        self.server.close()
+
+        connection = sqlite3.connect(self.data_dir / "moa.sqlite3", isolation_level=None)
+        try:
+            connection.execute("PRAGMA foreign_keys = OFF")
+            connection.execute("BEGIN")
+            seq = connection.execute("SELECT seq FROM sqlite_sequence WHERE name = 'issues'").fetchone()[0]
+            connection.execute(OLD_ISSUES_SQL.replace("CREATE TABLE issues", "CREATE TABLE issues_old", 1))
+            connection.execute("INSERT INTO issues_old SELECT * FROM issues")
+            connection.execute("DROP TABLE issues")
+            connection.execute("ALTER TABLE issues_old RENAME TO issues")
+            connection.execute("CREATE INDEX IF NOT EXISTS issues_by_status ON issues (status, id)")
+            connection.execute("CREATE INDEX IF NOT EXISTS issues_by_asset ON issues (asset_id)")
+            connection.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'issues'", (seq,))
+            connection.execute("PRAGMA user_version = 4")
+            connection.execute("COMMIT")
+            with self.assertRaises(sqlite3.IntegrityError, msg="옛 CHECK는 question을 받지 않아야 시험이 된다"):
+                connection.execute("UPDATE issues SET status = 'question' WHERE id = 1")
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+        finally:
+            connection.close()
+
+    def restart(self):
+        self.server = self.start_server(self.data_dir)
+        self.client = self.server.client
+        self.assertTrue(self.login().is_success)
+
+    def test_old_database_accepts_question_and_keeps_everything(self):
+        self.make_old_database()
+        self.restart()
+        after = {item["id"]: item for item in self.issues()["items"]}
+        self.assertEqual(after, self.before, "판 올리기 뒤 제보가 그대로여야 한다")
+        image = self.client.get(f"/api/issues/2/attachments/{self.attachment['id']}")
+        self.assertEqual(image.status_code, 200, "첨부가 그대로 이어져야 한다")
+
+        asked = self.patch_issue_ok(1, {"status": "question", "resolution": "확인해 주세요."})
+        self.assertEqual((asked["status"], asked["closed_at"]), ("question", None))
+        self.assertEqual(self.issues()["counts"], {"open": 1, "in_progress": 0, "question": 1, "done": 1, "wontfix": 0})
+        self.assertEqual(self.new_issue()["id"], 5, "판 올리기 뒤 지운 번호 4를 다시 썼습니다.")
+
+        # 첨부 행은 여전히 제보에 묶여 있다(제보를 지우면 함께 지워진다).
+        self.assertEqual(self.client.delete("/api/issues/2").json(), {"ok": True})
+        connection = sqlite3.connect(self.data_dir / "moa.sqlite3")
+        try:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM issue_attachments").fetchone()[0], 0)
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+            names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
+            self.assertLessEqual({"issues", "issues_by_status", "issues_by_asset"}, names)
+            self.assertNotIn("issues_v5", names)
+        finally:
+            connection.close()
+
+    def test_restart_after_upgrade_changes_nothing(self):
+        self.make_old_database()
+        self.restart()
+        self.patch_issue_ok(1, {"status": "question"})
+        self.server.close()
+        self.restart()
+        self.assertEqual(self.get_json("/api/issues/1")["status"], "question")
+        self.assertEqual(self.new_issue()["id"], 5)
 
 
 if __name__ == "__main__":

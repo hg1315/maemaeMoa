@@ -461,7 +461,7 @@
 ```
 
 - `id`: 1부터 늘어나는 정수(화면에서는 `제보 12`). 지운 번호를 다시 쓰지 않는다. GitHub 번호는 별도 `GitHub #34`로 구별한다.
-- `kind`: `bug|request`. `status`: `open|in_progress|done|wontfix`(기본 open). `done`·`wontfix`가 되면 `closed_at`이 채워지고, 다시 열면 `null`.
+- `kind`: `bug|request`. `status`: `open|in_progress|question|done|wontfix`(기본 open, `question`은 F38 확인 필요). `done`·`wontfix`가 되면 `closed_at`이 채워지고, 다시 열면 `null`.
 - `title` 1~120자, `body` 0~5000자, `resolution` 0~2000자(처리 내용), `fixed_in` 40자 이하(고친 커밋 해시나 버전) 또는 `null`.
 - `context`: 화면이 함께 보내는 진단 정보. 허용 키는 `route`, `viewport`, `user_agent`, `theme`뿐이고 값은 300자 이하 문자열이다. 그 밖의 키는 422. **화면 내용·금액·종목은 자동으로 넣지 않는다.**
 - `app_version`·`app_commit`: 접수할 때 서버가 채운다(읽기 전용).
@@ -470,7 +470,7 @@
 ### 엔드포인트
 
 - `POST /api/issues` JSON `{kind, title, body, context, asset_id}` → Issue.
-- `GET /api/issues` 쿼리 `status`(위 네 값 또는 `active` = open+in_progress), `kind`, `limit`(기본 50, 1~200), `offset` → `{items, total, counts: {open, in_progress, done, wontfix}}`. 최신순. `counts`는 필터와 무관한 전체 수.
+- `GET /api/issues` 쿼리 `status`(위 다섯 값 또는 `active` = open+in_progress), `kind`, `limit`(기본 50, 1~200), `offset` → `{items, total, counts: {open, in_progress, question, done, wontfix}}`. 최신순. `counts`는 필터와 무관한 전체 수.
 - `GET /api/issues/{id}` → Issue. `PATCH /api/issues/{id}`(`kind, title, body, status, resolution, fixed_in`) → Issue. `DELETE /api/issues/{id}` → `{ok:true}`(첨부 파일도 지운다).
 - `POST /api/issues/{id}/attachments` multipart `file` 하나 → Issue. 이슈당 3장, 장당 5MB·4천만 화소, JPEG·PNG·WebP(캡처 업로드와 같은 판정). 원본 그대로 `data/issues/` 아래에 보관하고 정적으로 공개하지 않는다. `GET /api/issues/{id}/attachments/{aid}` → 이미지(`Cache-Control: private, no-store`). `DELETE …/attachments/{aid}` → Issue.
 - 전체 백업 zip에 이슈와 첨부도 들어간다.
@@ -699,7 +699,7 @@
 - 대응 키는 **DB 공간 UUID + 로컬 제보 id + 저장소**다. 다른 DB의 제보 1을 같은 건으로 취급하지 않는다. 공개 본문 끝에 `<!-- maemaemoa:<uuid>:<id> -->` 표지를 넣는다.
 - 대응표에는 원격 번호·구성한 GitHub URL·원격 상태/닫힌 이유·사용자가 승인한 공개 제목/요약·최근 반영 종류/상태·시각·전송 상태·안전한 오류 코드만 둔다. 토큰이나 원문 사본을 넣지 않는다.
 - 전송 상태는 `unpublished|sending|published|failed|unknown`이다. 알려진 링크는 다시 생성하지 않는다. 연동 후 설정 저장소가 바뀌면 기존 링크를 다른 저장소에 잘못 전송하지 않고 409로 알린다.
-- 상태 대응: local `open|in_progress` → GitHub open, `done` → closed/completed, `wontfix` → closed/not_planned. `bug|request` → `bug|enhancement`. 다른 GitHub 라벨은 보존한다.
+- 상태 대응: local `open|in_progress|question` → GitHub open, `done` → closed/completed, `wontfix` → closed/not_planned. `bug|request` → `bug|enhancement`. 다른 GitHub 라벨은 보존한다.
 - 로컬 상태 변경만으로 외부 쓰기를 하지 않는다. 사용자의 명시적 `GitHub에 상태 반영`으로 상태·종류만 반영한다. 원래 제목·본문·처리 메모는 이때도 보내지 않는다. 공개 요약을 고치려면 다시 미리 확인한 뒤 같은 원격 이슈에 반영한다.
 - GitHub에서 바꾼 상태는 새로 확인해 캐시에 표시하되 로컬 제보 상태를 자동으로 덮지 않는다. 로컬에서 제보를 지워도 GitHub 글을 자동으로 지우거나 닫지 않는다. 연결된 제보 삭제 화면은 이 차이를 알린다.
 - 전송 중인 제보의 로컬 삭제는 409로 막는다. 삭제가 먼저 끝났으면 새 전송을 시작하지 않는다. 미확인 상태를 삭제할 때도 GitHub에 글이 남아 있을 수 있음을 알린다.
@@ -1222,3 +1222,30 @@
 
 - 제보 26(2026-12-06): 배당금 목록·홈의 `배당` 동그라미(`.div-avatar`) 바탕을 하늘색(밝은 테마 `#e0f2fe`/글자 `#0369a1`, 어두운 테마 `#0c3a52`/`#bae6fd`)으로 바꾼다. `이자` 동그라미 색은 그대로.
 - 서버·웹 0.20.4, 서비스 워커 v43. 안드로이드 앱은 0.20.1 그대로.
+
+## F38 되묻기(확인 필요) (사용자 요청)
+
+사용자 결정(2026-12-06): 제보가 사용자의 입력 실수에서 온 것 같으면 총괄이 고치지 않고 되묻는다. 사용자는 앱에서 그것을 분명히 보고 답할 수 있다.
+
+### 상태 `question`
+
+- 이슈 `status`에 `question`(화면 이름 "확인 필요")을 더한다. 닫힌 상태가 아니다(`closed_at`은 `null`).
+- `GET /api/issues`: `status=question`으로 거를 수 있다. `active`는 그대로 open+in_progress(사용자 답을 기다리는 `question`은 빠진다). `counts`에 `question`이 생긴다.
+- 되묻는 말은 처리 내용(`resolution`)에 쓴다(F36 답변 글 형식).
+- DB 5판: `issues`의 상태 CHECK 제약이 `question`을 받는다. 4판 이하 DB는 서버 시작 때 표를 다시 만들어 올린다. 모든 행·id·첨부·GitHub 대응을 그대로 두고, 지운 번호를 다시 쓰지 않는 규칙도 유지한다.
+- GitHub(F16): `question` → open(닫힌 이유 없음). 라벨은 바꾸지 않는다.
+
+### 도구 (총괄)
+
+- `python tools/issues.py --data <폴더> ask N --note "<물어볼 말>"`: 상태를 `question`으로, `--note`를 처리 내용으로(빈 글 거절, 2000자 이하). `list`·`show`의 상태 이름은 "확인 필요". 5판 전 DB면 고치지 않고 서버를 새 판으로 한 번 켜라고 알린다.
+
+### 웹
+
+- 상태 배지 "확인 필요"는 진한 주황 바탕(눈에 띄게). 답변 카드 상태 한 줄은 "확인이 필요해요. 아래에 답을 남겨 주세요".
+- 목록 `#/issues`: `열림` 탭에 확인 필요 제보를 맨 위에 함께 보이고(개수도 `열림` 수에 더한다), 목록 위에 "확인이 필요한 제보가 N건 있어요. 열어서 답을 남겨 주세요." 줄. 줄의 쉬운 말은 되물은 말의 첫 줄(없으면 "확인이 필요해요").
+- 상세: `question`이면 답변 카드 아래에 `답하기` 카드(입력칸 + `답 보내기`). 보내면 PATCH 한 번으로 `body`에 `\n\n— 답변 (YYYY-MM-DD)\n<답>`(기기의 오늘 날짜)을 붙이고 `status`를 `open`으로 돌린다. 합친 내용이 5000자를 넘으면 보내지 않고 "내용은 답까지 합쳐 5000자까지 보낼 수 있어요. N자 줄여 주세요." 빈 답·오프라인도 보내지 않는다.
+- 홈·설정에는 제보 알림 표시가 없어 이 판에서 더하지 않는다.
+
+### 버전
+
+- 서버·웹 0.21.0, 서비스 워커 v44. 안드로이드 앱은 0.20.1 그대로.
