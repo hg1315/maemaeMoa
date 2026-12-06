@@ -593,7 +593,8 @@ textarea.input {
 }
 
 /* 날짜 칸은 달력 아이콘 자리를 남긴다(반 폭 칸에서 글자와 겹치지 않게) */
-.input[type="date"] {
+.input[type="date"],
+.input[type="month"] {
   padding-right: var(--s2);
   padding-left: var(--s3);
 }

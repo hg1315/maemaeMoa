@@ -332,6 +332,16 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
     max: '9999-12-31',
     value: editing ? base.date : isValidYmd(defaults.date) ? defaults.date : todayYmd(),
   });
+  // 이자는 받은 날 대신 받은 달만 고른다(제보 24). 저장은 그 달 1일, 고칠 때 달이 같으면 원래 날짜를 둔다.
+  const monthIn = h('input', {
+    type: 'month',
+    class: 'input',
+    required: true,
+    min: '1900-01',
+    max: '9999-12',
+    placeholder: '2026-12',
+    value: (dateIn.value || '').slice(0, 7),
+  });
   const instIn = h('input', {
     type: 'text',
     class: 'input',
@@ -400,7 +410,9 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
   const acctBox = fieldBox('account', '계좌', acctIn, { extra: acctChips, hint: 'CMA처럼 이자를 받은 계좌 이름을 적습니다.' });
   const qtyBox = fieldBox('quantity', '수량(주, 선택)', qtyIn);
   const pair = h('div', { class: 'field-pair' }, qtyBox, fieldBox('amount', '받은 금액(원)', amountIn));
-  const fieldset = h('fieldset', { class: 'fieldset' }, fieldBox('date', '받은 날', dateIn), instBox, acctBox, pair, fieldBox('note', '메모', noteIn));
+  const dateBox = fieldBox('date', '받은 날', dateIn);
+  const monthBox = fieldBox('month', '받은 달', monthIn);
+  const fieldset = h('fieldset', { class: 'fieldset' }, dateBox, monthBox, instBox, acctBox, pair, fieldBox('note', '메모', noteIn));
   const form = h(
     'form',
     { class: 'form sheet-form', novalidate: true },
@@ -433,6 +445,9 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
       ? '실제로 받은 이자를 적습니다. 이자는 실현손익·매수·매도 합계에 더하지 않고 배당금과 함께 따로 모읍니다.'
       : '실제로 받은 배당금을 적습니다. 배당금은 실현손익·매수·매도 합계에 더하지 않고 따로 모읍니다.';
     for (const btn of kindBtns) btn.setAttribute('aria-pressed', String(btn.dataset.kind === kind));
+    if (interest && !monthIn.value && isValidYmd(dateIn.value)) monthIn.value = dateIn.value.slice(0, 7);
+    dateBox.hidden = interest;
+    monthBox.hidden = !interest;
     instBox.hidden = interest;
     acctBox.hidden = !interest;
     qtyBox.hidden = interest;
@@ -455,7 +470,11 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
   // ----- 오류 -----
 
   // 서버의 instrument·quantity 오류는 지금 보이는 칸에 단다.
-  const keyOf = (key) => (key === 'instrument' && kind === 'interest' ? 'account' : key === 'kind' ? null : key);
+  const keyOf = (key) => {
+    if (kind === 'interest' && key === 'instrument') return 'account';
+    if (kind === 'interest' && key === 'date') return 'month';
+    return key === 'kind' ? null : key;
+  };
 
   function setError(key, message) {
     const f = fields[keyOf(key)];
@@ -486,6 +505,7 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
 
   for (const [key, control, type] of [
     ['date', dateIn, 'change'],
+    ['month', monthIn, 'change'],
     ['instrument', instIn, 'input'],
     ['account', acctIn, 'input'],
     ['quantity', qtyIn, 'input'],
@@ -504,13 +524,18 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
   const digitsKey = (input) => input.value.replace(/[,\s]/g, '');
   // 새 기록은 종류만 바꿔서는 버릴 내용이 생기지 않는다.
   const snapshot = () =>
-    JSON.stringify([editing ? kind : '', dateIn.value, instIn.value.trim(), acctIn.value.trim(), digitsKey(qtyIn), digitsKey(amountIn), noteIn.value]);
+    JSON.stringify([editing ? kind : '', dateIn.value, monthIn.value, instIn.value.trim(), acctIn.value.trim(), digitsKey(qtyIn), digitsKey(amountIn), noteIn.value]);
 
   /** 숫자로 읽을 수 없는 칸과 빈 필수 칸만 여기서 막는다. 그 밖의 규칙은 서버가 판단한다. */
   function collect() {
     const errors = [];
     const interest = kind === 'interest';
-    if (!isValidYmd(dateIn.value)) errors.push(['date', '받은 날을 고르세요.']);
+    let date = dateIn.value;
+    if (interest) {
+      const month = monthIn.value.trim();
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) errors.push(['month', '받은 달을 고르세요.']);
+      else date = editing && typeof base.date === 'string' && base.date.slice(0, 7) === month ? base.date : `${month}-01`;
+    } else if (!isValidYmd(dateIn.value)) errors.push(['date', '받은 날을 고르세요.']);
     const instrument = normalizeName((interest ? acctIn : instIn).value);
     if (!instrument) errors.push(['instrument', interest ? '계좌 이름을 넣으세요.' : '종목을 넣으세요.']);
     const read = (key, input) => {
@@ -530,7 +555,7 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
     const amount = read('amount', amountIn);
     if (amount === null && !errors.some(([key]) => key === 'amount')) errors.push(['amount', '받은 금액을 넣으세요.']);
     if (errors.length) return { errors };
-    const value = { date: dateIn.value, instrument, quantity, amount, note: noteIn.value };
+    const value = { date, instrument, quantity, amount, note: noteIn.value };
     // 옛 서버에는 kind를 보내지 않는다(배당금만 있다). 이자는 저장 전에 서버가 아는지 확인한다.
     if (interest || (editing && baseKind !== kind)) value.kind = kind;
     return { value };
