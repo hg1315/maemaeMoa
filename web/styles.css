@@ -6168,6 +6168,50 @@ a.chip-remove {
 .tm-int-4 rect { fill: var(--map-int-4); }
 .tm-int-4 text { fill: var(--map-on-int-4); }
 
+/* 이자 지도의 해 색(0.20.1 제보 20): 해 % 6으로 고른다. 손익 색(빨강·파랑)을 피하고, 모두 밝은 글자가 읽히는 진하기 */
+:root {
+  --map-yr-0: #2a7a82;
+  --map-yr-1: #7a4fa0;
+  --map-yr-2: #3f7a3a;
+  --map-yr-3: #9a5b1e;
+  --map-yr-4: #56606e;
+  --map-yr-5: #8a3f6e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --map-yr-0: #1f6168;
+    --map-yr-1: #614083;
+    --map-yr-2: #33622f;
+    --map-yr-3: #7c4917;
+    --map-yr-4: #464f5b;
+    --map-yr-5: #70335a;
+  }
+}
+
+:root[data-theme="dark"] {
+  --map-yr-0: #1f6168;
+  --map-yr-1: #614083;
+  --map-yr-2: #33622f;
+  --map-yr-3: #7c4917;
+  --map-yr-4: #464f5b;
+  --map-yr-5: #70335a;
+}
+
+.tm-yr-0 rect { fill: var(--map-yr-0); }
+.tm-yr-1 rect { fill: var(--map-yr-1); }
+.tm-yr-2 rect { fill: var(--map-yr-2); }
+.tm-yr-3 rect { fill: var(--map-yr-3); }
+.tm-yr-4 rect { fill: var(--map-yr-4); }
+.tm-yr-5 rect { fill: var(--map-yr-5); }
+.tm-cell[class*="tm-yr-"] text { fill: #ffffff; }
+.tm-swatch.tm-yr-0 { background: var(--map-yr-0); }
+.tm-swatch.tm-yr-1 { background: var(--map-yr-1); }
+.tm-swatch.tm-yr-2 { background: var(--map-yr-2); }
+.tm-swatch.tm-yr-3 { background: var(--map-yr-3); }
+.tm-swatch.tm-yr-4 { background: var(--map-yr-4); }
+.tm-swatch.tm-yr-5 { background: var(--map-yr-5); }
+
 .tm-tag {
   font-weight: 700;
   opacity: 0.85;

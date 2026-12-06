@@ -4,7 +4,8 @@
 // instrument=이름(목록), order=asc.
 // 옛 period=year·lastyear는 올해·지난해 연도별로 연다. 보기와 순서는 이 기기에 따로 기억한다.
 // 배당금 API가 없는 옛 서버면 안내만 보인다. 종류를 모르는 옛 서버면 종류 전환을 숨기고 배당금만 보인다.
-// 금액은 손익이 아니므로 빨강·파랑을 쓰지 않는다(배당금은 회색, 이자는 따뜻한 회갈색 계열).
+// 배당금 지도는 종목 지도의 이익(빨강) 단계(0.20.1 제보 16), 이자는 따뜻한 회갈색 계열이다.
+// 이자 지도는 계좌×해마다 칸 하나, 해마다 다른 색이다(0.20.1 제보 20).
 
 import { h } from './dom.js';
 import { api } from './api.js';
@@ -37,6 +38,8 @@ const SUMMARY_UNSUPPORTED = '이 서버는 아직 배당금 지도와 나눠 보
 // 지도 색 단계: 가장 큰 종목 대비 25·50·75%. 손익이 아니므로 한 가지 중립 색의 진하기만 바꾼다.
 const DIV_STEPS = [0.25, 0.5, 0.75];
 const MIN_SIDE = 24;
+// 이자 지도의 해 색 개수. 해 → 색은 (해 % 개수)로 늘 같다(이웃한 해는 늘 다른 색).
+const YEAR_COLORS = 6;
 const GAP = 1;
 
 function remembered(key, allowed) {
@@ -270,21 +273,63 @@ function stepClass(amount, max, kind) {
   return `tm-${kind === 'interest' ? 'int' : 'div'}-${index === -1 ? 4 : index + 1}`;
 }
 
+/** 칸·표에 쓰는 이름. 해로 나눈 이자 칸이면 '계좌 2026년'. */
+function shownName(r) {
+  return r.year ? `${r.instrument} ${formatYear(r.year)}` : r.instrument;
+}
+
+function yearColor(year) {
+  return `tm-yr-${Number(year) % YEAR_COLORS}`;
+}
+
+/** 이자 지도의 해 범례(최근 해부터). */
+function yearLegend(years) {
+  const item = (year) => h('span', { class: 'map-legend-item' }, h('span', { class: `tm-swatch ${yearColor(year)}`, 'aria-hidden': 'true' }), formatYear(year));
+  return h('p', { class: 'hint map-legend-text kind-legend year-legend' }, [...years].sort().reverse().map(item));
+}
+
+/**
+ * 이자 지도를 계좌×해로 나눈 줄(0.20.1 제보 20). 연도별·월별은 그 해 하나, 전체는 해마다 합계를 따로 읽는다.
+ * 읽지 못하면 null(나누지 않은 지도를 그대로 그린다).
+ */
+async function interestByYear(summary, per, kind) {
+  if (kind !== 'interest' || !summary.knowsKind) return null;
+  const tag = (rows, year) => rows.filter((r) => isNum(r.amount)).map((r) => ({ ...r, kind: 'interest', year }));
+  if (per.key === 'y') return tag(summary.by_instrument, per.year);
+  if (per.key === 'm') return tag(summary.by_instrument, per.month.slice(0, 4));
+  const years = summary.by_year.map((r) => r.year).filter((y) => /^\d{4}$/.test(y));
+  if (years.length <= 1) return years.length ? tag(summary.by_instrument, years[0]) : null;
+  try {
+    const parts = await Promise.all(years.map((year) => api.dividendSummary({ ...yearRange(year), kind: 'interest' })));
+    const rows = parts.flatMap((res, i) => tag(cleanSummary(res).by_instrument, years[i]));
+    return rows.sort((a, b) => b.amount - a.amount || (a.instrument < b.instrument ? -1 : a.instrument > b.instrument ? 1 : 0) || (a.year < b.year ? 1 : -1));
+  } catch {
+    return null;
+  }
+}
+
 /** 지도·표의 이름 칸: 이자면 이름 옆에 `이자` 꼬리표. */
 function nameCell(r, href) {
   return h(
     'a',
     { href },
-    r.instrument,
+    shownName(r),
     kindOf(r) === 'interest' ? h('span', { class: 'badge badge-int kind-tag' }, '이자') : null,
   );
 }
 
-function mapNode(summary, per, hashOf, kind) {
-  const items = summary.by_instrument;
+function mapNode(summary, per, hashOf, kind, yearRows = null) {
+  const items = yearRows || summary.by_instrument;
   const drawn = items.filter((item) => isNum(item.amount) && item.amount > 0);
-  // 종류를 아는 서버면 눌렀을 때 그 종류·그 이름으로 거른 목록으로 간다.
-  const listHash = (item) => hashOf({ view: 'list', instrument: item.instrument, kind: summary.knowsKind ? kindOf(item) : undefined });
+  const years = yearRows ? [...new Set(drawn.map((item) => item.year))] : [];
+  // 종류를 아는 서버면 눌렀을 때 그 종류·그 이름으로 거른 목록으로 간다. 해로 나눈 칸은 그 해 목록으로 간다.
+  const listHash = (item) =>
+    hashOf({
+      view: 'list',
+      instrument: item.instrument,
+      kind: summary.knowsKind ? kindOf(item) : undefined,
+      ...(item.year && per.key === '' ? { period: 'y', year: item.year } : {}),
+    });
   const hasInterest = summary.knowsKind && items.some((item) => kindOf(item) === 'interest');
   const what = kind === 'interest' ? '이자' : hasInterest ? '배당금·이자' : '배당금';
   const unit = kind === 'interest' ? '계좌' : hasInterest ? '항목' : '종목';
@@ -295,21 +340,24 @@ function mapNode(summary, per, hashOf, kind) {
     { class: 'card map-card dividend-map' },
     frame,
     !kind && hasInterest ? kindLegend() : null,
+    years.length ? yearLegend(years) : null,
     h(
       'p',
       { class: 'hint map-note' },
-      `칸 크기는 받은 ${what}이고, 금액이 클수록 진합니다. 칸을 누르면 그 ${kind === 'interest' ? '계좌의 이자' : hasInterest ? '종목·계좌의' : '종목의 배당금'} 목록으로 갑니다.`,
+      yearRows
+        ? '칸 크기는 받은 이자이고, 색은 해마다 다릅니다. 칸을 누르면 그 해 그 계좌의 이자 목록으로 갑니다.'
+        : `칸 크기는 받은 ${what}이고, 금액이 클수록 진합니다. 칸을 누르면 그 ${kind === 'interest' ? '계좌의 이자' : hasInterest ? '종목·계좌의' : '종목의 배당금'} 목록으로 갑니다.`,
     ),
     inflatedNote,
   );
   const table = h(
     'details',
     { class: 'card map-table' },
-    h('summary', { class: 'map-table-summary' }, `표로 보기 (${groupDigits(items.length)}개 ${unit})`),
+    h('summary', { class: 'map-table-summary' }, `표로 보기 (${groupDigits(items.length)}개 ${yearRows ? '계좌·해' : unit})`),
     dataTable({
       caption: `${unit}별 ${what}, ${periodText(per)}`,
       columns: [
-        { label: kind === 'interest' ? '계좌' : hasInterest ? '종목·계좌' : '종목', cell: (r) => nameCell(r, listHash(r)) },
+        { label: yearRows ? '계좌·해' : kind === 'interest' ? '계좌' : hasInterest ? '종목·계좌' : '종목', cell: (r) => nameCell(r, listHash(r)) },
         { label: '금액', cls: 'num', cell: (r) => formatWon(num(r.amount)) },
         { label: '건수', cls: 'num', cell: (r) => formatCount(num(r.count)) },
       ],
@@ -331,8 +379,8 @@ function mapNode(summary, per, hashOf, kind) {
     const interest = summary.knowsKind && kindOf(item) === 'interest';
     const cell = svg('a', {
       href: listHash(item),
-      class: `tm-cell ${stepClass(item.amount, max, interest ? 'interest' : 'dividend')}`,
-      'aria-label': `${item.instrument}${interest ? ' 이자' : ''}, ${amountText}, ${formatCount(num(item.count))}`,
+      class: `tm-cell ${item.year ? yearColor(item.year) : stepClass(item.amount, max, interest ? 'interest' : 'dividend')}`,
+      'aria-label': `${shownName(item)}${interest ? ' 이자' : ''}, ${amountText}, ${formatCount(num(item.count))}`,
     });
     cell.appendChild(svg('rect', { x, y, width: w, height: hgt, rx: 4 }));
     const big = w >= 120 && hgt >= 64;
@@ -343,9 +391,10 @@ function mapNode(summary, per, hashOf, kind) {
     const tag = ' 이자';
     const tagSize = Math.max(10, nameSize - 3);
     const tagW = interest ? textWidth(tag, tagSize) : 0;
-    let nameText = fitName(item.instrument, w - pad * 2 - tagW, nameSize);
-    const withTag = interest && nameText === item.instrument;
-    if (interest && !withTag) nameText = fitName(item.instrument, w - pad * 2, nameSize);
+    const name = shownName(item);
+    let nameText = fitName(name, w - pad * 2 - tagW, nameSize);
+    const withTag = interest && nameText === name;
+    if (interest && !withTag) nameText = fitName(name, w - pad * 2, nameSize);
     const nameNode = (ny) =>
       svg(
         'text',
@@ -691,5 +740,5 @@ export async function renderDividends(container, route, ctx) {
     content.replaceChildren(emptyNode(per, kind, summary ? summary.knowsKind : false));
     return;
   }
-  content.replaceChildren(...mapNode(summary, per, hashOf, kind));
+  content.replaceChildren(...mapNode(summary, per, hashOf, kind, await interestByYear(summary, per, kind)));
 }
