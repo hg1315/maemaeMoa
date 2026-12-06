@@ -36,7 +36,7 @@ def totals_of(expected):
     """
     result = {**expected, "conflicts": 0} if has_feature("same_trade") else dict(expected)
     if has_feature("dividends"):
-        result.update(dividends=0, dividend_amount=None)
+        result.update(dividends=0, dividend_amount=None, interest=0, interest_amount=None)
     return result
 
 
@@ -109,7 +109,7 @@ class LedgerCase(MoaTestCase):
         self.assertEqual(set(body["range"]), {"from", "to", "first_date", "last_date"})
         totals_keys = TOTALS_KEYS | {"conflicts"} if has_feature("same_trade") else TOTALS_KEYS
         if has_feature("dividends"):
-            totals_keys = totals_keys | {"dividends", "dividend_amount"}
+            totals_keys = totals_keys | {"dividends", "dividend_amount", "interest", "interest_amount"}
         self.assertEqual(set(body["totals"]), totals_keys)
         if "conflicts" in totals_keys:
             self.assertIs(type(body["totals"]["conflicts"]), int)

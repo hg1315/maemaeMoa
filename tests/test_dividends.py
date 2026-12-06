@@ -1,4 +1,5 @@
 """F24 배당금 기록 계약 테스트. 기준: docs/api-contract.md "F24 배당금 기록"(main 066a692).
+F33 배당금 요약, F34 CMA 이자 기록(Dividend.kind, 계약 3184c93)도 여기에 둔다.
 
 구현은 읽지 않고 계약 글자로 기대값을 정했다. 숫자는 모두 지어낸 작은 값이다(실제 금액이 아니다).
 기능이 없으면 건너뛰지 않고 실패한다(0.16.0 필수 기능).
@@ -7,6 +8,7 @@ F25(대시보드 by_instrument의 first_date)는 test_ledger.py DashboardTests.t
 
 import io
 import re
+import sqlite3
 import sys
 import uuid
 import zipfile
@@ -19,7 +21,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from moa_testkit import OK, MoaTestCase, parse_uploaded_at, requires  # noqa: E402
 
-DIVIDEND_KEYS = {"id", "date", "instrument", "quantity", "amount", "note", "created_at", "updated_at"}
+DIVIDEND_KEYS = {"id", "date", "instrument", "quantity", "amount", "kind", "note", "created_at", "updated_at"}
 LIST_KEYS = {"items", "total", "total_amount"}
 LIMIT = 10**13
 NOT_FOUND = "배당금 기록을 찾을 수 없습니다."
@@ -69,6 +71,9 @@ class DividendCase(MoaTestCase):
         self.assertIsInstance(item["instrument"], str)
         self.assertTrue(item["quantity"] is None or type(item["quantity"]) is int, item["quantity"])
         self.assertIs(type(item["amount"]), int)
+        self.assertIn(item["kind"], ("dividend", "interest"))
+        if item["kind"] == "interest":
+            self.assertIsNone(item["quantity"], "이자에는 수량이 없다(F34)")
         self.assertIsInstance(item["note"], str)
         parse_uploaded_at(item["created_at"])
         parse_uploaded_at(item["updated_at"])
@@ -317,19 +322,28 @@ class DividendListTests(DividendCase):
 
 
 class DividendSummaryTests(DividendCase):
-    SUMMARY_KEYS = {"total_amount", "count", "by_instrument", "by_month", "by_year"}
+    SUMMARY_KEYS = {"total_amount", "count", "dividend_amount", "interest_amount", "by_instrument", "by_month", "by_year"}
 
     def summary(self, **params):
         query = {key.rstrip("_"): value for key, value in params.items()}
         body = self.get_json("/api/dividends/summary", **query)
         self.assertEqual(set(body), self.SUMMARY_KEYS)
         for item in body["by_instrument"]:
-            self.assertEqual(set(item), {"instrument", "amount", "count"})
+            self.assertEqual(set(item), {"kind", "instrument", "amount", "count"})
         for item in body["by_month"]:
-            self.assertEqual(set(item), {"month", "amount", "count"})
+            self.assertEqual(set(item), {"month", "amount", "count", "dividend_amount", "interest_amount"})
         for item in body["by_year"]:
-            self.assertEqual(set(item), {"year", "amount", "count"})
+            self.assertEqual(set(item), {"year", "amount", "count", "dividend_amount", "interest_amount"})
         return body
+
+    @staticmethod
+    def inst(instrument, amount, count, kind="dividend"):
+        return {"kind": kind, "instrument": instrument, "amount": amount, "count": count}
+
+    @staticmethod
+    def period(name, value, amount, count, dividend=None, interest=0):
+        return {name: value, "amount": amount, "count": count,
+                "dividend_amount": amount if dividend is None else dividend, "interest_amount": interest}
 
     def seed(self):
         self.dividend(date="2025-12-20", instrument="현대차", amount=40)
@@ -339,7 +353,8 @@ class DividendSummaryTests(DividendCase):
         self.dividend(date="2026-03-06", instrument="삼성전자", amount=50)
 
     def test_empty_is_null_zero_and_empty_lists(self):
-        empty = {"total_amount": None, "count": 0, "by_instrument": [], "by_month": [], "by_year": []}
+        empty = {"total_amount": None, "count": 0, "dividend_amount": None, "interest_amount": None,
+                 "by_instrument": [], "by_month": [], "by_year": []}
         self.assertEqual(self.summary(), empty)
         self.seed()
         self.assertEqual(self.summary(from_="2026-02-01", to="2026-02-28"), empty)
@@ -349,39 +364,39 @@ class DividendSummaryTests(DividendCase):
         self.assertEqual(self.summary(), {
             "total_amount": 140,
             "count": 5,
+            "dividend_amount": 140,
+            "interest_amount": None,
             "by_instrument": [
-                {"instrument": "기아", "amount": 50, "count": 2},
-                {"instrument": "삼성전자", "amount": 50, "count": 1},
-                {"instrument": "현대차", "amount": 40, "count": 1},
-                {"instrument": "KODEX 200", "amount": 0, "count": 1},
+                self.inst("기아", 50, 2),
+                self.inst("삼성전자", 50, 1),
+                self.inst("현대차", 40, 1),
+                self.inst("KODEX 200", 0, 1),
             ],
             "by_month": [
-                {"month": "2025-12", "amount": 40, "count": 1},
-                {"month": "2026-01", "amount": 30, "count": 2},
-                {"month": "2026-03", "amount": 70, "count": 2},
+                self.period("month", "2025-12", 40, 1),
+                self.period("month", "2026-01", 30, 2),
+                self.period("month", "2026-03", 70, 2),
             ],
             "by_year": [
-                {"year": "2025", "amount": 40, "count": 1},
-                {"year": "2026", "amount": 140 - 40, "count": 4},
+                self.period("year", "2025", 40, 1),
+                self.period("year", "2026", 140 - 40, 4),
             ],
         })
 
     def test_same_instrument_rule_and_stored_name(self):
         self.dividend(date="2026-01-10", instrument="KODEX 200", amount=3)
         self.dividend(date="2026-02-10", instrument=" kodex   200 ", amount=4)
-        self.assertEqual(self.summary()["by_instrument"], [{"instrument": "KODEX 200", "amount": 7, "count": 2}])
+        self.assertEqual(self.summary()["by_instrument"], [self.inst("KODEX 200", 7, 2)])
 
     def test_period_includes_both_ends(self):
         self.seed()
         body = self.summary(from_="2026-01-31", to="2026-03-05")
         self.assertEqual((body["total_amount"], body["count"]), (20, 2))
-        self.assertEqual(body["by_instrument"], [{"instrument": "기아", "amount": 20, "count": 1},
-                                                 {"instrument": "KODEX 200", "amount": 0, "count": 1}])
+        self.assertEqual(body["by_instrument"], [self.inst("기아", 20, 1), self.inst("KODEX 200", 0, 1)])
         self.assertEqual([m["month"] for m in body["by_month"]], ["2026-01", "2026-03"])
-        self.assertEqual(body["by_year"], [{"year": "2026", "amount": 20, "count": 2}])
+        self.assertEqual(body["by_year"], [self.period("year", "2026", 20, 2)])
         self.assertEqual(self.summary(to="2025-12-20")["count"], 1)
-        self.assertEqual(self.summary(from_="2026-03-06")["by_instrument"],
-                         [{"instrument": "삼성전자", "amount": 50, "count": 1}])
+        self.assertEqual(self.summary(from_="2026-03-06")["by_instrument"], [self.inst("삼성전자", 50, 1)])
 
     def test_bad_period_is_422(self):
         for params in ({"from": "2026-02-30"}, {"to": "2026/03/05"}, {"from": "x"}):
@@ -439,7 +454,8 @@ class DividendDashboardTests(DividendCase):
                 after = self.get_json("/api/dashboard", **params)
                 old = before[str(params)]
                 strip = lambda body: {**body, "totals": {k: v for k, v in body["totals"].items()  # noqa: E731
-                                                         if k not in ("dividends", "dividend_amount")}}
+                                                         if k not in ("dividends", "dividend_amount",
+                                                                      "interest", "interest_amount")}}
                 self.assertEqual(strip(after), strip(old), "배당금이 다른 합계·줄·범위를 바꿨습니다")
         totals = self.totals()
         self.assertEqual((totals["dividends"], totals["dividend_amount"], totals["realized_pnl"], totals["trades"]),
@@ -491,6 +507,135 @@ class DividendDashboardTests(DividendCase):
         self.assertEqual(response.status_code, OK, response.text[:300])
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
             self.assertIsNone(archive.testzip())
+
+
+# ---------------------------------------------------------------------------
+# F34: 이자 기록(kind)
+# ---------------------------------------------------------------------------
+
+
+class InterestTests(DividendCase):
+    def summary(self, **params):
+        query = {key.rstrip("_"): value for key, value in params.items()}
+        return self.get_json("/api/dividends/summary", **query)
+
+    def test_kind_defaults_to_dividend_and_is_validated(self):
+        self.assertEqual(self.dividend(date="2026-04-20", instrument="기아", amount=5)["kind"], "dividend")
+        self.assertEqual(self.dividend(date="2026-04-20", instrument="기아", amount=5, kind="dividend")["kind"],
+                         "dividend")
+        interest = self.dividend(date="2026-04-21", instrument="CMA", amount=3, kind="interest")
+        self.assertEqual((interest["kind"], interest["instrument"], interest["quantity"]), ("interest", "CMA", None))
+        self.assertIsNone(self.dividend(date="2026-04-21", instrument="CMA", amount=1, kind="interest",
+                                        quantity=None)["quantity"])
+        base = {"date": "2026-04-20", "instrument": "CMA", "amount": 1}
+        for kind in ("bonus", "", "Interest", None, 1, ["interest"]):
+            with self.subTest(kind=kind):
+                self.assert_invalid(self.client.post("/api/dividends", json={**base, "kind": kind}), "kind", str(kind))
+        self.assert_invalid(self.client.post("/api/dividends", json={**base, "kind": "interest", "quantity": 2}),
+                            "quantity", "이자에 수량")
+        self.assertEqual(self.dividends()["total"], 4)
+
+    def test_patch_kind(self):
+        item = self.dividend(date="2026-04-20", instrument="기아", quantity=10, amount=30)
+        for body, field in (({"kind": None}, "kind"), ({"kind": "x"}, "kind"),
+                            ({"kind": "interest", "quantity": 3}, "quantity")):
+            with self.subTest(body):
+                self.assert_invalid(self.patch_dividend(item["id"], body), field, str(body))
+        self.assertEqual(self.dividends()["items"], [item])
+        response = self.patch_dividend(item["id"], {"kind": "interest"})
+        self.assertEqual(response.status_code, OK, response.text[:300])
+        self.assertEqual((response.json()["kind"], response.json()["quantity"], response.json()["amount"]),
+                         ("interest", None, 30), "이자로 바꾸면 기존 수량을 비운다")
+        self.assert_invalid(self.patch_dividend(item["id"], {"quantity": 2}), "quantity", "이자 기록에 수량")
+        back = self.patch_dividend(item["id"], {"kind": "dividend", "quantity": 4})
+        self.assertEqual(back.status_code, OK, back.text[:300])
+        self.assertEqual((back.json()["kind"], back.json()["quantity"]), ("dividend", 4))
+
+    def test_kind_query_on_list(self):
+        a = self.dividend(date="2026-01-10", instrument="기아", amount=30)
+        b = self.dividend(date="2026-01-20", instrument="CMA", amount=2, kind="interest")
+        c = self.dividend(date="2026-02-20", instrument="CMA", amount=3, kind="interest")
+        body = self.dividends(kind="interest")
+        self.assertEqual(([i["id"] for i in body["items"]], body["total"], body["total_amount"]),
+                         ([c["id"], b["id"]], 2, 5))
+        body = self.dividends(kind="dividend")
+        self.assertEqual(([i["id"] for i in body["items"]], body["total"], body["total_amount"]), ([a["id"]], 1, 30))
+        for params in ({}, {"kind": ""}):
+            with self.subTest(params):
+                self.assertEqual((self.dividends(**params)["total"], self.dividends(**params)["total_amount"]), (3, 35))
+        self.assertEqual(self.dividends(kind="interest", instrument="cma", to="2026-01-31")["total_amount"], 2)
+        for path in ("/api/dividends", "/api/dividends/summary"):
+            for kind in ("x", "INTEREST", "dividends"):
+                with self.subTest(path=path, kind=kind):
+                    self.assert_query_invalid(self.client.get(path, params={"kind": kind}), f"{path} {kind}")
+
+    def test_summary_splits_dividend_and_interest(self):
+        self.dividend(date="2025-12-20", instrument="기아", amount=40)
+        self.dividend(date="2026-01-10", instrument="기아", amount=30)
+        self.dividend(date="2026-01-15", instrument="CMA", amount=5, kind="interest")
+        self.dividend(date="2026-02-15", instrument="CMA", amount=6, kind="interest")
+        self.dividend(date="2026-02-15", instrument="기아", amount=7, kind="interest")
+        self.assertEqual(self.summary(), {
+            "total_amount": 88,
+            "count": 5,
+            "dividend_amount": 70,
+            "interest_amount": 18,
+            "by_instrument": [
+                {"kind": "dividend", "instrument": "기아", "amount": 70, "count": 2},
+                {"kind": "interest", "instrument": "CMA", "amount": 11, "count": 2},
+                {"kind": "interest", "instrument": "기아", "amount": 7, "count": 1},
+            ],
+            "by_month": [
+                {"month": "2025-12", "amount": 40, "count": 1, "dividend_amount": 40, "interest_amount": 0},
+                {"month": "2026-01", "amount": 35, "count": 2, "dividend_amount": 30, "interest_amount": 5},
+                {"month": "2026-02", "amount": 13, "count": 2, "dividend_amount": 0, "interest_amount": 13},
+            ],
+            "by_year": [
+                {"year": "2025", "amount": 40, "count": 1, "dividend_amount": 40, "interest_amount": 0},
+                {"year": "2026", "amount": 48, "count": 4, "dividend_amount": 30, "interest_amount": 18},
+            ],
+        })
+        interest = self.summary(kind="interest")
+        self.assertEqual((interest["total_amount"], interest["count"], interest["dividend_amount"],
+                          interest["interest_amount"]), (18, 3, None, 18))
+        self.assertEqual([i["kind"] for i in interest["by_instrument"]], ["interest", "interest"])
+        self.assertEqual(interest["by_year"], [{"year": "2026", "amount": 18, "count": 3,
+                                                "dividend_amount": 0, "interest_amount": 18}])
+        dividend = self.summary(kind="dividend", from_="2026-01-01")
+        self.assertEqual((dividend["total_amount"], dividend["dividend_amount"], dividend["interest_amount"]),
+                         (30, 30, None))
+
+    def test_dashboard_keeps_dividends_and_adds_interest(self):
+        totals = self.totals()
+        self.assertEqual((totals["dividends"], totals["dividend_amount"], totals["interest"], totals["interest_amount"]),
+                         (0, None, 0, None))
+        self.dividend(date="2026-01-10", instrument="기아", amount=30)
+        totals = self.totals()
+        self.assertEqual((totals["interest"], totals["interest_amount"]), (0, None))
+        self.dividend(date="2026-01-20", instrument="CMA", amount=2, kind="interest")
+        self.dividend(date="2026-02-20", instrument="CMA", amount=0, kind="interest")
+        totals = self.totals()
+        self.assertEqual((totals["dividends"], totals["dividend_amount"], totals["interest"], totals["interest_amount"]),
+                         (1, 30, 2, 2))
+        totals = self.totals(from_="2026-02-01")
+        self.assertEqual((totals["dividends"], totals["dividend_amount"], totals["interest"], totals["interest_amount"]),
+                         (0, None, 1, 0))
+
+    def test_existing_rows_become_dividends(self):
+        """F34 전에 만든 DB(kind 열 없음)를 열면 기존 기록은 모두 배당금이다."""
+        item = self.dividend(date="2026-04-20", instrument="기아", quantity=3, amount=9)
+        data_dir = self.data_dir
+        self.server.close()
+        with sqlite3.connect(data_dir / "moa.sqlite3") as connection:
+            connection.execute("ALTER TABLE dividends DROP COLUMN kind")
+        connection.close()
+        self.server = self.start_server(data_dir=data_dir)
+        self.client = self.server.client
+        self.assertTrue(self.login().is_success)
+        listed = self.dividends()["items"]
+        self.assertEqual(listed, [{**item, "kind": "dividend"}])
+        self.assertEqual(self.dividend(date="2026-04-21", instrument="CMA", amount=1, kind="interest")["kind"],
+                         "interest")
 
 
 # ---------------------------------------------------------------------------
