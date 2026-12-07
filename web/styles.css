@@ -6158,8 +6158,8 @@ a.chip-remove {
   --map-on-int-2: var(--map-ink);
   --map-on-int-3: var(--map-ink);
   --map-on-int-4: var(--map-paper);
-  --int-soft: #f1ece4;
-  --int-ink: #6a5638;
+  --int-soft: #dcfce7;
+  --int-ink: #166534;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -6172,8 +6172,8 @@ a.chip-remove {
     --map-on-int-2: var(--map-paper);
     --map-on-int-3: var(--map-paper);
     --map-on-int-4: var(--map-paper);
-    --int-soft: #2f2a23;
-    --int-ink: #d4c3a5;
+    --int-soft: #12391f;
+    --int-ink: #86efac;
   }
 }
 
@@ -6186,8 +6186,8 @@ a.chip-remove {
   --map-on-int-2: var(--map-paper);
   --map-on-int-3: var(--map-paper);
   --map-on-int-4: var(--map-paper);
-  --int-soft: #2f2a23;
-  --int-ink: #d4c3a5;
+  --int-soft: #12391f;
+  --int-ink: #86efac;
 }
 
 .tm-int-1 rect { fill: var(--map-int-1); }
@@ -6549,4 +6549,14 @@ a.chip-remove {
     position: static;
     margin-left: auto;
   }
+}
+
+/* 종목 표의 종목 이름은 밑줄 없이 글자색으로만 누를 수 있음을 보인다(제보 30) */
+.map-name-link {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.map-name-link:focus-visible {
+  text-decoration: underline;
 }

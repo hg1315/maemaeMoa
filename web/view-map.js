@@ -329,7 +329,7 @@ export function splitByCategory(items, catOf = categoryOf) {
 
 function tableNode(items, size, category = 'all', divTotals = null) {
   const columns = [
-    { label: '종목', cell: (r) => h('a', { href: oneHash(r.name) }, r.name) },
+    { label: '종목', cell: (r) => h('a', { class: 'map-name-link', href: oneHash(r.name) }, r.name) },
     { label: '묶음', cell: (r) => r.group },
     { label: '보유 원가', cls: 'num', cell: (r) => formatWon(num(r.cost)) },
     { label: '매수 금액', cls: 'num', cell: (r) => formatWon(num(r.buy_amount)) },
