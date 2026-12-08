@@ -13,7 +13,7 @@ Object.assign(globalThis, {
   location: { hash: '', href: 'http://127.0.0.1/', origin: 'http://127.0.0.1' },
   document: { addEventListener: noop, documentElement: { getAttribute: () => null, setAttribute: noop }, querySelector: () => null, getElementById: () => null },
 });
-const { parseSigned, splitSign, withDirection, isDownIndex, journalGlance, withHiddenValues } = await import('../web/journal.js');
+const { parseSigned, splitSign, withDirection, isDownIndex, journalGlance, withHiddenValues, confirmedEntry } = await import('../web/journal.js');
 
 // 수익(원 칸): 억 ×10^8, 만 ×10^4, 원은 그대로. 소수 억도 정확히.
 assert.equal(parseSigned('3억', 'won'), 300000000);
@@ -89,4 +89,15 @@ assert.equal(Object.is(withHiddenValues(shown, { kospi: { change: 0 } }, { kospi
 const fresh = withHiddenValues(shown, null, { kospi: true });
 assert.deepEqual(fresh.kospi, { close: 100, change_pct: -0.5, change: null, individual: null, foreign: null, institution: null });
 assert.deepEqual(fresh.asset_ids, []);
+
+// 저장 직전 기존 일지 확인(0.22.3 검토): 확인된 날짜만 믿고, 아니면 다시 읽고, 못 읽으면 예외.
+let calls = 0;
+const fetchOld = async (day) => { calls += 1; return day === '2026-03-05' ? old : null; };
+assert.equal(await confirmedEntry('2026-03-05', { date: '2026-03-05', entry: old }, fetchOld), old);
+assert.equal(await confirmedEntry('2026-03-06', { date: '2026-03-06', entry: null }, fetchOld), null);
+assert.equal(calls, 0);
+assert.equal(await confirmedEntry('2026-03-05', { date: '2026-03-04', entry: null }, fetchOld), old);
+assert.equal(await confirmedEntry('2026-03-05', null, fetchOld), old);
+assert.equal(calls, 2);
+await assert.rejects(confirmedEntry('2026-03-05', { date: '2026-03-04', entry: null }, async () => { throw new Error('offline'); }));
 console.log('OK');

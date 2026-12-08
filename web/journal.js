@@ -133,6 +133,23 @@ export function withHiddenValues(body, previous, downs = {}) {
   return out;
 }
 
+/** 서버에서 그 날짜의 일지를 읽는다. 없으면 null, 읽지 못하면 예외. */
+async function fetchJournalEntry(day) {
+  const res = await api.listJournal({ from: day, to: day, limit: 1 });
+  if (!res || !Array.isArray(res.items)) throw new Error('bad journal response');
+  return res.items.find((item) => item && item.date === day) || null;
+}
+
+/**
+ * 저장 직전에 숨긴 값을 옮길 기존 일지. known({date, entry})이 그 날짜로 확인된 것이면 그대로 쓰고,
+ * 아니면 fetchEntry(day)로 다시 읽는다. 읽지 못하면 예외를 그대로 던진다(앱 제보 39 이후 데이터 보호).
+ */
+export async function confirmedEntry(day, known, fetchEntry) {
+  if (known && known.date === day) return known.entry || null;
+  const found = await fetchEntry(day);
+  return found && typeof found === 'object' ? found : null;
+}
+
 // ---------- 보기 ----------
 
 function indexLine(name, index) {
@@ -248,6 +265,8 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
   let saving = false;
   let asking = false;
   let loaded = entry && isValidYmd(entry.date) ? entry : null;
+  // 서버가 확인해 준 날짜의 일지(없으면 entry: null). 숨긴 값을 옮길 때 이것만 믿는다.
+  let known = loaded ? { date: loaded.date, entry: loaded } : null;
   let loadToken = 0;
   let open = true;
   const fields = {};
@@ -414,13 +433,13 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
     if (!isValidYmd(day)) return;
     let found = null;
     try {
-      const res = await api.listJournal({ from: day, to: day, limit: 1 });
-      found = Array.isArray(res.items) ? res.items.find((item) => item && item.date === day) || null : null;
+      found = await fetchJournalEntry(day);
     } catch {
-      if (mine === loadToken) dateNote.textContent = '이 날짜의 일지를 읽지 못했습니다. 저장하면 이 내용으로 씁니다.';
+      if (mine === loadToken) dateNote.textContent = '이 날짜의 일지를 읽지 못했습니다. 저장할 때 다시 읽어 봅니다.';
       return;
     }
     if (mine !== loadToken || !open) return;
+    known = { date: day, entry: found };
     const clean = force || snapshot() === initial;
     if (found && clean) {
       loaded = found;
@@ -474,7 +493,7 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
     f.control.scrollIntoView({ block: 'center' });
   }
 
-  function collect() {
+  function collect(previous) {
     const errors = [];
     if (!isValidYmd(dateIn.value)) errors.push(['date', '날짜를 고르세요.']);
     const read = (key, { kind = 'index', integer = false, positive = false } = {}) => {
@@ -513,7 +532,7 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
     body.memo = memoIn.value.trim() || null;
     if (errors.length) return { errors };
     // 숨긴 값(전일 대비·순매수·캡처)은 이 날짜의 기존 일지에서 그대로 옮긴다(앱 제보 39).
-    const full = withHiddenValues(body, loaded && loaded.date === dateIn.value ? loaded : null, down);
+    const full = withHiddenValues(body, previous, down);
     const empty =
       MARKETS.every(([key]) => INDEX_FIELDS.every((field) => full[key][field] === null)) &&
       full.today_profit === null &&
@@ -585,15 +604,35 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
     event.preventDefault();
     if (saving) return;
     clearErrors();
-    const result = collect();
+    const day = dateIn.value;
+    saving = true;
+    setBusy(true, '저장하는 중…');
+    // 이 날짜의 기존 일지를 서버에서 확인하지 못했으면 다시 읽는다. 못 읽으면 숨긴 값을 지우지 않도록 저장하지 않는다.
+    let previous;
+    try {
+      previous = isValidYmd(day) ? await confirmedEntry(day, known, fetchJournalEntry) : null;
+    } catch (err) {
+      saving = false;
+      setBusy(false);
+      formMsg.textContent =
+        err && (err.status === 404 || err.status === 405)
+          ? '이 서버는 아직 시장 일지를 지원하지 않습니다. 서버를 0.22.0 이상으로 올리면 쓸 수 있습니다.'
+          : '이 날짜의 기존 일지를 확인하지 못해 저장하지 않았습니다. 연결을 확인한 뒤 저장을 다시 누르세요.';
+      return;
+    }
+    if (isValidYmd(day)) {
+      known = { date: day, entry: previous };
+      loaded = previous;
+      showMode();
+    }
+    const result = collect(previous);
     if (result.errors) {
+      saving = false;
+      setBusy(false);
       for (const [key, message] of result.errors) if (!setError(key, message)) formMsg.textContent = message;
       focusField(result.errors[0][0]);
       return;
     }
-    const day = dateIn.value;
-    saving = true;
-    setBusy(true, '저장하는 중…');
     try {
       const saved = await api.putJournal(day, result.body);
       bumpData();
