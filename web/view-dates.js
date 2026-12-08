@@ -89,7 +89,9 @@ export async function renderDates(container, route, ctx) {
   let month = inRangeMonth(params.get('month')) ? params.get('month') : selMonth;
   let viewYear = yearParam(params.get('year'), () => true) ?? yearOfMonth(selMonth);
   // 년 판의 첫 해(주소 decade). 기록이 있는 가장 이른 해를 알면 그 해부터 10해씩, 모르면 10년 단위(앱 제보 33).
-  let viewDecade = yearParam(params.get('decade'), () => true) ?? decadeOf(yearOfMonth(selMonth));
+  // 주소의 decade는 첫 해를 처음 알았을 때 그 판에 맞춰 한 번 쓴다(urlDecade).
+  let urlDecade = yearParam(params.get('decade'), () => true);
+  let viewDecade = decadeOf(urlDecade ?? yearOfMonth(selMonth));
   let firstYear = null;
   let unit = LEVELS.includes(params.get('unit')) ? params.get('unit') : 'day';
   // 달에 들어갔는데 고를 날짜를 아직 정하지 못한 상태: null | 'pending' | 'failed'
@@ -336,6 +338,7 @@ export async function renderDates(container, route, ctx) {
       viewYear = selYear();
       paintMonthRange();
     } else {
+      urlDecade = null; // 사용자가 판을 옮겼다
       viewDecade = yearPage(selYear());
       paintYearRange();
     }
@@ -596,6 +599,7 @@ export async function renderDates(container, route, ctx) {
 
   function showYearRange(start) {
     if (!(start + 9 >= lowestYear() && start <= MAX_YEAR) || unit !== 'year') return;
+    urlDecade = null;
     viewDecade = yearPage(start);
     paintYearRange();
     paintSumActions();
@@ -613,14 +617,23 @@ export async function renderDates(container, route, ctx) {
     return first;
   }
 
-  /** 가장 이른 해가 바뀌면 지금 판의 범위와 ‹ 단추를 다시 맞춘다. 년 판은 고른 해가 있는 판으로 간다. */
+  /**
+   * 가장 이른 해가 바뀌면 지금 판의 범위와 ‹ 단추를 다시 맞춘다. 처음 알았을 때 주소에 decade가 있으면
+   * 그 해가 든 판(가장 이른 해보다 앞이면 가장 이른 해의 판)을 지키고, 아니면 고른 해가 있는 판으로 간다.
+   */
   function applyFirstYear(items) {
     const first = firstRecordYear(items);
+    const asked = urlDecade;
+    urlDecade = null;
     if (first === firstYear) return;
     firstYear = first;
     if (!root.isConnected) return;
     if (unit === 'year') {
-      viewDecade = yearPage(selYear());
+      if (asked === null) viewDecade = yearPage(selYear());
+      else {
+        const page = yearPage(asked);
+        viewDecade = page + 9 < lowestYear() ? yearPage(lowestYear()) : page;
+      }
       paintYearRange();
       paintSumActions();
       syncRoute();
