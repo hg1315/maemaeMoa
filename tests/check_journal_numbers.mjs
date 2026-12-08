@@ -115,4 +115,13 @@ assert.equal(Number.isNaN(parseSignedWon('abc')), true);
 assert.deepEqual(journalGlance({ date: '2026-03-07', today_profit: 1234 }).value, { text: '+1,234원', cls: 'pnl-plus' });
 assert.deepEqual(journalGlance({ date: '2026-03-07', today_profit: -1234 }).value, { text: '-1,234원', cls: 'pnl-minus' });
 assert.deepEqual(journalGlance({ date: '2026-03-07', today_profit: 0 }).value, { text: '0원', cls: 'pnl-zero' });
+// 목록 순서(0.22.5, 앱 제보 41): 주소 > 기억 > 최신순. 오래된순만 주소에 싣는다.
+const { journalHash, journalOrder } = await import('../web/view-journal.js');
+assert.equal(journalOrder(null, null), 'desc');
+assert.equal(journalOrder(null, 'asc'), 'asc');
+assert.equal(journalOrder('desc', 'asc'), 'desc');
+assert.equal(journalOrder('asc', 'desc'), 'asc');
+assert.equal(journalOrder('up', 'sideways'), 'desc');
+assert.equal(journalHash('asc'), '#/journal?order=asc');
+assert.equal(journalHash('desc'), '#/journal');
 console.log('OK');
