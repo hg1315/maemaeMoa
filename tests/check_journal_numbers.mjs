@@ -13,7 +13,7 @@ Object.assign(globalThis, {
   location: { hash: '', href: 'http://127.0.0.1/', origin: 'http://127.0.0.1' },
   document: { addEventListener: noop, documentElement: { getAttribute: () => null, setAttribute: noop }, querySelector: () => null, getElementById: () => null },
 });
-const { parseSigned, splitSign, withDirection, isDownIndex, journalGlance, withHiddenValues, confirmedEntry } = await import('../web/journal.js');
+const { parseSigned, splitSign, withDirection, isDownIndex, journalGlance, withHiddenValues, confirmedEntry, parseSignedWon } = await import('../web/journal.js');
 
 // 수익(원 칸): 억 ×10^8, 만 ×10^4, 원은 그대로. 소수 억도 정확히.
 assert.equal(parseSigned('3억', 'won'), 300000000);
@@ -100,4 +100,19 @@ assert.equal(await confirmedEntry('2026-03-05', { date: '2026-03-04', entry: nul
 assert.equal(await confirmedEntry('2026-03-05', null, fetchOld), old);
 assert.equal(calls, 2);
 await assert.rejects(confirmedEntry('2026-03-05', { date: '2026-03-04', entry: null }, async () => { throw new Error('offline'); }));
+
+// 누적 수익 칸(0.22.4, 앱 제보 40): 부호를 그대로 적는다. -0은 0.
+assert.equal(parseSignedWon('-1,234'), -1234);
+assert.equal(parseSignedWon('1.5억'), 150000000);
+assert.equal(parseSignedWon('-300만'), -3000000);
+assert.equal(parseSignedWon('+12'), 12);
+assert.equal(parseSignedWon('▼5'), -5);
+assert.equal(Object.is(parseSignedWon('-0'), 0), true);
+assert.equal(Object.is(parseSignedWon('-0만'), 0), true);
+assert.equal(parseSignedWon(''), null);
+assert.equal(Number.isNaN(parseSignedWon('abc')), true);
+// 표시는 실현손익과 같은 규칙(formatPnl): +빨강·-파랑·0은 부호 없이. 목록·일 카드는 헤드리스 점검으로 본다.
+assert.deepEqual(journalGlance({ date: '2026-03-07', today_profit: 1234 }).value, { text: '+1,234원', cls: 'pnl-plus' });
+assert.deepEqual(journalGlance({ date: '2026-03-07', today_profit: -1234 }).value, { text: '-1,234원', cls: 'pnl-minus' });
+assert.deepEqual(journalGlance({ date: '2026-03-07', today_profit: 0 }).value, { text: '0원', cls: 'pnl-zero' });
 console.log('OK');

@@ -7,7 +7,7 @@ import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
 import { confirmDialog, focusSheetStart, openModal, toast } from './components.js';
-import { assetHash, groupDigits, isNum, NONE, signClass, thumbUrl } from './format.js';
+import { assetHash, formatPnl, groupDigits, isNum, NONE, signClass, thumbUrl } from './format.js';
 import { formatDateLong, formatDateWeekday, isValidYmd, parseYmd, todayYmd, weekday } from './dates.js';
 
 export const PROFIT_LABEL = '평가 기준 수익, 직접 입력';
@@ -24,8 +24,8 @@ const INVESTORS = [
 const INDEX_FIELDS = ['close', 'change', 'change_pct', 'individual', 'foreign', 'institution'];
 // 고른 방향이 부호가 되는 칸(앱 제보 36).
 const DIRECTED_FIELDS = ['change', 'change_pct'];
-const PROFIT_KEYS = ['today_profit', 'total_profit'];
-const SIGN_KEYS = [...MARKETS.map(([key]) => key), ...PROFIT_KEYS];
+// 0.22.4(앱 제보 40): 오늘의 손익만 수익/손실 고르기, 누적 수익은 부호를 그대로 적는 금액 칸.
+const SIGN_KEYS = [...MARKETS.map(([key]) => key), 'today_profit'];
 // 0.22.3(앱 제보 39): 시트에는 지수와 등락률만 보인다. 나머지(전일 대비·순매수·캡처)는 숨기고 고칠 때 그대로 실어 보낸다.
 const FORM_INDEX_FIELDS = ['close', 'change_pct'];
 const HIDDEN_INDEX_FIELDS = INDEX_FIELDS.filter((field) => !FORM_INDEX_FIELDS.includes(field));
@@ -108,6 +108,12 @@ export function withDirection(n, down) {
   return a === 0 ? 0 : down ? -a : a;
 }
 
+/** 부호를 그대로 적는 금액 칸(누적 수익, 앱 제보 40) → 원. 빈 칸 null, 못 읽으면 NaN, -0은 0. */
+export function parseSignedWon(text) {
+  const n = parseSigned(text, 'won');
+  return n === 0 ? 0 : n;
+}
+
 /** 저장된 지수의 방향: change(0이거나 없으면 change_pct)가 음수면 하락. 모르면 상승. */
 export function isDownIndex(index) {
   const ix = index && typeof index === 'object' ? index : {};
@@ -186,11 +192,12 @@ function indexLine(name, index) {
 
 function profitLine(label, value) {
   if (!isNum(value)) return null;
+  const pnl = formatPnl(value);
   return h(
     'p',
     { class: 'mj-profit' },
     h('span', { class: 'mj-profit-label' }, label),
-    h('span', { class: `mj-profit-value num ${signClass(value)}` }, signed(value, `${groupDigits(value)}원`)),
+    h('span', { class: `mj-profit-value num ${pnl.cls}` }, pnl.text),
   );
 }
 
@@ -230,7 +237,7 @@ export function journalGlance(entry) {
   const date = p ? `${p.m}. ${p.d}.(${'일월화수목금토'[weekday(p.y, p.m, p.d)]})` : entry && typeof entry.date === 'string' ? entry.date : '';
   let value = null;
   if (entry && isNum(entry.today_profit)) {
-    value = { text: signed(entry.today_profit, `${groupDigits(entry.today_profit)}원`), cls: signClass(entry.today_profit) };
+    value = formatPnl(entry.today_profit);
   } else {
     const ix = entry && entry.kospi && typeof entry.kospi === 'object' ? entry.kospi : {};
     if (isNum(ix.change_pct)) value = { text: `코스피 ${signed(ix.change_pct, `${decimalText(ix.change_pct, 2)}%`)}`, cls: signClass(ix.change_pct) };
@@ -365,13 +372,24 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
     pickers[key] = { ...pick, box: el };
     return el;
   };
+  // 누적 수익(앱 제보 40): 고르기 없이 부호를 그대로 적는다. 글자색은 적은 값의 부호를 따른다.
+  const totalBox = fieldBox('total_profit', '누적 수익(원)', inputs.total_profit, {
+    hint: '손실이면 앞에 - 를 붙이세요.',
+    cls: 'mj-profit-field',
+  });
+  const paintTotal = () => {
+    const n = parseSignedWon(inputs.total_profit.value);
+    totalBox.classList.toggle('is-up', n > 0);
+    totalBox.classList.toggle('is-down', n < 0);
+  };
+  inputs.total_profit.addEventListener('input', paintTotal);
   const profitSet = h(
     'fieldset',
     { class: 'mj-set mj-profit-set' },
     h('legend', { class: 'mj-legend' }, PROFIT_LABEL),
     h('p', { class: 'field-hint' }, PROFIT_HINT),
     profitBox('today_profit', '오늘의 손익'),
-    profitBox('total_profit', '누적 수익'),
+    totalBox,
   );
   for (const key of SIGN_KEYS) setDown(key, false);
   const memoIn = h('textarea', { class: 'input', rows: 2, maxlength: 1000 });
@@ -399,7 +417,7 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
   const dialog = h(
     'dialog',
     { class: 'dialog dialog-sheet trade-sheet journal-sheet', 'aria-labelledby': titleId },
-    h('div', { class: 'sheet-head' }, title, h('p', { class: 'hint' }, '지수와 수익은 아는 것만 적어도 됩니다. 오르내림과 수익·손실은 단추로 고릅니다.')),
+    h('div', { class: 'sheet-head' }, title, h('p', { class: 'hint' }, '지수와 수익은 아는 것만 적어도 됩니다. 오르내림과 오늘의 수익·손실은 단추로 고릅니다.')),
     form,
   );
 
@@ -411,11 +429,10 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
       for (const field of FORM_INDEX_FIELDS) inputs[`${key}.${field}`].value = inputText(ix[field], field, { unsigned: DIRECTED_FIELDS.includes(field) });
       setDown(key, isDownIndex(ix));
     }
-    for (const key of PROFIT_KEYS) {
-      const value = data ? data[key] : null;
-      inputs[key].value = inputText(value, key, { unsigned: true });
-      setDown(key, isNum(value) && value < 0);
-    }
+    inputs.today_profit.value = inputText(data ? data.today_profit : null, 'today_profit', { unsigned: true });
+    setDown('today_profit', Boolean(data) && isNum(data.today_profit) && data.today_profit < 0);
+    inputs.total_profit.value = inputText(data ? data.total_profit : null, 'total_profit');
+    paintTotal();
     memoIn.value = data && typeof data.memo === 'string' ? data.memo : '';
   }
 
@@ -528,7 +545,8 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
       };
     }
     body.today_profit = directed('today_profit', 'today_profit', { kind: 'won', integer: true });
-    body.total_profit = directed('total_profit', 'total_profit', { kind: 'won', integer: true });
+    const total = read('total_profit', { kind: 'won', integer: true });
+    body.total_profit = total === 0 ? 0 : total;
     body.memo = memoIn.value.trim() || null;
     if (errors.length) return { errors };
     // 숨긴 값(전일 대비·순매수·캡처)은 이 날짜의 기존 일지에서 그대로 옮긴다(앱 제보 39).
