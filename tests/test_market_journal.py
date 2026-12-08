@@ -234,6 +234,30 @@ class MarketJournalSuggestTests(JournalCase):
         self.assertEqual(self.get_asset(asset["id"])["kind"], "memo")
 
 
+# 0.22.2(앱 제보 36): 부호 없이 `하락`·`상승` 낱말로만 방향을 적은 화면. 상승·하락 종목 수 줄은 방향이 아니다.
+WORD_SCREEN_TEXT = """코스피
+1,111.11
+11.11 1.01% 하락
+상승 333 하락 444
+코스닥
+222.22
+2.22 0.99% 상승
+"""
+
+
+class MarketJournalWordDirectionTests(JournalCase):
+    ENV = {"MOA_OCR": "auto"}
+
+    def app_options(self):
+        return {"ocr": lambda path: WORD_SCREEN_TEXT, "sync_analysis": True}
+
+    def test_reads_fall_word(self):
+        asset = self.upload_one(metadata={"kind": "memo", "dates": ["2026-03-12"], "tags": ["시장 일지"]})
+        body = self.get_json("/api/market-journal/suggest", asset_id=asset["id"])
+        self.assertEqual((body["kospi"]["change"], body["kospi"]["change_pct"]), (-11.11, -1.01))
+        self.assertEqual((body["kosdaq"]["change"], body["kosdaq"]["change_pct"]), (2.22, 0.99))
+
+
 class MarketJournalMigrationTests(JournalCase):
     def test_version_5_database_gets_journal_tables(self):
         asset = self.upload_one()

@@ -8,7 +8,7 @@ import { api, uploadFile } from './api.js';
 import { bumpData } from './state.js';
 import { confirmDialog, focusSheetStart, openModal, toast } from './components.js';
 import { assetHash, groupDigits, isNum, NONE, signClass, thumbUrl } from './format.js';
-import { formatDateLong, formatDateWeekday, isValidYmd, todayYmd } from './dates.js';
+import { formatDateLong, formatDateWeekday, isValidYmd, parseYmd, todayYmd, weekday } from './dates.js';
 
 export const PROFIT_LABEL = '평가 기준 수익, 직접 입력';
 const PROFIT_HINT = '증권 앱이 보여 주는 수익을 옮겨 적는 참고 기록입니다. 실현손익 합계에 더하지 않습니다. 1.5억·300만처럼 적어도 됩니다.';
@@ -22,6 +22,11 @@ const INVESTORS = [
   ['institution', '기관'],
 ];
 const INDEX_FIELDS = ['close', 'change', 'change_pct', 'individual', 'foreign', 'institution'];
+// 오르내림에 따라 글자색이 바뀌는 칸과, 고른 방향이 부호가 되는 칸(앱 제보 36).
+const SIGNED_FIELDS = ['close', 'change', 'change_pct'];
+const DIRECTED_FIELDS = ['change', 'change_pct'];
+const PROFIT_KEYS = ['today_profit', 'total_profit'];
+const SIGN_KEYS = [...MARKETS.map(([key]) => key), ...PROFIT_KEYS];
 const MAX_ASSETS = 10;
 const UPLOAD_META = { kind: 'memo', tags: ['시장 일지'], title: '시장 일지 캡처' };
 const ANALYSIS_WAIT_MS = 40000;
@@ -80,10 +85,35 @@ export function parseSigned(text, kind = 'index') {
   return Number(`${m[1]}${shiftDecimal(m[2], places)}`);
 }
 
-function inputText(value, field) {
+function inputText(value, field, { unsigned = false } = {}) {
   if (!isNum(value)) return '';
   const digits = ['close', 'change', 'change_pct'].includes(field) ? 2 : 0;
-  return `${value < 0 ? '-' : ''}${decimalText(value, digits)}`;
+  return `${value < 0 && !unsigned ? '-' : ''}${decimalText(value, digits)}`;
+}
+
+/**
+ * 칸 앞의 부호를 떼어 낸다(앱 제보 36·37). ▼·-·−는 -1, ▲·+는 1, 없으면 0.
+ * 오르내림·수익/손실은 단추로 고르므로 칸에는 부호 없는 수만 남긴다.
+ */
+export function splitSign(text) {
+  const s = String(text);
+  const m = /^(\s*)([+\-▲▼−–△▽＋－])/.exec(s);
+  if (!m) return { sign: 0, text: s };
+  return { sign: '+▲△＋'.includes(m[2]) ? 1 : -1, text: s.slice(m[0].length) };
+}
+
+/** 부호 없는 수에 고른 방향을 붙인다. down이면 음수. null·NaN은 그대로, 0은 -0이 아니라 0. */
+export function withDirection(n, down) {
+  if (n === null || Number.isNaN(n)) return n;
+  const a = Math.abs(n);
+  return a === 0 ? 0 : down ? -a : a;
+}
+
+/** 저장된 지수의 방향: change(0이거나 없으면 change_pct)가 음수면 하락. 모르면 상승. */
+export function isDownIndex(index) {
+  const ix = index && typeof index === 'object' ? index : {};
+  if (isNum(ix.change) && ix.change !== 0) return ix.change < 0;
+  return isNum(ix.change_pct) && ix.change_pct < 0;
 }
 
 // ---------- 보기 ----------
@@ -104,7 +134,7 @@ function indexLine(name, index) {
       'p',
       { class: 'mj-index-head' },
       h('span', { class: 'mj-index-name' }, name),
-      h('span', { class: 'mj-index-close num' }, isNum(ix.close) ? decimalText(ix.close, 2) : NONE),
+      h('span', { class: `mj-index-close num ${parts.length ? cls : ''}`.trim() }, isNum(ix.close) ? decimalText(ix.close, 2) : NONE),
       parts.length ? h('span', { class: `mj-index-change num ${cls}` }, parts.join(' ')) : null,
     ),
     investors.length
@@ -155,6 +185,24 @@ export function journalBody(entry) {
     typeof entry.memo === 'string' && entry.memo ? h('p', { class: 'mj-memo' }, entry.memo) : null,
     thumbs(entry.assets),
   );
+}
+
+/**
+ * 홈 칸(앱 제보 38)에 쓰는 가장 최근 일지 요약: 짧은 날짜('12. 8.(월)')와 값 한 줄.
+ * 값은 오늘의 투자수익(수익 빨강·손실 파랑), 없으면 코스피 전일 대비(▲ 빨강·▼ 파랑), 그것도 없으면 null.
+ */
+export function journalGlance(entry) {
+  const p = entry ? parseYmd(entry.date) : null;
+  const date = p ? `${p.m}. ${p.d}.(${'일월화수목금토'[weekday(p.y, p.m, p.d)]})` : entry && typeof entry.date === 'string' ? entry.date : '';
+  let value = null;
+  if (entry && isNum(entry.today_profit)) {
+    value = { text: signed(entry.today_profit, `${groupDigits(entry.today_profit)}원`), cls: signClass(entry.today_profit) };
+  } else {
+    const ix = entry && entry.kospi && typeof entry.kospi === 'object' ? entry.kospi : {};
+    if (isNum(ix.change)) value = { text: `코스피 ${ix.change > 0 ? '▲' : ix.change < 0 ? '▼' : ''}${decimalText(ix.change, 2)}`, cls: signClass(ix.change) };
+    else if (isNum(ix.change_pct)) value = { text: `코스피 ${signed(ix.change_pct, `${decimalText(ix.change_pct, 2)}%`)}`, cls: signClass(ix.change_pct) };
+  }
+  return { date, value };
 }
 
 /** 목록·달력의 카드. onEdit가 있으면 `고치기` 단추. */
@@ -219,7 +267,7 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
   });
   const dateNote = h('p', { class: 'field-hint', role: 'status' });
 
-  function fieldBox(key, label, control, { hint = null, cls = '' } = {}) {
+  function fieldBox(key, label, control, { hint = null, cls = '', before = null } = {}) {
     if (!control.id) control.id = uid('mj');
     const msg = h('p', { class: 'field-msg is-error', id: uid('err'), role: 'alert' });
     const hintEl = hint ? h('p', { class: 'field-hint', id: uid('hint') }, hint) : null;
@@ -230,34 +278,89 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
       control.removeAttribute('aria-invalid');
       formMsg.textContent = '';
     });
-    return h('div', { class: `field ${cls}`.trim(), 'data-field': key }, h('label', { class: 'field-label', for: control.id }, label), control, hintEl, msg);
+    return h(
+      'div',
+      { class: `field ${cls}`.trim(), 'data-field': key },
+      h('label', { class: 'field-label', for: control.id }, label),
+      before ? h('div', { class: 'mj-amount-row' }, before, control) : control,
+      hintEl,
+      msg,
+    );
   }
 
   const numIn = (placeholder) =>
     h('input', { type: 'text', class: 'input num-input', inputmode: 'decimal', autocomplete: 'off', enterkeyhint: 'next', placeholder });
 
+  /** 두 갈래 고르기(▲ 상승/▼ 하락, 수익/손실). 누르면 onPick(down). */
+  function upDown(labelText, upText, downText, onPick) {
+    const upBtn = h('button', { type: 'button', class: 'seg-btn mj-pick-up', onclick: () => onPick(false) }, upText);
+    const downBtn = h('button', { type: 'button', class: 'seg-btn mj-pick-down', onclick: () => onPick(true) }, downText);
+    const group = h('div', { class: 'segmented segmented-fill seg-2 mj-dir', role: 'group', 'aria-label': labelText }, upBtn, downBtn);
+    const show = (isDown) => {
+      upBtn.setAttribute('aria-pressed', String(!isDown));
+      downBtn.setAttribute('aria-pressed', String(isDown));
+    };
+    return { group, show };
+  }
+
+  // 오르내림(앱 제보 36)·수익/손실(앱 제보 37): true면 하락·손실. 칸에는 부호 없는 수를 적는다.
+  const down = {};
+  const pickers = {};
+  function setDown(key, value) {
+    down[key] = Boolean(value);
+    const p = pickers[key];
+    if (!p) return;
+    p.show(down[key]);
+    p.box.classList.toggle('is-down', down[key]);
+    p.box.classList.toggle('is-up', !down[key]);
+  }
+  /** 칸 앞에 적은 부호(-·▼·+·▲)는 방향을 바꾸고 지운다. */
+  function watchSign(input, key) {
+    input.addEventListener('input', () => {
+      const { sign, text } = splitSign(input.value);
+      if (!sign) return;
+      input.value = text;
+      setDown(key, sign < 0);
+    });
+  }
+
   // 칸: inputs['kospi.close'] …
   const inputs = {};
   const marketSets = MARKETS.map(([key, name]) => {
-    for (const field of INDEX_FIELDS) inputs[`${key}.${field}`] = numIn(field === 'close' ? '0.00' : field === 'change_pct' ? '+0.00' : '-0');
-    const box = (field, label) => fieldBox(`${key}.${field}`, label, inputs[`${key}.${field}`]);
-    return h(
+    for (const field of INDEX_FIELDS) inputs[`${key}.${field}`] = numIn(SIGNED_FIELDS.includes(field) ? '0.00' : '-0');
+    const box = (field, label) => fieldBox(`${key}.${field}`, label, inputs[`${key}.${field}`], { cls: SIGNED_FIELDS.includes(field) ? 'mj-signed' : '' });
+    const pick = upDown(`${name} 오르내림`, '▲ 상승', '▼ 하락', (d) => setDown(key, d));
+    watchSign(inputs[`${key}.change`], key);
+    watchSign(inputs[`${key}.change_pct`], key);
+    const set = h(
       'fieldset',
-      { class: 'mj-set' },
+      { class: 'mj-set mj-market', 'data-market': key },
       h('legend', { class: 'mj-legend' }, name),
+      pick.group,
       h('div', { class: 'mj-grid' }, box('close', '종가'), box('change', '전일 대비'), box('change_pct', '등락률(%)')),
       h('div', { class: 'mj-grid' }, INVESTORS.map(([field, label]) => box(field, `${label}(억원)`))),
     );
+    pickers[key] = { ...pick, box: set };
+    return set;
   });
-  inputs.today_profit = numIn('-0');
+  inputs.today_profit = numIn('0');
   inputs.total_profit = numIn('0');
+  const profitBox = (key, label) => {
+    const pick = upDown(`${label} 수익·손실`, '수익', '손실', (d) => setDown(key, d));
+    watchSign(inputs[key], key);
+    const el = fieldBox(key, `${label}(원)`, inputs[key], { before: pick.group, cls: 'mj-profit-field' });
+    pickers[key] = { ...pick, box: el };
+    return el;
+  };
   const profitSet = h(
     'fieldset',
     { class: 'mj-set mj-profit-set' },
     h('legend', { class: 'mj-legend' }, PROFIT_LABEL),
     h('p', { class: 'field-hint' }, PROFIT_HINT),
-    h('div', { class: 'field-pair' }, fieldBox('today_profit', '오늘의 투자수익(원)', inputs.today_profit), fieldBox('total_profit', '누적 수익(원)', inputs.total_profit)),
+    profitBox('today_profit', '오늘의 투자수익'),
+    profitBox('total_profit', '누적 수익'),
   );
+  for (const key of SIGN_KEYS) setDown(key, false);
   const memoIn = h('textarea', { class: 'input', rows: 2, maxlength: 1000 });
 
   // 캡처
@@ -300,7 +403,7 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
   const dialog = h(
     'dialog',
     { class: 'dialog dialog-sheet trade-sheet journal-sheet', 'aria-labelledby': titleId },
-    h('div', { class: 'sheet-head' }, title, h('p', { class: 'hint' }, '지수와 수익은 아는 것만 적어도 됩니다. 내림·순매도·손실은 앞에 -를 붙입니다.')),
+    h('div', { class: 'sheet-head' }, title, h('p', { class: 'hint' }, '지수와 수익은 아는 것만 적어도 됩니다. 오르내림과 수익·손실은 단추로 고르고, 순매도만 앞에 -를 붙입니다.')),
     form,
   );
 
@@ -336,10 +439,14 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
   function fill(data) {
     for (const [key] of MARKETS) {
       const ix = data && data[key] && typeof data[key] === 'object' ? data[key] : {};
-      for (const field of INDEX_FIELDS) inputs[`${key}.${field}`].value = inputText(ix[field], field);
+      for (const field of INDEX_FIELDS) inputs[`${key}.${field}`].value = inputText(ix[field], field, { unsigned: DIRECTED_FIELDS.includes(field) });
+      setDown(key, isDownIndex(ix));
     }
-    inputs.today_profit.value = inputText(data ? data.today_profit : null, 'today_profit');
-    inputs.total_profit.value = inputText(data ? data.total_profit : null, 'total_profit');
+    for (const key of PROFIT_KEYS) {
+      const value = data ? data[key] : null;
+      inputs[key].value = inputText(value, key, { unsigned: true });
+      setDown(key, isNum(value) && value < 0);
+    }
     memoIn.value = data && typeof data.memo === 'string' ? data.memo : '';
     assets = data && Array.isArray(data.assets) ? data.assets.filter((a) => a && typeof a.id === 'string') : [];
     renderThumbs();
@@ -350,20 +457,20 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
     deleteBtn.hidden = !loaded;
   }
 
-  /** 빈 칸에만 읽은 값을 넣는다. 넣은 칸 수. */
+  /** 빈 칸에만 읽은 값을 넣는다. 넣은 칸 수. 방향 칸에 음수를 넣으면 하락·손실로 바꾼다(양수면 그대로). */
   function fillEmpty(read) {
     let count = 0;
-    const put = (input, value, field) => {
+    const put = (input, value, field, signKey = null) => {
       if (!isNum(value) || input.value.trim()) return;
-      input.value = inputText(value, field);
+      input.value = inputText(value, field, { unsigned: Boolean(signKey) });
+      if (signKey && value < 0) setDown(signKey, true);
       count += 1;
     };
     for (const [key] of MARKETS) {
       const ix = read && read[key] && typeof read[key] === 'object' ? read[key] : {};
-      for (const field of INDEX_FIELDS) put(inputs[`${key}.${field}`], ix[field], field);
+      for (const field of INDEX_FIELDS) put(inputs[`${key}.${field}`], ix[field], field, DIRECTED_FIELDS.includes(field) ? key : null);
     }
-    put(inputs.today_profit, read ? read.today_profit : null, 'today_profit');
-    put(inputs.total_profit, read ? read.total_profit : null, 'total_profit');
+    for (const key of PROFIT_KEYS) put(inputs[key], read ? read[key] : null, key, key);
     return count;
   }
 
@@ -458,7 +565,13 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
   // ----- 모으기 -----
 
   const snapshot = () =>
-    JSON.stringify([dateIn.value, ...Object.values(inputs).map((input) => input.value.replace(/[\s,]/g, '')), memoIn.value, assets.map((a) => a.id)]);
+    JSON.stringify([
+      dateIn.value,
+      ...Object.values(inputs).map((input) => input.value.replace(/[\s,]/g, '')),
+      SIGN_KEYS.map((key) => Boolean(down[key])),
+      memoIn.value,
+      assets.map((a) => a.id),
+    ]);
 
   function setError(key, message) {
     const f = fields[key];
@@ -504,16 +617,23 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
       return n;
     };
     const body = {};
+    // 방향 칸: 부호 없는 수에 고른 방향을 붙인다. 그래도 부호가 남아 있으면(붙여 넣기 등) 그 부호를 따른다.
+    const directed = (key, signKey, opts) => {
+      const n = read(key, opts);
+      if (n === null || Number.isNaN(n)) return n;
+      if (n < 0) setDown(signKey, true);
+      return withDirection(n, down[signKey]);
+    };
     for (const [key] of MARKETS) {
       body[key] = {
         close: read(`${key}.close`, { positive: true }),
-        change: read(`${key}.change`),
-        change_pct: read(`${key}.change_pct`),
+        change: directed(`${key}.change`, key),
+        change_pct: directed(`${key}.change_pct`, key),
       };
       for (const [field] of INVESTORS) body[key][field] = read(`${key}.${field}`, { kind: 'investor', integer: true });
     }
-    body.today_profit = read('today_profit', { kind: 'won', integer: true });
-    body.total_profit = read('total_profit', { kind: 'won', integer: true });
+    body.today_profit = directed('today_profit', 'today_profit', { kind: 'won', integer: true });
+    body.total_profit = directed('total_profit', 'total_profit', { kind: 'won', integer: true });
     body.memo = memoIn.value.trim() || null;
     body.asset_ids = assets.map((a) => a.id);
     if (errors.length) return { errors };

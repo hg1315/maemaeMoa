@@ -6821,3 +6821,62 @@ a.chip-remove {
 .journal-link {
   margin-top: 12px;
 }
+/* 시장 일지 오르내림·수익/손실 고르기(앱 제보 36·37) */
+.mj-dir {
+  margin: 4px 0 8px;
+}
+.mj-dir .mj-pick-up[aria-pressed="true"] {
+  background: var(--up);
+  color: var(--surface);
+  box-shadow: none;
+}
+.mj-dir .mj-pick-down[aria-pressed="true"] {
+  background: var(--down);
+  color: var(--surface);
+  box-shadow: none;
+}
+.mj-market.is-up .mj-signed .input,
+.mj-profit-field.is-up .input {
+  color: var(--up);
+}
+.mj-market.is-down .mj-signed .input,
+.mj-profit-field.is-down .input {
+  color: var(--down);
+}
+.mj-profit-set > .field-hint {
+  margin-bottom: 8px;
+}
+.mj-amount-row {
+  display: grid;
+  grid-template-columns: minmax(112px, 40%) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+.mj-amount-row .mj-dir {
+  margin: 0;
+}
+.mj-amount-row .input {
+  min-width: 0;
+  width: 100%;
+}
+/* 홈 요약 카드의 시장 일지 칸(앱 제보 38) */
+.sum-link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.sum-journal-link {
+  min-width: 0;
+  max-width: 100%;
+}
+.sum-journal-text {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  min-width: 0;
+}
+.sum-journal-date {
+  color: var(--text);
+}

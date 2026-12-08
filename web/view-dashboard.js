@@ -22,6 +22,7 @@ import { updateBand } from './app-update.js';
 import { moveBand } from './server-move.js';
 import { dividendsHash } from './view-dividends.js';
 import { loadQuestionIssues, questionCard } from './issues.js';
+import { journalGlance, openJournalDialog } from './journal.js';
 
 const WELCOME_KEY = 'moa-welcome-dismissed';
 // 홈만의 기간 칩(계약 F32). 공용 PERIODS(거래 내역)는 그대로 둔다.
@@ -272,6 +273,51 @@ function dividendRowCard(t, period) {
   );
 }
 
+/**
+ * 요약 카드의 시장 일지 칸(앱 제보 38): 배당금·이자 칸과 같은 모양. 가장 최근 일지의 날짜와 오늘의 투자수익(없으면 코스피 변동).
+ * 누르면 시장 일지 목록. 일지가 없으면 `기록하기`(오늘 날짜로 시트). 옛 서버거나 읽지 못하면 칸을 숨긴 채 둔다.
+ */
+function journalTile() {
+  const title = h('dt', null, '시장 일지');
+  const value = h('dd');
+  const tile = h('div', { class: 'sum-row sum-journal', hidden: true }, title, value);
+  api
+    .listJournal({ limit: 1 })
+    .then((res) => {
+      const items = res && Array.isArray(res.items) ? res.items.filter((item) => item && typeof item.date === 'string') : [];
+      const total = res && isNum(res.total) ? res.total : items.length;
+      if (!items.length) {
+        value.replaceChildren(
+          h(
+            'button',
+            { type: 'button', class: 'sum-link sum-link-btn', onclick: () => openJournalDialog({ onSaved: () => { location.hash = '#/journal'; } }) },
+            '기록하기',
+            h('span', { 'aria-hidden': 'true' }, ' ›'),
+          ),
+        );
+      } else {
+        const { date, value: glance } = journalGlance(items[0]);
+        title.textContent = `시장 일지 (${groupDigits(total)}건)`;
+        value.replaceChildren(
+          h(
+            'a',
+            { class: 'sum-link sum-journal-link', href: '#/journal' },
+            h(
+              'span',
+              { class: 'sum-journal-text' },
+              h('span', { class: 'sum-journal-date' }, date),
+              glance ? h('span', { class: `num ${glance.cls}` }, glance.text) : null,
+            ),
+            h('span', { 'aria-hidden': 'true' }, ' ›'),
+          ),
+        );
+      }
+      tile.hidden = false;
+    })
+    .catch(() => {});
+  return tile;
+}
+
 /** 시장 일지(F39)로 가는 줄. 홈의 모든 보기 아래에 있다. 평가 기준 수익은 실현손익과 따로 적는다. */
 function journalLink() {
   return h(
@@ -507,6 +553,7 @@ function summaryCard(t, listHash, period, scope) {
             h('a', { class: 'sum-link num', href: dividendsLink(period, 'interest') }, formatWon(t.interest_amount), h('span', { 'aria-hidden': 'true' }, ' ›')),
           )
         : null,
+      journalTile(),
     ),
     totalReturnTile(t, period, scope),
     h(

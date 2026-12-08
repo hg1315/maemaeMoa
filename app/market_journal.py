@@ -315,12 +315,14 @@ def read_screen(raw: str) -> dict[str, Any]:
                     target[key] = value
         if investors:
             continue
+        has_percent = False
         for match in _NUMBER.finditer(line):
             sign, digits, percent = match.groups()
             value = float(digits.replace(",", ""))
             if sign in ("-", "▼"):
                 signs[current] = True
             if percent:
+                has_percent = True
                 if target["change_pct"] is None and value < _INDEX_LIMIT["change_pct"]:
                     target["change_pct"] = round(value, 2)
             elif target["close"] is None:
@@ -328,6 +330,9 @@ def read_screen(raw: str) -> dict[str, Any]:
                     target["close"] = round(value, 2)
             elif target["change"] is None and value < _INDEX_LIMIT["change"]:
                 target["change"] = round(value, 2)
+        # 0.22.2(앱 제보 36): 등락률 줄에 `하락`만 적혀 있으면 내림이다(상승·하락 종목 수 줄은 둘 다 있어 건너뛴다).
+        if has_percent and "하락" in line and "상승" not in line:
+            signs[current] = True
     for market in MARKETS:
         if signs[market]:
             for field in ("change", "change_pct"):

@@ -13,7 +13,7 @@ Object.assign(globalThis, {
   location: { hash: '', href: 'http://127.0.0.1/', origin: 'http://127.0.0.1' },
   document: { addEventListener: noop, documentElement: { getAttribute: () => null, setAttribute: noop }, querySelector: () => null, getElementById: () => null },
 });
-const { parseSigned } = await import('../web/journal.js');
+const { parseSigned, splitSign, withDirection, isDownIndex, journalGlance } = await import('../web/journal.js');
 
 // 수익(원 칸): 억 ×10^8, 만 ×10^4, 원은 그대로. 소수 억도 정확히.
 assert.equal(parseSigned('3억', 'won'), 300000000);
@@ -41,4 +41,33 @@ assert.equal(parseSigned('1,234.56'), 1234.56);
 assert(Number.isNaN(parseSigned('3억', 'index')));
 
 assert.equal(parseSigned('  ', 'won'), null);
+
+// 오르내림·수익/손실 고르기(0.22.2, 앱 제보 36·37): 칸 앞 부호를 떼고 방향으로 바꾼다.
+assert.deepEqual(splitSign('-104.47'), { sign: -1, text: '104.47' });
+assert.deepEqual(splitSign('▼2.00'), { sign: -1, text: '2.00' });
+assert.deepEqual(splitSign('▲1.5'), { sign: 1, text: '1.5' });
+assert.deepEqual(splitSign('+300만'), { sign: 1, text: '300만' });
+assert.deepEqual(splitSign('−1.5억'), { sign: -1, text: '1.5억' });
+assert.deepEqual(splitSign('104.47'), { sign: 0, text: '104.47' });
+assert.deepEqual(splitSign(''), { sign: 0, text: '' });
+assert.equal(withDirection(104.47, true), -104.47);
+assert.equal(withDirection(2, false), 2);
+assert.equal(withDirection(-2, false), 2);
+assert.equal(withDirection(parseSigned('1.5억', 'won'), true), -150000000);
+assert(Object.is(withDirection(0, true), 0));
+assert.equal(withDirection(null, true), null);
+assert(Number.isNaN(withDirection(Number.NaN, true)));
+assert.equal(isDownIndex({ change: -1.5, change_pct: -0.5 }), true);
+assert.equal(isDownIndex({ change: 0, change_pct: -0.5 }), true);
+assert.equal(isDownIndex({ change: null, change_pct: 0.5 }), false);
+assert.equal(isDownIndex({ change: 3, change_pct: null }), false);
+assert.equal(isDownIndex(null), false);
+
+// 홈 칸 요약(0.22.2, 앱 제보 38): 오늘의 투자수익, 없으면 코스피 변동.
+const g1 = journalGlance({ date: '2026-03-02', today_profit: -1200, kospi: { change: 5 } });
+assert.equal(g1.date, '3. 2.(월)');
+assert.deepEqual(g1.value, { text: '-1,200원', cls: 'pnl-minus' });
+const g2 = journalGlance({ date: '2026-03-03', today_profit: null, kospi: { change: -4.5, change_pct: -0.3 } });
+assert.deepEqual(g2.value, { text: '코스피 ▼4.50', cls: 'pnl-minus' });
+assert.equal(journalGlance({ date: '2026-03-04', today_profit: null, kospi: null }).value, null);
 console.log('OK');
