@@ -6613,3 +6613,193 @@ a.chip-remove {
 .sum-total .hint {
   margin: 0;
 }
+/* ===== 시장 일지(F39) ===== */
+.mj-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.mj-list > .mj-card + .mj-card {
+  border-top: 1px solid var(--line);
+}
+.mj-card {
+  padding: 12px 16px;
+  min-width: 0;
+}
+.mj-day .mj-card {
+  padding: 0;
+}
+.mj-day > .btn {
+  margin-top: 8px;
+}
+.mj-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+}
+.mj-date {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 700;
+}
+.mj-body {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.mj-index {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.mj-index-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.mj-index-name {
+  font-weight: 700;
+  color: var(--text-2);
+  min-width: 3.5em;
+}
+.mj-index-close {
+  font-size: var(--fs-lg);
+  font-weight: 700;
+}
+.mj-index-change {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.mj-investors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.mj-unit {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  align-self: center;
+}
+.mj-profits {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+}
+.mj-profit {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.mj-profit-label {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.mj-profit-value {
+  font-weight: 700;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.mj-profit-note {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.mj-memo {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+.mj-thumbs,
+.mj-edit-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.mj-thumb,
+.mj-edit-thumb {
+  position: relative;
+  display: block;
+  width: 64px;
+  height: 64px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--photo-bg);
+  flex: none;
+}
+.mj-thumb-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.mj-thumb-img.is-broken {
+  visibility: hidden;
+}
+.mj-thumb-remove {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  background: transparent;
+  border: 0;
+  color: #fff;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8));
+}
+.mj-set {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 0 0 12px;
+  padding: 8px 12px 4px;
+  min-width: 0;
+}
+.mj-legend {
+  padding: 0 4px;
+  font-weight: 700;
+  font-size: var(--fs-sm);
+}
+.mj-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 8px;
+}
+.mj-grid .field-label {
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mj-grid .input {
+  min-width: 0;
+  width: 100%;
+}
+.mj-intro {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+}
+.mj-intro .hint {
+  margin: 0;
+}
+.journal-link {
+  margin-top: 12px;
+}

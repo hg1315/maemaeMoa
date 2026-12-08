@@ -30,6 +30,17 @@ def upgrade(connection: sqlite3.Connection, version: int) -> None:
         _space_uuid(connection)
     if version < 5:
         _issue_question(connection)
+    if version < 6:
+        _market_journal(connection)
+
+
+def _market_journal(connection: sqlite3.Connection) -> None:
+    """6판(계약 F39): 시장 일지 표. database.SCHEMA가 이미 만들었으면 아무것도 하지 않는다(다른 자료는 그대로)."""
+    from . import database  # database가 이 모듈을 불러 쓰므로 여기서 불러온다.
+
+    for statement in database._SCHEMA_STATEMENTS:
+        if "market_journal" in statement:
+            connection.execute(statement)
 
 
 _ISSUES_V5 = """CREATE TABLE issues_v5 (

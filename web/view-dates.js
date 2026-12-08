@@ -1,6 +1,6 @@
 // 날짜별(#/calendar): 일·월·년·누적 네 단계(F12·F27). 달력은 하나다(F19): 거래/사진·기록일/업로드일 전환이 없고 사진은 기록일 기준만 쓴다.
 // - 누적(unit=all, F27): 격자 없이 전체 기간 종합과 연도별 누적 표. 오가는 전환은 확대·축소 없이 바로 바뀐다.
-// - 일: 월 달력과 고른 날의 거래(위)·캡처(아래). 월: 한 해 12개월(3×4). 년: 10해(3×4, 마지막 두 칸은 비움). 기록이 있는 첫 해부터 10해씩이고 그 앞으로는 가지 않는다(앱 제보 33).
+// - 일: 월 달력과 고른 날의 거래(위)·시장 일지(F39)·캡처(아래). 월: 한 해 12개월(3×4). 년: 10해(3×4, 마지막 두 칸은 비움). 기록이 있는 첫 해부터 10해씩이고 그 앞으로는 가지 않는다(앱 제보 33).
 // - 일 칸: 그날 실현손익 줄임값과 거래 수. 거래 없이 사진만 있는 날은 작은 점(접근성 이름에 '사진 N장').
 // - 칸의 초록은 사진(기록일) 또는 거래(거래일)가 한 건 이상 있는 기간이다.
 // - 예전 주소의 view=photos·basis=upload는 무시하고 같은 날짜·단계로 연다(주소에서 지운다).
@@ -32,6 +32,8 @@ import { recordButton, recordHint } from './components.js';
 import { missingNotes, tradesHash } from './view-trades.js';
 import { emptyPeriod, openMonthPicker, overviewMetrics, overviewMissing } from './calendar-overview.js';
 import { dataTable } from './table.js';
+import { api } from './api.js';
+import { journalCard, openJournalDialog } from './journal.js';
 import {
   MAX_YEAR,
   MIN_YEAR,
@@ -147,6 +149,15 @@ export async function renderDates(container, route, ctx) {
 
   const dayTitle = h('h2', { class: 'day-title' });
   const tradesBox = h('section', { class: 'card day-block' });
+  // 그날의 시장 일지(F39). 평가 기준 수익은 실현손익과 따로 보인다.
+  const journalList = h('div', { class: 'mj-day' });
+  const journalBox = h(
+    'section',
+    { class: 'card day-block' },
+    h('div', { class: 'day-card-head' }, h('div', null, h('h3', { class: 'block-title' }, '이날의 시장 일지'))),
+    journalList,
+  );
+  let journalToken = 0;
   const photosCount = h('p', { class: 'hint', role: 'status' });
   const photosList = h('div');
   const photosBox = h(
@@ -166,6 +177,7 @@ export async function renderDates(container, route, ctx) {
       h('button', { type: 'button', class: 'btn btn-icon', 'aria-label': '다음 날', onclick: () => shiftDay(1) }, '›'),
     ),
     tradesBox,
+    journalBox,
     photosBox,
   );
 
@@ -1051,6 +1063,39 @@ export async function renderDates(container, route, ctx) {
     return pager.load();
   }
 
+  /** 그날의 시장 일지. 없으면 짧은 안내와 기록 단추. 시장 일지를 모르는 옛 서버면 카드를 숨긴다. */
+  async function renderJournalDay() {
+    journalToken += 1;
+    const token = journalToken;
+    const date = selected;
+    const changed = () => loadJournalSoon();
+    journalList.replaceChildren(h('p', { class: 'hint', role: 'status' }, '불러오는 중…'));
+    let entry = null;
+    try {
+      const res = await api.listJournal({ from: date, to: date, limit: 1 });
+      entry = Array.isArray(res.items) ? res.items.find((item) => item && item.date === date) || null : null;
+    } catch (err) {
+      if (token !== journalToken) return;
+      journalBox.hidden = err.status === 404 || err.status === 405;
+      journalList.replaceChildren(h('p', { class: 'hint', role: 'status' }, '시장 일지를 불러오지 못했습니다.'));
+      return;
+    }
+    if (token !== journalToken) return;
+    journalBox.hidden = false;
+    if (entry) {
+      journalList.replaceChildren(journalCard(entry, { showDate: false, tag: 'div', onEdit: (e) => openJournalDialog({ entry: e, onSaved: changed, onDeleted: changed }) }));
+      return;
+    }
+    journalList.replaceChildren(
+      h('p', { class: 'hint' }, '이 날짜에 시장 일지가 없습니다.'),
+      h('button', { type: 'button', class: 'btn btn-small', onclick: () => openJournalDialog({ date, onSaved: changed, onDeleted: changed }) }, '시장 일지 기록'),
+    );
+  }
+
+  function loadJournalSoon() {
+    if (root.isConnected && unit === 'day') renderJournalDay();
+  }
+
   async function renderDay() {
     dayToken += 1;
     dayShownFor = selected;
@@ -1059,6 +1104,7 @@ export async function renderDates(container, route, ctx) {
     if (unit === 'day' && !selectedIsDefault && !restoreState) rememberDate(selected);
     dayTitle.textContent = formatDateLong(selected);
     renderTrades();
+    renderJournalDay();
     await renderPhotos();
   }
 
@@ -1072,6 +1118,7 @@ export async function renderDates(container, route, ctx) {
     if (unit === 'day') {
       loadMonth();
       loadDaySummary();
+      renderJournalDay();
       return;
     }
     if (unit === 'all') {

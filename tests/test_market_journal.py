@@ -1,0 +1,266 @@
+"""F39 시장 일지(앱 제보 34) 테스트. 기준: docs/api-contract.md "F39 / 0.22.0 시장 일지".
+
+숫자는 모두 지어낸 작은 값이다(실제 지수·수익이 아니다).
+"""
+
+import io
+import shutil
+import sqlite3
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from moa_testkit import OK, SESSION_TMP, MoaTestCase, requires  # noqa: E402
+
+ENTRY_KEYS = {"date", "kospi", "kosdaq", "today_profit", "total_profit", "memo", "assets", "created_at", "updated_at"}
+INDEX_KEYS = {"close", "change", "change_pct", "individual", "foreign", "institution"}
+EMPTY_INDEX = dict.fromkeys(INDEX_KEYS)
+
+SAMPLE = {
+    "kospi": {"close": 1234.56, "change": 12.34, "change_pct": 1.01, "individual": -111, "foreign": 222, "institution": -33},
+    "kosdaq": {"close": 456.78, "change": -4.5, "change_pct": -0.98, "individual": 44, "foreign": -55, "institution": 6},
+    "today_profit": -12345,
+    "total_profit": 678900,
+    "memo": "  반도체 강세  ",
+}
+
+# 지어낸 지수 화면 글자(인식 결과 모양). ▲·▼, 콤마, 억원 순매수, 원 금액.
+SCREEN_TEXT = """09:41
+코스피
+1,111.11
+▲ 11.11 +1.01%
+개인 -1,212 외국인 +343 기관 -56
+코스닥
+222.22
+▼ 2.22 -0.99%
+개인 +77
+외국인 -88
+기관 9
+오늘의 투자수익
+-54,321원
+누적 수익 1,098,765원
+"""
+
+
+class JournalCase(MoaTestCase):
+    def put(self, day, body, client=None):
+        return (client or self.client).put(f"/api/market-journal/{day}", json=body)
+
+    def put_ok(self, day, body):
+        response = self.put(day, body)
+        self.assertEqual(response.status_code, OK, response.text[:300])
+        entry = response.json()
+        self.assertEqual(set(entry), ENTRY_KEYS)
+        self.assertEqual(set(entry["kospi"]), INDEX_KEYS)
+        self.assertEqual(set(entry["kosdaq"]), INDEX_KEYS)
+        return entry
+
+    def assert_field_error(self, response, field=None):
+        self.assertEqual(response.status_code, 422, response.text[:300])
+        body = response.json()
+        self.assertIsInstance(body.get("detail"), str)
+        if field is not None:
+            self.assertEqual(body.get("field"), field)
+
+
+class MarketJournalApiTests(JournalCase):
+    def test_put_get_and_replace(self):
+        entry = self.put_ok("2026-03-02", {**SAMPLE, "asset_ids": []})
+        self.assertEqual(entry["date"], "2026-03-02")
+        self.assertEqual(entry["kospi"], SAMPLE["kospi"])
+        self.assertEqual(entry["kosdaq"], SAMPLE["kosdaq"])
+        self.assertEqual((entry["today_profit"], entry["total_profit"]), (-12345, 678900))
+        self.assertEqual(entry["memo"], "반도체 강세")
+        self.assertEqual(entry["assets"], [])
+        self.assertEqual(self.get_json("/api/market-journal/2026-03-02"), entry)
+
+        # 통째로 바꾼다: 빠진 키는 비운다. 만든 시각은 그대로.
+        replaced = self.put_ok("2026-03-02", {"total_profit": 5})
+        self.assertEqual(replaced["kospi"], EMPTY_INDEX)
+        self.assertEqual(replaced["kosdaq"], EMPTY_INDEX)
+        self.assertEqual((replaced["today_profit"], replaced["total_profit"], replaced["memo"]), (None, 5, None))
+        self.assertEqual(replaced["created_at"], entry["created_at"])
+
+    def test_rounds_and_accepts_partial_index(self):
+        entry = self.put_ok("2026-03-03", {"kospi": {"close": 100.456, "change_pct": 0}})
+        self.assertEqual(entry["kospi"], {**EMPTY_INDEX, "close": 100.46, "change_pct": 0})
+
+    def test_validation(self):
+        cases = [
+            ({}, None),
+            ({"memo": "   "}, None),
+            ({"kospi": {}, "kosdaq": None}, None),
+            ({"profit": 1}, None),
+            ({"kospi": {"open": 1}}, "kospi"),
+            ({"kospi": [1]}, "kospi"),
+            ({"kospi": {"close": 0}}, "kospi.close"),
+            ({"kospi": {"close": "1,000"}}, "kospi.close"),
+            ({"kosdaq": {"change": True}}, "kosdaq.change"),
+            ({"kosdaq": {"change_pct": 1000}}, "kosdaq.change_pct"),
+            ({"kosdaq": {"individual": 1.5}}, "kosdaq.individual"),
+            ({"kospi": {"foreign": 10**7}}, "kospi.foreign"),
+            ({"today_profit": 1.5}, "today_profit"),
+            ({"total_profit": 10**13}, "total_profit"),
+            ({"today_profit": "100"}, "today_profit"),
+            ({"memo": 3}, "memo"),
+            ({"memo": "가" * 1001}, "memo"),
+            ({"asset_ids": "x"}, "asset_ids"),
+            ({"asset_ids": ["00000000-0000-0000-0000-000000000000"]}, "asset_ids"),
+        ]
+        for body, field in cases:
+            with self.subTest(body=body):
+                self.assert_field_error(self.put("2026-03-04", body), field)
+        self.assert_field_error(self.put("2026-02-30", {"total_profit": 1}), "date")
+        self.assertEqual(self.client.get("/api/market-journal/2026-13-01").status_code, 422)
+        self.assertEqual(self.get_json("/api/market-journal")["total"], 0, "실패한 요청은 아무것도 남기지 않는다")
+
+    def test_not_found_and_delete(self):
+        missing = self.client.get("/api/market-journal/2026-03-05")
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(missing.json()["detail"], "시장 일지를 찾을 수 없습니다.")
+        self.assertEqual(self.client.delete("/api/market-journal/2026-03-05").status_code, 404)
+        self.put_ok("2026-03-05", {"memo": "메모만"})
+        self.assertEqual(self.client.delete("/api/market-journal/2026-03-05").json(), {"ok": True})
+        self.assertEqual(self.client.get("/api/market-journal/2026-03-05").status_code, 404)
+
+    def test_list_range_and_order(self):
+        for day in ("2026-01-05", "2026-02-10", "2026-02-11", "2026-03-01"):
+            self.put_ok(day, {"memo": day})
+        body = self.get_json("/api/market-journal")
+        self.assertEqual(body["total"], 4)
+        self.assertEqual([item["date"] for item in body["items"]], ["2026-03-01", "2026-02-11", "2026-02-10", "2026-01-05"])
+        ranged = self.get_json("/api/market-journal", **{"from": "2026-02-01", "to": "2026-02-28", "order": "asc"})
+        self.assertEqual([item["date"] for item in ranged["items"]], ["2026-02-10", "2026-02-11"])
+        self.assertEqual(ranged["total"], 2)
+        page = self.get_json("/api/market-journal", limit=1, offset=1)
+        self.assertEqual(([item["date"] for item in page["items"]], page["total"]), (["2026-02-11"], 4))
+        self.assertEqual(self.client.get("/api/market-journal", params={"order": "up"}).status_code, 422)
+
+    def test_assets_link_and_follow_deletes(self):
+        first = self.upload_one()
+        second = self.upload_one()
+        entry = self.put_ok("2026-03-06", {"asset_ids": [second["id"], first["id"], second["id"]]})
+        self.assertEqual([asset["id"] for asset in entry["assets"]], [second["id"], first["id"]], "순서를 지키고 겹침은 하나로")
+        self.assertEqual(entry["assets"][0]["thumbnail_url"], f"/api/assets/{second['id']}/thumbnail")
+        self.assertEqual(self.client.get(entry["assets"][0]["thumbnail_url"]).status_code, OK)
+        self.assert_field_error(self.put("2026-03-07", {"asset_ids": [self.upload_one()["id"] for _ in range(11)]}), "asset_ids")
+
+        # 사진을 지우면 일지에서도 빠진다.
+        self.assertEqual(self.client.delete(f"/api/assets/{second['id']}").status_code, OK)
+        self.assertEqual([a["id"] for a in self.get_json("/api/market-journal/2026-03-06")["assets"]], [first["id"]])
+        # 일지를 지워도 사진은 남는다.
+        self.assertEqual(self.client.delete("/api/market-journal/2026-03-06").json(), {"ok": True})
+        self.assertEqual(self.get_asset(first["id"])["id"], first["id"])
+
+    def test_requires_login(self):
+        self.put_ok("2026-03-08", {"memo": "x"})
+        anonymous = TestClient(self.server.address, raise_server_exceptions=False)
+        for method, path, kwargs in self.requests():
+            with self.subTest(f"{method} {path}"):
+                self.assertEqual(anonymous.request(method, path, **kwargs).status_code, 401)
+
+    @requires("devices")
+    def test_device_token_is_refused(self):
+        self.put_ok("2026-03-08", {"memo": "x"})
+        paired = TestClient(self.server.address, raise_server_exceptions=False).post(
+            "/api/devices/pair", json={"username": self.USERNAME, "password": self.PASSWORD, "name": "합성 폰"})
+        self.assertEqual(paired.status_code, OK, paired.text[:200])
+        headers = {"Authorization": f"Bearer {paired.json()['token']}"}
+        device = TestClient(self.server.address, raise_server_exceptions=False)
+        for method, path, kwargs in self.requests():
+            with self.subTest(f"{method} {path}"):
+                self.assertEqual(device.request(method, path, headers=headers, **kwargs).status_code, 401)
+        self.assertEqual(self.get_json("/api/market-journal/2026-03-08")["memo"], "x")
+
+    def requests(self):
+        return [
+            ("GET", "/api/market-journal", {}),
+            ("GET", "/api/market-journal/2026-03-08", {}),
+            ("GET", "/api/market-journal/suggest?asset_id=x", {}),
+            ("PUT", "/api/market-journal/2026-03-08", {"json": {"memo": "y"}}),
+            ("DELETE", "/api/market-journal/2026-03-08", {}),
+        ]
+
+    def test_backup_contains_journal(self):
+        self.put_ok("2026-03-09", {"memo": "백업일지메모"})
+        response = self.client.get("/api/export/backup")
+        self.assertEqual(response.status_code, OK)
+        archive = zipfile.ZipFile(io.BytesIO(response.content))
+        root = Path(tempfile.mkdtemp(prefix="mj-", dir=SESSION_TMP))
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "copy.db").write_bytes(archive.read("moa.sqlite3"))
+        connection = sqlite3.connect(root / "copy.db")
+        try:
+            rows = connection.execute("SELECT date, memo FROM market_journal").fetchall()
+        finally:
+            connection.close()
+        self.assertEqual(rows, [("2026-03-09", "백업일지메모")])
+
+    def test_suggest_without_ocr(self):
+        asset = self.upload_one(metadata={"kind": "memo", "dates": ["2026-03-10"], "tags": ["시장 일지"]})
+        body = self.get_json("/api/market-journal/suggest", asset_id=asset["id"])
+        self.assertEqual(body["kospi"], EMPTY_INDEX)
+        self.assertEqual((body["today_profit"], body["total_profit"]), (None, None))
+        self.assertEqual(body["state"], "skipped")
+        self.assertEqual(self.client.get("/api/market-journal/suggest", params={"asset_id": "nope"}).status_code, 404)
+        self.assertEqual(self.client.get("/api/market-journal/suggest").status_code, 422)
+
+
+class MarketJournalSuggestTests(JournalCase):
+    ENV = {"MOA_OCR": "auto"}
+
+    def app_options(self):
+        return {"ocr": lambda path: SCREEN_TEXT, "sync_analysis": True}
+
+    def test_reads_index_screen(self):
+        asset = self.upload_one(metadata={"kind": "memo", "dates": ["2026-03-11"], "tags": ["시장 일지"]})
+        body = self.get_json("/api/market-journal/suggest", asset_id=asset["id"])
+        self.assertEqual(body["state"], "done")
+        self.assertEqual(body["kospi"], {"close": 1111.11, "change": 11.11, "change_pct": 1.01,
+                                         "individual": -1212, "foreign": 343, "institution": -56})
+        self.assertEqual(body["kosdaq"], {"close": 222.22, "change": -2.22, "change_pct": -0.99,
+                                          "individual": 77, "foreign": -88, "institution": 9})
+        self.assertEqual((body["today_profit"], body["total_profit"]), (-54321, 1098765))
+        # 읽기만 한다: 일지도 거래도 만들지 않는다.
+        self.assertEqual(self.get_json("/api/market-journal")["total"], 0)
+        self.assertEqual(self.get_json("/api/trades", asset_id=asset["id"])["items"], [])
+        self.assertEqual(self.get_asset(asset["id"])["kind"], "memo")
+
+
+class MarketJournalMigrationTests(JournalCase):
+    def test_version_5_database_gets_journal_tables(self):
+        asset = self.upload_one()
+        self.server.close()
+        path = self.data_dir / "moa.sqlite3"
+        connection = sqlite3.connect(path, isolation_level=None)
+        try:
+            connection.execute("DROP TABLE market_journal_assets")
+            connection.execute("DROP TABLE market_journal")
+            connection.execute("PRAGMA user_version = 5")
+        finally:
+            connection.close()
+
+        self.server = self.start_server(self.data_dir)
+        self.client = self.server.client
+        self.assertTrue(self.login().is_success)
+        connection = sqlite3.connect(path)
+        try:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 6)
+            names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
+        finally:
+            connection.close()
+        self.assertLessEqual({"market_journal", "market_journal_assets"}, names)
+        self.assertEqual(self.get_asset(asset["id"])["id"], asset["id"], "다른 자료는 그대로")
+        entry = self.put_ok("2026-03-12", {"asset_ids": [asset["id"]], "today_profit": 1})
+        self.assertEqual([a["id"] for a in entry["assets"]], [asset["id"]])
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()

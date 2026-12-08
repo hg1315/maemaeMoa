@@ -1,0 +1,401 @@
+"""시장 일지(계약 F39, 앱 제보 34). 날짜마다 코스피·코스닥 지수, 투자자별 순매수, 오늘·누적 수익(평가 기준, 직접 입력)과
+메모·캡처를 적어 둔다. 실현손익·배당금 합계와는 섞지 않는 참고 기록이다.
+
+- 표는 database.SCHEMA(6판)가 만든다. 캡처는 기존 사진(assets)이고 일지는 그 id만 잇는다.
+- 검증 오류(422) 본문은 거래와 같이 {"detail", "field"}(ledger.FieldError).
+- suggest는 캡처의 글자 인식 결과에서 값을 읽어 볼 뿐 저장하지 않는다(가능한 만큼, 사람이 확인한다).
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import sqlite3
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
+
+from fastapi import FastAPI, Request
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
+
+from . import ledger, library
+from .errors import ApiError
+from .metadata import _choice, _given, _integer, parse_date
+
+if TYPE_CHECKING:
+    from .runtime import Runtime
+
+MARKETS = ("kospi", "kosdaq")
+INDEX_FIELDS = ("close", "change", "change_pct", "individual", "foreign", "institution")
+INVESTORS = ("individual", "foreign", "institution")
+FIELDS = ("kospi", "kosdaq", "today_profit", "total_profit", "memo", "asset_ids")
+MAX_ASSETS = 10
+MEMO_LIMIT = 1000
+NOT_FOUND = "시장 일지를 찾을 수 없습니다."
+EMPTY = "기록할 내용을 하나 이상 입력해 주세요."
+_MARKET_NAME = {"kospi": "코스피", "kosdaq": "코스닥"}
+_INDEX_LABEL = {
+    "close": "종가",
+    "change": "전일 대비",
+    "change_pct": "등락률",
+    "individual": "개인 순매수",
+    "foreign": "외국인 순매수",
+    "institution": "기관 순매수",
+}
+# (최솟값 초과 조건, 절댓값 상한). close는 0보다 커야 한다.
+_INDEX_LIMIT = {"close": 10**6, "change": 10**6, "change_pct": 1000, "individual": 10**7, "foreign": 10**7, "institution": 10**7}
+_PROFIT_LIMIT = ledger.NUMBER_LIMIT
+_PROFIT_LABEL = {"today_profit": "오늘의 투자수익", "total_profit": "누적 수익"}
+
+COLUMNS = tuple(f"{market}_{field}" for market in MARKETS for field in INDEX_FIELDS) + ("today_profit", "total_profit")
+
+
+# ── 검증 ─────────────────────────────────────────────────────────────
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _index_value(market: str, field: str, value: Any) -> int | float | None:
+    if value is None:
+        return None
+    name = f"{market}.{field}"
+    label = f"{_MARKET_NAME[market]} {_INDEX_LABEL[field]}"
+    limit = _INDEX_LIMIT[field]
+    if field in INVESTORS:
+        if not _is_number(value) or value != int(value):
+            raise ledger.FieldError(f"{label}은(는) 억원 단위 정수로 입력해 주세요.", name)
+        value = int(value)
+        if abs(value) >= limit:
+            raise ledger.FieldError(f"{label}이(가) 너무 큽니다.", name)
+        return value
+    if not _is_number(value):
+        raise ledger.FieldError(f"{label}은(는) 숫자로 입력해 주세요.", name)
+    value = round(float(value), 2)
+    if field == "close" and value <= 0:
+        raise ledger.FieldError(f"{label}은(는) 0보다 커야 합니다.", name)
+    if abs(value) >= limit:
+        raise ledger.FieldError(f"{label}이(가) 너무 큽니다.", name)
+    return value
+
+
+def _index(market: str, value: Any) -> dict[str, Any]:
+    if value is None:
+        return {field: None for field in INDEX_FIELDS}
+    if not isinstance(value, dict):
+        raise ledger.FieldError(f"{_MARKET_NAME[market]} 값은 JSON 객체로 보내 주세요.", market)
+    unknown = [key for key in value if key not in INDEX_FIELDS]
+    if unknown:
+        raise ledger.FieldError("입력할 수 없거나 알 수 없는 항목이 들어 있습니다.", market)
+    return {field: _index_value(market, field, value.get(field)) for field in INDEX_FIELDS}
+
+
+def _profit(field: str, value: Any) -> int | None:
+    if value is None:
+        return None
+    label = _PROFIT_LABEL[field]
+    if not _is_number(value) or value != int(value):
+        raise ledger.FieldError(f"{label}은(는) 원 단위 정수로 입력해 주세요.", field)
+    value = int(value)
+    if abs(value) >= _PROFIT_LIMIT:
+        raise ledger.FieldError(f"{label}이(가) 너무 큽니다.", field)
+    return value
+
+
+def _memo(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ledger.FieldError("메모는 문자열이어야 합니다.", "memo")
+    value = value.strip()
+    if len(value) > MEMO_LIMIT:
+        raise ledger.FieldError(f"메모는 {MEMO_LIMIT}자까지 입력할 수 있습니다.", "memo")
+    return value or None
+
+
+def _asset_ids(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+        raise ledger.FieldError("캡처 목록(asset_ids)은 사진 id 배열이어야 합니다.", "asset_ids")
+    unique = list(dict.fromkeys(value))
+    if len(unique) > MAX_ASSETS:
+        raise ledger.FieldError(f"캡처는 {MAX_ASSETS}장까지 붙일 수 있습니다.", "asset_ids")
+    return unique
+
+
+def parse_date_param(value: str) -> str:
+    try:
+        return parse_date(value, "날짜")
+    except ApiError as exc:
+        raise ledger.FieldError(exc.detail, "date") from None
+
+
+def parse_entry(payload: Any) -> dict[str, Any]:
+    """PUT 본문. 빠진 키는 비운다. 모르는 키·틀린 값·빈 일지는 422."""
+    if not isinstance(payload, dict):
+        raise ledger.FieldError("시장 일지 내용은 JSON 객체로 보내 주세요.", None)
+    unknown = [key for key in payload if key not in FIELDS]
+    if unknown:
+        raise ledger.FieldError("입력할 수 없거나 알 수 없는 항목이 들어 있습니다.", None)
+    values: dict[str, Any] = {}
+    for market in MARKETS:
+        for field, value in _index(market, payload.get(market)).items():
+            values[f"{market}_{field}"] = value
+    for field in _PROFIT_LABEL:
+        values[field] = _profit(field, payload.get(field))
+    values["memo"] = _memo(payload.get("memo"))
+    values["asset_ids"] = _asset_ids(payload.get("asset_ids"))
+    if all(values[column] is None for column in COLUMNS) and values["memo"] is None and not values["asset_ids"]:
+        raise ledger.FieldError(EMPTY, None)
+    return values
+
+
+# ── 저장과 조회 ─────────────────────────────────────────────────────
+
+
+def _json(row: sqlite3.Row, assets: list[dict[str, Any]]) -> dict[str, Any]:
+    entry: dict[str, Any] = {"date": row["date"]}
+    for market in MARKETS:
+        entry[market] = {field: row[f"{market}_{field}"] for field in INDEX_FIELDS}
+    entry["today_profit"] = row["today_profit"]
+    entry["total_profit"] = row["total_profit"]
+    entry["memo"] = row["memo"]
+    entry["assets"] = [
+        {"id": asset["id"], "thumbnail_url": asset["thumbnail_url"], "original_url": asset["original_url"]}
+        for asset in assets
+    ]
+    entry["created_at"] = row["created_at"]
+    entry["updated_at"] = row["updated_at"]
+    return entry
+
+
+def _assets_of(connection: sqlite3.Connection, dates: list[str]) -> dict[str, list[dict[str, Any]]]:
+    grouped: dict[str, list[dict[str, Any]]] = {day: [] for day in dates}
+    if not dates:
+        return grouped
+    marks = ", ".join("?" for _ in dates)
+    for row in connection.execute(
+        f"SELECT date, asset_id FROM market_journal_assets WHERE date IN ({marks}) ORDER BY date, position", dates
+    ):
+        asset_id = row["asset_id"]
+        grouped[row["date"]].append(
+            {
+                "id": asset_id,
+                "thumbnail_url": f"/api/assets/{asset_id}/thumbnail",
+                "original_url": f"/api/assets/{asset_id}/original",
+            }
+        )
+    return grouped
+
+
+def get_entry(connection: sqlite3.Connection, day: str) -> dict[str, Any] | None:
+    row = connection.execute("SELECT * FROM market_journal WHERE date = ?", (day,)).fetchone()
+    if row is None:
+        return None
+    return _json(row, _assets_of(connection, [day])[day])
+
+
+def put_entry(connection: sqlite3.Connection, day: str, values: dict[str, Any]) -> dict[str, Any]:
+    asset_ids = values["asset_ids"]
+    if asset_ids:
+        known = library.assets_by_id(connection, asset_ids)
+        missing = next((asset_id for asset_id in asset_ids if asset_id not in known), None)
+        if missing is not None:
+            raise ledger.FieldError("붙인 캡처 중 찾을 수 없는 사진이 있습니다.", "asset_ids")
+    now = ledger._now()
+    columns = [*COLUMNS, "memo"]
+    data = [values[column] for column in columns]
+    assignments = ", ".join(f"{column} = excluded.{column}" for column in columns)
+    connection.execute(
+        f"INSERT INTO market_journal (date, {', '.join(columns)}, created_at, updated_at) "
+        f"VALUES (?, {', '.join('?' for _ in columns)}, ?, ?) "
+        f"ON CONFLICT(date) DO UPDATE SET {assignments}, updated_at = excluded.updated_at",
+        [day, *data, now, now],
+    )
+    connection.execute("DELETE FROM market_journal_assets WHERE date = ?", (day,))
+    connection.executemany(
+        "INSERT INTO market_journal_assets (date, asset_id, position) VALUES (?, ?, ?)",
+        [(day, asset_id, position) for position, asset_id in enumerate(asset_ids)],
+    )
+    entry = get_entry(connection, day)
+    assert entry is not None
+    return entry
+
+
+def delete_entry(connection: sqlite3.Connection, day: str) -> bool:
+    return connection.execute("DELETE FROM market_journal WHERE date = ?", (day,)).rowcount > 0
+
+
+def list_entries(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict[str, Any]:
+    lower, upper = ledger.bounds(params, with_day=False)
+    ascending = _choice(params, "order", ledger.ORDERS, "시장 일지 순서(order)") == "asc"
+    limit = _integer(params, "limit", ledger.DEFAULT_LIMIT, 1, ledger.MAX_LIMIT, "limit")
+    offset = min(_integer(params, "offset", 0, 0, None, "offset"), ledger._MAX_OFFSET)
+    where: list[str] = []
+    values: list[Any] = []
+    if lower is not None:
+        where.append("date >= ?")
+        values.append(lower)
+    if upper is not None:
+        where.append("date <= ?")
+        values.append(upper)
+    condition = f" WHERE {' AND '.join(where)}" if where else ""
+    total = connection.execute(f"SELECT COUNT(*) FROM market_journal{condition}", values).fetchone()[0]
+    rows = connection.execute(
+        f"SELECT * FROM market_journal{condition} ORDER BY date {'ASC' if ascending else 'DESC'} LIMIT ? OFFSET ?",
+        [*values, limit, offset],
+    ).fetchall()
+    assets = _assets_of(connection, [row["date"] for row in rows])
+    return {"items": [_json(row, assets[row["date"]]) for row in rows], "total": total}
+
+
+# ── 캡처에서 읽기(가능한 만큼) ──────────────────────────────────────
+
+_DASHES = str.maketrans({"−": "-", "–": "-", "—": "-", "－": "-", "＋": "+", "△": "▲", "▽": "▼", "，": ","})
+_NUMBER = re.compile(r"([+\-▲▼]?)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(%?)")
+_INVESTOR = re.compile(r"(개인|외국인|기관)\s*[:：]?\s*([+\-▲▼]?)\s*(\d{1,3}(?:,\d{3})+|\d+)")
+_INVESTOR_KEY = {"개인": "individual", "외국인": "foreign", "기관": "institution"}
+_AMOUNT = re.compile(r"([+\-]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원")
+
+
+def _market_of(line: str) -> str | None:
+    lowered = line.lower()
+    if "코스닥" in line or "kosdaq" in lowered:
+        return "kosdaq"
+    if "코스피" in line or "kospi" in lowered:
+        return "kospi"
+    return None
+
+
+def _strip_market(line: str) -> str:
+    return re.sub(r"(?i)코스피|코스닥|kospi|kosdaq", " ", line)
+
+
+def _amount(text: str) -> int | None:
+    match = _AMOUNT.search(text)
+    if match is None:
+        return None
+    value = int(match.group(2).replace(",", ""))
+    value = -value if match.group(1) == "-" else value
+    return value if abs(value) < _PROFIT_LIMIT else None
+
+
+def read_screen(raw: str) -> dict[str, Any]:
+    """지수 캡처 글자에서 값을 읽는다. 못 읽은 칸은 None. 사람이 확인하고 저장한다."""
+    found: dict[str, Any] = {market: {field: None for field in INDEX_FIELDS} for market in MARKETS}
+    found["today_profit"] = None
+    found["total_profit"] = None
+    lines = [line.strip() for line in raw.translate(_DASHES).splitlines() if line.strip()]
+    signs: dict[str, bool] = {market: False for market in MARKETS}
+    current: str | None = None
+    for index, line in enumerate(lines):
+        following = lines[index + 1] if index + 1 < len(lines) else ""
+        if "수익" in line and ("오늘" in line or "누적" in line):
+            field = "today_profit" if "오늘" in line else "total_profit"
+            if found[field] is None:
+                found[field] = _amount(line) if _amount(line) is not None else _amount(following)
+            current = None
+            continue
+        market = _market_of(line)
+        if market is not None:
+            current = market
+            line = _strip_market(line)
+        if current is None:
+            continue
+        target = found[current]
+        investors = list(_INVESTOR.finditer(line))
+        for match in investors:
+            key = _INVESTOR_KEY[match.group(1)]
+            if target[key] is None:
+                value = int(match.group(3).replace(",", ""))
+                value = -value if match.group(2) in ("-", "▼") else value
+                if abs(value) < _INDEX_LIMIT[key]:
+                    target[key] = value
+        if investors:
+            continue
+        for match in _NUMBER.finditer(line):
+            sign, digits, percent = match.groups()
+            value = float(digits.replace(",", ""))
+            if sign in ("-", "▼"):
+                signs[current] = True
+            if percent:
+                if target["change_pct"] is None and value < _INDEX_LIMIT["change_pct"]:
+                    target["change_pct"] = round(value, 2)
+            elif target["close"] is None:
+                if value >= 100 and value < _INDEX_LIMIT["close"]:
+                    target["close"] = round(value, 2)
+            elif target["change"] is None and value < _INDEX_LIMIT["change"]:
+                target["change"] = round(value, 2)
+    for market in MARKETS:
+        if signs[market]:
+            for field in ("change", "change_pct"):
+                if found[market][field] is not None:
+                    found[market][field] = -found[market][field]
+    return found
+
+
+def suggest_from_asset(connection: sqlite3.Connection, asset_id: str) -> dict[str, Any] | None:
+    asset = library.get_asset(connection, asset_id)
+    if asset is None:
+        return None
+    analysis = asset.get("analysis") or {}
+    suggested = analysis.get("suggested") or {}
+    text = suggested.get("text") or asset.get("text") or ""
+    result = read_screen(text)
+    result["state"] = analysis.get("state")
+    return result
+
+
+# ── 경로 ─────────────────────────────────────────────────────────────
+
+
+def register(app: FastAPI, runtime: Runtime) -> None:
+    """세션 인증 경로. 기기 토큰은 devices.TOKEN_ROUTES에 없으므로 열리지 않는다."""
+
+    @app.get("/api/market-journal")
+    def get_entries(request: Request) -> JSONResponse:
+        with runtime.database.read() as connection:
+            return JSONResponse(list_entries(connection, request.query_params))
+
+    # /api/market-journal/{date}보다 먼저 둔다.
+    @app.get("/api/market-journal/suggest")
+    def get_suggestion(request: Request) -> JSONResponse:
+        asset_id = _given(request.query_params, "asset_id")
+        if not asset_id:
+            raise ledger.FieldError("읽을 캡처(asset_id)를 알려 주세요.", "asset_id")
+        with runtime.database.read() as connection:
+            result = suggest_from_asset(connection, asset_id)
+        if result is None:
+            raise ApiError(404, "사진을 찾을 수 없습니다.")
+        return JSONResponse(result)
+
+    @app.get("/api/market-journal/{day}")
+    def get_one(day: str) -> JSONResponse:
+        day = parse_date_param(day)
+        with runtime.database.read() as connection:
+            entry = get_entry(connection, day)
+        if entry is None:
+            raise ApiError(404, NOT_FOUND)
+        return JSONResponse(entry)
+
+    @app.put("/api/market-journal/{day}")
+    async def put_one(day: str, request: Request) -> JSONResponse:
+        day = parse_date_param(day)
+        values = parse_entry(await ledger._trade_body(request))
+
+        def apply() -> dict[str, Any]:
+            with runtime.database.write() as connection:
+                return put_entry(connection, day, values)
+
+        return JSONResponse(await run_in_threadpool(apply))
+
+    @app.delete("/api/market-journal/{day}")
+    def delete_one(day: str) -> JSONResponse:
+        day = parse_date_param(day)
+        with runtime.database.write() as connection:
+            removed = delete_entry(connection, day)
+        if not removed:
+            raise ApiError(404, NOT_FOUND)
+        return JSONResponse({"ok": True})

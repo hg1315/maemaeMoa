@@ -189,9 +189,40 @@ CREATE TABLE IF NOT EXISTS github_links (
     error_code TEXT,
     updated_at TEXT NOT NULL
 );
+
+-- 6판(계약 F39): 시장 일지. 날짜마다 한 건. 지수(종가·전일 대비·등락률), 투자자별 순매수(억원),
+-- 오늘·누적 수익(원, 평가 기준 직접 입력)과 메모. 실현손익 합계에는 쓰지 않는다.
+CREATE TABLE IF NOT EXISTS market_journal (
+    date TEXT PRIMARY KEY,
+    kospi_close REAL,
+    kospi_change REAL,
+    kospi_change_pct REAL,
+    kospi_individual INTEGER,
+    kospi_foreign INTEGER,
+    kospi_institution INTEGER,
+    kosdaq_close REAL,
+    kosdaq_change REAL,
+    kosdaq_change_pct REAL,
+    kosdaq_individual INTEGER,
+    kosdaq_foreign INTEGER,
+    kosdaq_institution INTEGER,
+    today_profit INTEGER,
+    total_profit INTEGER,
+    memo TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+-- 일지에 붙인 캡처(기존 사진). 일지나 사진을 지우면 이 행만 함께 지워진다.
+CREATE TABLE IF NOT EXISTS market_journal_assets (
+    date TEXT NOT NULL REFERENCES market_journal(date) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (date, asset_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS market_journal_assets_by_asset ON market_journal_assets (asset_id);
 """
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 DATABASE_NAME = "moa.sqlite3"
 
 

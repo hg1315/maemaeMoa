@@ -272,6 +272,26 @@ function dividendRowCard(t, period) {
   );
 }
 
+/** 시장 일지(F39)로 가는 줄. 홈의 모든 보기 아래에 있다. 평가 기준 수익은 실현손익과 따로 적는다. */
+function journalLink() {
+  return h(
+    'section',
+    { class: 'card list-card journal-link' },
+    h(
+      'a',
+      { class: 'row-link has-avatar', href: '#/journal' },
+      h('span', { class: 'row-avatar div-avatar', 'aria-hidden': 'true' }, '일지'),
+      h(
+        'span',
+        { class: 'row-main' },
+        h('span', { class: 'row-title' }, '시장 일지'),
+        h('span', { class: 'row-sub' }, '지수 캡처와 오늘·누적 수익(평가 기준, 직접 입력)'),
+      ),
+      h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
+    ),
+  );
+}
+
 function welcomeDismissed() {
   try {
     return localStorage.getItem(WELCOME_KEY) === '1';
@@ -650,6 +670,7 @@ export async function renderDashboard(container, route, ctx) {
       periodNav,
       rangeText,
       body,
+      journalLink(),
     ),
   );
 

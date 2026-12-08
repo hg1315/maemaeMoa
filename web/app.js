@@ -45,6 +45,8 @@ import { renderReview } from './view-review.js';
 import { renderDividends } from './view-dividends.js';
 import { renderHelp, renderHelpPage } from './view-help.js';
 import { openDividendDialog } from './dividends.js';
+import { openJournalDialog } from './journal.js';
+import { renderJournal } from './view-journal.js';
 import {
   addUploadFiles,
   clearUploads,
@@ -94,11 +96,12 @@ const VIEWS = {
   issues: renderIssues,
   review: renderReview,
   dividends: renderDividends,
+  journal: renderJournal,
   help: renderHelp,
 };
 const TAB_NAMES = ['home', 'calendar', 'captures', 'instruments'];
-// 탭이 아닌 화면이 강조할 탭. 거래 내역·배당금은 홈에서 들어오는 화면이다. 없으면 강조하지 않는다.
-const TAB_OF = { trades: 'home', dividends: 'home', settings: null, issues: null, review: null, help: null };
+// 탭이 아닌 화면이 강조할 탭. 거래 내역·배당금·시장 일지는 홈에서 들어오는 화면이다. 없으면 강조하지 않는다.
+const TAB_OF = { trades: 'home', dividends: 'home', journal: 'home', settings: null, issues: null, review: null, help: null };
 
 /**
  * 뒤로 단추가 있는 하위 화면인지. 하위 화면에서는 상단 바(로고·제보·설정)를 숨기고 화면 머리가 대신한다.
@@ -107,7 +110,7 @@ const TAB_OF = { trades: 'home', dividends: 'home', settings: null, issues: null
 function isSubScreen(r, where) {
   if (where === 'detail') return true;
   if (where === 'upload') return false;
-  if (['trades', 'settings', 'issues', 'review', 'dividends', 'help'].includes(r.name)) return true;
+  if (['trades', 'settings', 'issues', 'review', 'dividends', 'journal', 'help'].includes(r.name)) return true;
   if (r.name === 'instruments' && r.args.length) return true;
   if (r.name === 'captures' && r.args[0] === 'c') return true;
   return false;
@@ -566,12 +569,13 @@ function openRecordChooser() {
   );
   const tradeBtn = choice('is-sub', 'pen', '거래 직접 입력', '캡처 없이 직접 적습니다.');
   const dividendBtn = choice('is-sub', 'plus', '배당금·이자 입력', '받은 배당금이나 CMA 이자를 적습니다.');
+  const journalBtn = choice('is-sub', 'list', '시장 일지 기록', '지수 캡처와 오늘·누적 수익(평가 기준)');
   const cancelBtn = h('button', { type: 'button', class: 'btn btn-block' }, '닫기');
   const dialog = h(
     'dialog',
     { class: 'dialog dialog-sheet chooser', 'aria-labelledby': titleId },
     h('h2', { class: 'dialog-title', id: titleId }, '무엇을 기록할까요?'),
-    h('div', { class: 'choice-list' }, uploadBtn, tradeBtn, dividendBtn),
+    h('div', { class: 'choice-list' }, uploadBtn, tradeBtn, dividendBtn, journalBtn),
     cancelBtn,
   );
   const close = openModal(dialog);
@@ -587,6 +591,10 @@ function openRecordChooser() {
   dividendBtn.addEventListener('click', () => {
     close();
     openDividendDialog({ defaults: { ...defaults }, onSaved: reloadAfterRecord });
+  });
+  journalBtn.addEventListener('click', () => {
+    close();
+    openJournalDialog({ date: defaults.date, onSaved: reloadAfterRecord, onDeleted: reloadAfterRecord });
   });
   uploadBtn.focus();
 }
