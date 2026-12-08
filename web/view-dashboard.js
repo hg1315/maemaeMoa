@@ -274,7 +274,7 @@ function dividendRowCard(t, period) {
 }
 
 /**
- * 요약 카드의 시장 일지 칸(앱 제보 38): 배당금·이자 칸과 같은 모양. 가장 최근 일지의 날짜와 오늘의 투자수익(없으면 코스피 변동).
+ * 요약 카드의 시장 일지 칸(앱 제보 38): 배당금·이자 칸과 같은 모양. 가장 최근 일지의 날짜와 오늘의 손익(없으면 코스피 등락률).
  * 누르면 시장 일지 목록. 일지가 없으면 `기록하기`(오늘 날짜로 시트). 옛 서버거나 읽지 못하면 칸을 숨긴 채 둔다.
  */
 function journalTile() {
@@ -331,7 +331,7 @@ function journalLink() {
         'span',
         { class: 'row-main' },
         h('span', { class: 'row-title' }, '시장 일지'),
-        h('span', { class: 'row-sub' }, '지수 캡처와 오늘·누적 수익(평가 기준, 직접 입력)'),
+        h('span', { class: 'row-sub' }, '코스피·코스닥 지수와 오늘·누적 수익(평가 기준, 직접 입력)'),
       ),
       h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
     ),

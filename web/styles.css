@@ -6880,3 +6880,6 @@ a.chip-remove {
 .sum-journal-date {
   color: var(--text);
 }
+.mj-grid.mj-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}

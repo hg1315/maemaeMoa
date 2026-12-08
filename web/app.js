@@ -569,7 +569,7 @@ function openRecordChooser() {
   );
   const tradeBtn = choice('is-sub', 'pen', '거래 직접 입력', '캡처 없이 직접 적습니다.');
   const dividendBtn = choice('is-sub', 'plus', '배당금·이자 입력', '받은 배당금이나 CMA 이자를 적습니다.');
-  const journalBtn = choice('is-sub', 'list', '시장 일지 기록', '지수 캡처와 오늘·누적 수익(평가 기준)');
+  const journalBtn = choice('is-sub', 'list', '시장 일지 기록', '코스피·코스닥 지수와 오늘·누적 수익(평가 기준)');
   const cancelBtn = h('button', { type: 'button', class: 'btn btn-block' }, '닫기');
   const dialog = h(
     'dialog',

@@ -13,7 +13,7 @@ Object.assign(globalThis, {
   location: { hash: '', href: 'http://127.0.0.1/', origin: 'http://127.0.0.1' },
   document: { addEventListener: noop, documentElement: { getAttribute: () => null, setAttribute: noop }, querySelector: () => null, getElementById: () => null },
 });
-const { parseSigned, splitSign, withDirection, isDownIndex, journalGlance } = await import('../web/journal.js');
+const { parseSigned, splitSign, withDirection, isDownIndex, journalGlance, withHiddenValues } = await import('../web/journal.js');
 
 // 수익(원 칸): 억 ×10^8, 만 ×10^4, 원은 그대로. 소수 억도 정확히.
 assert.equal(parseSigned('3억', 'won'), 300000000);
@@ -63,11 +63,30 @@ assert.equal(isDownIndex({ change: null, change_pct: 0.5 }), false);
 assert.equal(isDownIndex({ change: 3, change_pct: null }), false);
 assert.equal(isDownIndex(null), false);
 
-// 홈 칸 요약(0.22.2, 앱 제보 38): 오늘의 투자수익, 없으면 코스피 변동.
+// 홈 칸 요약(0.22.2, 앱 제보 38; 0.22.3): 오늘의 손익, 없으면 코스피 등락률, 그것도 없으면 전일 대비.
 const g1 = journalGlance({ date: '2026-03-02', today_profit: -1200, kospi: { change: 5 } });
 assert.equal(g1.date, '3. 2.(월)');
 assert.deepEqual(g1.value, { text: '-1,200원', cls: 'pnl-minus' });
 const g2 = journalGlance({ date: '2026-03-03', today_profit: null, kospi: { change: -4.5, change_pct: -0.3 } });
-assert.deepEqual(g2.value, { text: '코스피 ▼4.50', cls: 'pnl-minus' });
+assert.deepEqual(g2.value, { text: '코스피 -0.30%', cls: 'pnl-minus' });
+assert.deepEqual(journalGlance({ date: '2026-03-03', kospi: { change: -4.5 } }).value, { text: '코스피 ▼4.50', cls: 'pnl-minus' });
 assert.equal(journalGlance({ date: '2026-03-04', today_profit: null, kospi: null }).value, null);
+// 숨긴 값 옮겨 싣기(0.22.3, 앱 제보 39).
+const shown = { kospi: { close: 100, change_pct: -0.5 }, kosdaq: { close: 50, change_pct: 1 }, today_profit: 10, total_profit: null, memo: null };
+const old = {
+  date: '2026-03-05',
+  kospi: { close: 90, change: 2.5, change_pct: 0.4, individual: 12, foreign: -3, institution: null },
+  kosdaq: { close: 40, change: -1.25, change_pct: -0.1, individual: null, foreign: 0, institution: 7 },
+  assets: [{ id: 'b' }, { id: 'a' }, { nope: 1 }],
+};
+const merged = withHiddenValues(shown, old, { kospi: true, kosdaq: false });
+assert.deepEqual(merged.kospi, { close: 100, change_pct: -0.5, change: -2.5, individual: 12, foreign: -3, institution: null });
+assert.deepEqual(merged.kosdaq, { close: 50, change_pct: 1, change: 1.25, individual: null, foreign: 0, institution: 7 });
+assert.deepEqual(merged.asset_ids, ['b', 'a']);
+assert.equal(merged.today_profit, 10);
+assert.equal(shown.kospi.change, undefined);
+assert.equal(Object.is(withHiddenValues(shown, { kospi: { change: 0 } }, { kospi: true }).kospi.change, 0), true);
+const fresh = withHiddenValues(shown, null, { kospi: true });
+assert.deepEqual(fresh.kospi, { close: 100, change_pct: -0.5, change: null, individual: null, foreign: null, institution: null });
+assert.deepEqual(fresh.asset_ids, []);
 console.log('OK');
