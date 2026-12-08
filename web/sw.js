@@ -3,7 +3,7 @@
 // - 껍데기도 네트워크를 먼저 쓰고, 연결할 수 없을 때만 캐시를 쓴다(배포하면 바로 새 화면).
 // - 새 버전을 배포하면 VERSION을 올린다. 활성화할 때 이전 버전의 캐시를 모두 지운다.
 
-const VERSION = 'moa-shell-v47';
+const VERSION = 'moa-shell-v48';
 
 const SHELL = [
   '/',

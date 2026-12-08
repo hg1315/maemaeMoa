@@ -2,8 +2,9 @@
 // 요약: 맨 위에 실현손익을 가장 큰 숫자로, 확인 전·빠진 값 안내, 월별 막대, 종목별·날짜별 목록, 최근 거래, 캡처.
 // 계약: docs/api-contract.md "거래와 대시보드", "통계·보유·내보내기", "화면 구조". 합계는 서버 값 그대로, null은 '—'.
 
-import { h } from './dom.js';
-import { getDashboard } from './state.js';
+import { h, uid } from './dom.js';
+import { api } from './api.js';
+import { getCalendarOverview, getDashboard } from './state.js';
 import { NONE, formatCount, formatWon, groupDigits, isNum } from './format.js';
 import { addMonths, formatDateWeekday, formatMonth, isValidYmd, parseMonth, todayYmd } from './dates.js';
 import { currentMonth, currentYear, monthRange, pastMonth, pastYear, periodStepper, yearRange } from './period-step.js';
@@ -329,8 +330,121 @@ function limitedRows(rows, render, unit, limit = ROW_LIMIT) {
   return box;
 }
 
+// ---------- 총수익(앱 제보 32) ----------
+
+/** 실현손익 + 배당금 + 이자. 값이 있는 것만 더하고 셋 다 없으면 null. */
+function totalReturn(t) {
+  const parts = [num(t.realized_pnl), num(t.dividend_amount), num(t.interest_amount)].filter(isNum);
+  return parts.length ? parts.reduce((a, b) => a + b, 0) : null;
+}
+
+/** 총수익을 고를 수 있는 해(최근 해부터): 거래가 있는 해와 배당금·이자가 있는 해. 읽지 못하면 빈 목록. */
+async function totalYears() {
+  const [overview, dividends] = await Promise.all([
+    getCalendarOverview('year', '').catch(() => null),
+    api.dividendSummary({}).catch(() => null),
+  ]);
+  const years = new Set();
+  const yearOk = (y) => typeof y === 'string' && /^[0-9]{4}$/.test(y);
+  if (overview && Array.isArray(overview.items)) {
+    for (const row of overview.items) if (row && yearOk(row.period) && num(row.trades) > 0) years.add(row.period);
+  }
+  if (dividends && Array.isArray(dividends.by_year)) {
+    for (const row of dividends.by_year) if (row && yearOk(row.year)) years.add(row.year);
+  }
+  return [...years].sort().reverse();
+}
+
+/**
+ * 요약 카드 아래의 총수익 칸. 기간 선택(누적·해, 홈 기간이 달이면 그 달)으로 이 칸만 바꾼다.
+ * 옛 서버(totals에 dividend_amount 없음)면 칸이 없다.
+ */
+function totalReturnTile(t, period, scope) {
+  if (!('dividend_amount' in t)) return null;
+  const own = period.key === 'y' ? String(period.year) : period.key === 'all' ? 'all' : 'this';
+  const totals = new Map([[own, t]]);
+  const selectId = uid('total-period');
+  const options = (years) => {
+    const list = [];
+    if (own === 'this') list.push(['this', formatMonth(period.key === 'm' ? period.month : currentMonth(todayYmd()))]);
+    list.push(['all', '누적']);
+    const ys = own !== 'all' && own !== 'this' && !years.includes(own) ? [...years, own].sort().reverse() : years;
+    for (const y of ys) list.push([y, `${y}년`]);
+    return list.map(([value, label]) => h('option', { value }, label));
+  };
+  const select = h('select', { id: selectId, class: 'input total-period' }, options([]));
+  select.value = own;
+  const value = h('p', { class: 'sum-total-value', 'aria-live': 'polite' });
+  const parts = h('p', { class: 'sum-total-parts' });
+  const status = h('p', { class: 'hint', role: 'status' });
+  let token = 0;
+
+  function paint(row) {
+    if (!row) {
+      value.replaceChildren(pnlNode(null));
+      parts.replaceChildren();
+      return;
+    }
+    value.replaceChildren(pnlNode(totalReturn(row)));
+    const items = [
+      h('span', null, '실현손익 ', pnlNode(num(row.realized_pnl))),
+      h('span', null, '배당금 ', h('span', { class: 'num' }, formatWon(num(row.dividend_amount)))),
+      'interest_amount' in row ? h('span', null, '이자 ', h('span', { class: 'num' }, formatWon(num(row.interest_amount)))) : null,
+    ].filter(Boolean);
+    parts.replaceChildren(...items.flatMap((item, i) => (i ? [' · ', item] : [item])));
+  }
+
+  async function show(key) {
+    const mine = ++token;
+    status.textContent = '';
+    if (totals.has(key)) {
+      paint(totals.get(key));
+      return;
+    }
+    value.replaceChildren(pnlNode(null));
+    parts.replaceChildren();
+    status.textContent = '불러오는 중…';
+    try {
+      const range = key === 'all' ? {} : yearRange(key);
+      const data = await getDashboard({ from: range.from, to: range.to, scope });
+      if (mine !== token) return;
+      const row = data && data.totals && typeof data.totals === 'object' ? data.totals : {};
+      totals.set(key, row);
+      status.textContent = '';
+      paint(row);
+    } catch (err) {
+      if (mine !== token) return;
+      paint(null);
+      status.textContent = `총수익을 불러오지 못했습니다. ${(err && err.message) || ''}`.trim();
+    }
+  }
+
+  select.addEventListener('change', () => show(select.value));
+  paint(t);
+  totalYears().then((years) => {
+    const current = select.value;
+    select.replaceChildren(...options(years));
+    select.value = current;
+  });
+
+  return h(
+    'div',
+    { class: 'sum-total', role: 'group', 'aria-labelledby': `${selectId}-label` },
+    h(
+      'div',
+      { class: 'sum-total-head' },
+      h('label', { id: `${selectId}-label`, class: 'sum-total-label', for: selectId }, '총수익'),
+      select,
+    ),
+    value,
+    parts,
+    h('p', { class: 'hint' }, '실현손익·배당금·이자를 더한 값입니다.'),
+    status,
+  );
+}
+
 /** 맨 위 카드: 실현손익(가장 큰 숫자)과 매수·매도 금액, 거래 수, 종목 수, 거래 내역. 새 기록은 기록하기(+)에서(F30). */
-function summaryCard(t, listHash, period) {
+function summaryCard(t, listHash, period, scope) {
   const buyCount = num(t.buy_count);
   const sellCount = num(t.sell_count);
   let pnlHint;
@@ -371,6 +485,7 @@ function summaryCard(t, listHash, period) {
           )
         : null,
     ),
+    totalReturnTile(t, period, scope),
     h(
       'div',
       { class: 'hero-actions' },
@@ -628,7 +743,7 @@ export async function renderDashboard(container, route, ctx) {
     return;
   }
 
-  nodes.unshift(summaryCard(t, listHash, period));
+  nodes.unshift(summaryCard(t, listHash, period, scope));
   // 직접 입력한 거래만 있고 캡처는 한 장도 없으면 맨 위에 캡처 올리기를 둔다.
   const assets = data && data.assets && typeof data.assets === 'object' ? data.assets : null;
   if (assets && isNum(assets.total) && assets.total === 0) nodes.unshift(firstCaptureCard());

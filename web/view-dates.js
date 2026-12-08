@@ -1,6 +1,6 @@
 // 날짜별(#/calendar): 일·월·년·누적 네 단계(F12·F27). 달력은 하나다(F19): 거래/사진·기록일/업로드일 전환이 없고 사진은 기록일 기준만 쓴다.
 // - 누적(unit=all, F27): 격자 없이 전체 기간 종합과 연도별 누적 표. 오가는 전환은 확대·축소 없이 바로 바뀐다.
-// - 일: 월 달력과 고른 날의 거래(위)·캡처(아래). 월: 한 해 12개월(3×4). 년: 10년(3×4, 마지막 두 칸은 비움).
+// - 일: 월 달력과 고른 날의 거래(위)·캡처(아래). 월: 한 해 12개월(3×4). 년: 10해(3×4, 마지막 두 칸은 비움). 기록이 있는 첫 해부터 10해씩이고 그 앞으로는 가지 않는다(앱 제보 33).
 // - 일 칸: 그날 실현손익 줄임값과 거래 수. 거래 없이 사진만 있는 날은 작은 점(접근성 이름에 '사진 N장').
 // - 칸의 초록은 사진(기록일) 또는 거래(거래일)가 한 건 이상 있는 기간이다.
 // - 예전 주소의 view=photos·basis=upload는 무시하고 같은 날짜·단계로 연다(주소에서 지운다).
@@ -40,6 +40,7 @@ import {
   inRangeDate,
   inRangeMonth,
   periodBoard,
+  periodHasRecords,
   rememberDate,
   rememberedDate,
   yearOfMonth,
@@ -87,7 +88,9 @@ export async function renderDates(container, route, ctx) {
   // 표시 범위: 일 판의 달, 월 판의 해, 년 판의 10년. 화살표는 이것만 바꾼다.
   let month = inRangeMonth(params.get('month')) ? params.get('month') : selMonth;
   let viewYear = yearParam(params.get('year'), () => true) ?? yearOfMonth(selMonth);
-  let viewDecade = yearParam(params.get('decade'), (y) => y % 10 === 0) ?? decadeOf(yearOfMonth(selMonth));
+  // 년 판의 첫 해(주소 decade). 기록이 있는 가장 이른 해를 알면 그 해부터 10해씩, 모르면 10년 단위(앱 제보 33).
+  let viewDecade = yearParam(params.get('decade'), () => true) ?? decadeOf(yearOfMonth(selMonth));
+  let firstYear = null;
   let unit = LEVELS.includes(params.get('unit')) ? params.get('unit') : 'day';
   // 달에 들어갔는데 고를 날짜를 아직 정하지 못한 상태: null | 'pending' | 'failed'
   let restoreState = null;
@@ -101,6 +104,11 @@ export async function renderDates(container, route, ctx) {
   const cells = new Map(); // 'YYYY-MM-DD' → {btn, line1, line2}
 
   const selYear = () => yearOfMonth(selMonth);
+  // 판이 앞으로 갈 수 있는 가장 이른 해: 기록이 있는 첫 해(고른 해가 더 이르면 그 해). 모르면 제한 없음.
+  const lowestYear = () => (firstYear === null ? MIN_YEAR : Math.min(firstYear, selYear()));
+  /** 그 해가 들어 있는 년 판의 첫 해. */
+  const yearPage = (year) =>
+    firstYear === null ? decadeOf(year) : firstYear + Math.floor((year - firstYear) / 10) * 10;
 
   // ----- 뼈대 -----
   const monthTitle = h('button', { type: 'button', class: 'btn cal-title month-select-title', 'aria-live': 'polite', onclick: () =>
@@ -278,7 +286,7 @@ export async function renderDates(container, route, ctx) {
     if (unit === 'day' && month !== selMonth) query.set('month', month);
     if (unit !== 'day') query.set('unit', unit);
     if (unit === 'month' && viewYear !== selYear()) query.set('year', String(viewYear));
-    if (unit === 'year' && viewDecade !== decadeOf(selYear())) query.set('decade', String(viewDecade));
+    if (unit === 'year' && viewDecade !== yearPage(selYear())) query.set('decade', String(viewDecade));
     const qs = query.toString();
     ctx.replaceRoute(qs ? `#/calendar?${qs}` : '#/calendar');
   }
@@ -328,7 +336,7 @@ export async function renderDates(container, route, ctx) {
       viewYear = selYear();
       paintMonthRange();
     } else {
-      viewDecade = decadeOf(selYear());
+      viewDecade = yearPage(selYear());
       paintYearRange();
     }
     renderMode();
@@ -535,7 +543,7 @@ export async function renderDates(container, route, ctx) {
       text: `${viewYear}년`,
       groupLabel: `${viewYear}년 12개월`,
       items,
-      prevDisabled: viewYear <= MIN_YEAR,
+      prevDisabled: viewYear <= lowestYear(),
       nextDisabled: viewYear >= MAX_YEAR,
     });
     monthBoard.setSelected(selMonth);
@@ -543,7 +551,7 @@ export async function renderDates(container, route, ctx) {
   }
 
   function showMonthRange(year) {
-    if (!(year >= MIN_YEAR && year <= MAX_YEAR) || unit !== 'month') return;
+    if (!(year >= lowestYear() && year <= MAX_YEAR) || unit !== 'month') return;
     viewYear = year;
     paintMonthRange();
     paintSumActions();
@@ -566,16 +574,20 @@ export async function renderDates(container, route, ctx) {
 
   // ----- 년 판 -----
   function paintYearRange() {
-    const items = Array.from({ length: 10 }, (_, i) => {
-      const year = viewDecade + i;
+    // 판은 첫 해에 맞춰 10해씩이라 1900 앞·9999 뒤로 걸치면 그 안의 해만 보인다.
+    const from = Math.max(viewDecade, MIN_YEAR);
+    const last = Math.min(viewDecade + 9, MAX_YEAR);
+    const count = last - from + 1;
+    const items = Array.from({ length: count }, (_, i) => {
+      const year = from + i;
       return { value: String(year), name: `${year}년`, label: `${year}년`, now: String(year) === today.slice(0, 4) ? '올해' : null };
     });
     yearBoard.setRange({
-      text: `${viewDecade}~${viewDecade + 9}년`,
-      groupLabel: `${viewDecade}~${viewDecade + 9}년`,
+      text: `${from}~${last}년`,
+      groupLabel: `${from}~${last}년`,
       items,
-      blanks: 2,
-      prevDisabled: viewDecade <= MIN_YEAR,
+      blanks: 12 - count,
+      prevDisabled: viewDecade <= lowestYear(),
       nextDisabled: viewDecade + 10 > MAX_YEAR,
     });
     yearBoard.setSelected(String(selYear()));
@@ -583,11 +595,46 @@ export async function renderDates(container, route, ctx) {
   }
 
   function showYearRange(start) {
-    if (!(start >= MIN_YEAR && start <= MAX_YEAR) || unit !== 'year') return;
-    viewDecade = decadeOf(start);
+    if (!(start + 9 >= lowestYear() && start <= MAX_YEAR) || unit !== 'year') return;
+    viewDecade = yearPage(start);
     paintYearRange();
     paintSumActions();
     syncRoute();
+  }
+
+  /** 기록(사진 기록일·거래)이 있는 가장 이른 해. 없으면 null. */
+  function firstRecordYear(items) {
+    let first = null;
+    for (const row of items) {
+      if (!/^[0-9]{4}$/.test(row.period) || !periodHasRecords(row)) continue;
+      const year = Number(row.period);
+      if (year >= MIN_YEAR && year <= MAX_YEAR && (first === null || year < first)) first = year;
+    }
+    return first;
+  }
+
+  /** 가장 이른 해가 바뀌면 지금 판의 범위와 ‹ 단추를 다시 맞춘다. 년 판은 고른 해가 있는 판으로 간다. */
+  function applyFirstYear(items) {
+    const first = firstRecordYear(items);
+    if (first === firstYear) return;
+    firstYear = first;
+    if (!root.isConnected) return;
+    if (unit === 'year') {
+      viewDecade = yearPage(selYear());
+      paintYearRange();
+      paintSumActions();
+      syncRoute();
+    } else if (unit === 'month') {
+      if (viewYear < lowestYear()) viewYear = selYear();
+      paintMonthRange();
+      syncRoute();
+    }
+  }
+
+  function loadFirstYear() {
+    getCalendarOverview('year', '')
+      .then((data) => applyFirstYear(overviewItems(data, 'year')))
+      .catch(() => {}); // 모르면 예전처럼 10년 단위로 둔다
   }
 
   async function loadYearBoard() {
@@ -597,7 +644,10 @@ export async function renderDates(container, route, ctx) {
     try {
       const data = await getCalendarOverview('year', '');
       if (token !== boardToken || unit !== 'year' || viewDecade !== start || !root.isConnected) return;
-      yearBoard.ready(new Map(overviewItems(data, 'year').map((row) => [row.period, row])));
+      const items = overviewItems(data, 'year');
+      applyFirstYear(items);
+      if (token !== boardToken) return; // 첫 해가 바뀌어 판을 다시 그렸다
+      yearBoard.ready(new Map(items.map((row) => [row.period, row])));
     } catch (err) {
       if (token !== boardToken || unit !== 'year' || viewDecade !== start || !root.isConnected) return;
       yearBoard.failed(err && err.message);
@@ -659,11 +709,13 @@ export async function renderDates(container, route, ctx) {
       );
       return;
     }
-    const start = decadeOf(year);
+    const start = yearPage(year);
+    const begin = Math.max(start, MIN_YEAR);
+    const end = Math.min(start + 9, MAX_YEAR);
     sumActions.replaceChildren(
       ...[
         viewDecade !== start
-          ? h('button', { type: 'button', class: 'btn btn-block', onclick: () => showYearRange(start) }, `고른 해가 있는 ${start}~${start + 9}년 보기`)
+          ? h('button', { type: 'button', class: 'btn btn-block', onclick: () => showYearRange(start) }, `고른 해가 있는 ${begin}~${end}년 보기`)
           : null,
         h(
           'button',
@@ -1003,6 +1055,7 @@ export async function renderDates(container, route, ctx) {
       stopData();
       return;
     }
+    loadFirstYear();
     if (unit === 'day') {
       loadMonth();
       loadDaySummary();
@@ -1016,6 +1069,9 @@ export async function renderDates(container, route, ctx) {
     else loadYearBoard();
     loadPeriodSum();
   });
+
+  // 기록이 있는 첫 해(앱 제보 33): 월·년 판의 ‹ 단추와 년 판의 범위를 정한다. 기다리지 않고 따로 읽는다.
+  loadFirstYear();
 
   // ----- 처음 그리기 -----
   renderMode();
