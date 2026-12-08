@@ -11,7 +11,7 @@ import { assetHash, groupDigits, isNum, NONE, signClass, thumbUrl } from './form
 import { formatDateLong, formatDateWeekday, isValidYmd, todayYmd } from './dates.js';
 
 export const PROFIT_LABEL = '평가 기준 수익, 직접 입력';
-const PROFIT_HINT = '증권 앱이 보여 주는 수익을 옮겨 적는 참고 기록입니다. 실현손익 합계에 더하지 않습니다.';
+const PROFIT_HINT = '증권 앱이 보여 주는 수익을 옮겨 적는 참고 기록입니다. 실현손익 합계에 더하지 않습니다. 1.5억·300만처럼 적어도 됩니다.';
 const MARKETS = [
   ['kospi', '코스피'],
   ['kosdaq', '코스닥'],
@@ -38,13 +38,46 @@ function signed(n, text) {
   return `${n > 0 ? '+' : n < 0 ? '-' : ''}${text}`;
 }
 
-/** 입력 칸 글자 → 숫자. 빈 칸 null, 읽을 수 없으면 NaN. ▲·▼·+·-·쉼표·단위(원·억·%)를 받는다. */
-export function parseSigned(text) {
-  let raw = String(text).replace(/[\s,]/g, '').replace(/(원|억원|억|%|p)$/i, '');
-  if (!raw) return null;
+// 칸 종류별로 받는 단위와 곱할 10의 거듭제곱. index: 지수·대비·등락률, investor: 순매수(억원 칸), won: 수익(원 칸).
+const UNITS = {
+  index: [[/(%|p|pt)$/i, 0]],
+  investor: [[/(억원|억)$/, 0]],
+  won: [
+    [/억원?$/, 8],
+    [/만원?$/, 4],
+    [/원$/, 0],
+  ],
+};
+
+/** 소수점을 오른쪽으로 places칸 옮긴 숫자 글자(부동소수점 오차 없이). */
+function shiftDecimal(digits, places) {
+  if (!places) return digits;
+  const [whole, frac = ''] = digits.split('.');
+  const padded = frac.padEnd(places, '0');
+  const rest = padded.slice(places);
+  return `${whole}${padded.slice(0, places)}${rest ? `.${rest}` : ''}`;
+}
+
+/**
+ * 입력 칸 글자 → 숫자. 빈 칸 null, 읽을 수 없으면 NaN. ▲·▼·+·-·쉼표를 받는다.
+ * 단위는 칸마다 다르다: index는 %·p, investor는 억·억원(칸 자체가 억원), won은 원·만·억(만은 ×10^4, 억은 ×10^8).
+ */
+export function parseSigned(text, kind = 'index') {
+  const trimmed = String(text).replace(/[\s,]/g, '');
+  if (!trimmed) return null;
+  let raw = trimmed;
+  let places = 0;
+  for (const [unit, shift] of UNITS[kind] || []) {
+    if (unit.test(raw)) {
+      raw = raw.replace(unit, '');
+      places = shift;
+      break;
+    }
+  }
   raw = raw.replace(/^▲/, '+').replace(/^▼/, '-').replace(/^[−–]/, '-');
-  if (!/^[+-]?\d+(\.\d+)?$/.test(raw)) return Number.NaN;
-  return Number(raw);
+  const m = /^([+-]?)(\d+(?:\.\d+)?)$/.exec(raw);
+  if (!m) return Number.NaN;
+  return Number(`${m[1]}${shiftDecimal(m[2], places)}`);
 }
 
 function inputText(value, field) {
@@ -453,8 +486,8 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
   function collect() {
     const errors = [];
     if (!isValidYmd(dateIn.value)) errors.push(['date', '날짜를 고르세요.']);
-    const read = (key, { integer = false, positive = false } = {}) => {
-      const n = parseSigned(inputs[key].value);
+    const read = (key, { kind = 'index', integer = false, positive = false } = {}) => {
+      const n = parseSigned(inputs[key].value, kind);
       if (n === null) return null;
       if (Number.isNaN(n)) {
         errors.push([key, '숫자만 넣으세요. 앞에 - 를 붙일 수 있습니다.']);
@@ -477,10 +510,10 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
         change: read(`${key}.change`),
         change_pct: read(`${key}.change_pct`),
       };
-      for (const [field] of INVESTORS) body[key][field] = read(`${key}.${field}`, { integer: true });
+      for (const [field] of INVESTORS) body[key][field] = read(`${key}.${field}`, { kind: 'investor', integer: true });
     }
-    body.today_profit = read('today_profit', { integer: true });
-    body.total_profit = read('total_profit', { integer: true });
+    body.today_profit = read('today_profit', { kind: 'won', integer: true });
+    body.total_profit = read('total_profit', { kind: 'won', integer: true });
     body.memo = memoIn.value.trim() || null;
     body.asset_ids = assets.map((a) => a.id);
     if (errors.length) return { errors };

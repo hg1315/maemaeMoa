@@ -6,8 +6,10 @@
 import io
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
+import unittest
 import zipfile
 from pathlib import Path
 
@@ -260,7 +262,18 @@ class MarketJournalMigrationTests(JournalCase):
         self.assertEqual([a["id"] for a in entry["assets"]], [asset["id"]])
 
 
-if __name__ == "__main__":
-    import unittest
+class JournalWebNumberTests(unittest.TestCase):
+    """웹 입력 칸의 단위 읽기(수익 칸 억·만, 순매수 칸 억원). node가 없으면 건너뛴다."""
 
+    def test_parse_signed_units(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node 없음")
+        script = Path(__file__).resolve().parent / "check_journal_numbers.mjs"
+        result = subprocess.run([node, str(script)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertIn("OK", result.stdout)
+
+
+if __name__ == "__main__":
     unittest.main()
