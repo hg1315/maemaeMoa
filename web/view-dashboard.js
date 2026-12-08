@@ -395,7 +395,7 @@ function totalReturnTile(t, period, scope) {
   const select = h('select', { id: selectId, class: 'input total-period' }, options([]));
   select.value = own;
   const value = h('p', { class: 'sum-total-value', 'aria-live': 'polite' });
-  const parts = h('p', { class: 'sum-total-parts' });
+  const parts = h('dl', { class: 'sum-total-parts' });
   const status = h('p', { class: 'hint', role: 'status' });
   let token = 0;
 
@@ -406,12 +406,15 @@ function totalReturnTile(t, period, scope) {
       return;
     }
     value.replaceChildren(pnlNode(totalReturn(row)));
-    const items = [
-      h('span', null, '실현손익 ', pnlNode(num(row.realized_pnl))),
-      h('span', null, '배당금 ', h('span', { class: 'num' }, formatWon(num(row.dividend_amount)))),
-      'interest_amount' in row ? h('span', null, '이자 ', h('span', { class: 'num' }, formatWon(num(row.interest_amount)))) : null,
-    ].filter(Boolean);
-    parts.replaceChildren(...items.flatMap((item, i) => (i ? [' · ', item] : [item])));
+    // 실현손익 아래에 배당금·이자를 한 줄씩(앱 제보 35)
+    const line = (term, node) => h('div', { class: 'sum-total-part' }, h('dt', null, term), h('dd', { class: 'num' }, node));
+    parts.replaceChildren(
+      ...[
+        line('실현손익', pnlNode(num(row.realized_pnl))),
+        line('배당금', formatWon(num(row.dividend_amount))),
+        'interest_amount' in row ? line('이자', formatWon(num(row.interest_amount))) : null,
+      ].filter(Boolean),
+    );
   }
 
   async function show(key) {

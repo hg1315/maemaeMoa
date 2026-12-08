@@ -6600,9 +6600,27 @@ a.chip-remove {
 }
 
 .sum-total-parts {
+  display: grid;
+  gap: 2px;
   margin: 0;
   color: var(--muted);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
+}
+
+.sum-total-part {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.sum-total-part dt,
+.sum-total-part dd {
+  margin: 0;
+}
+
+.sum-total-part dd {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 
 .sum-total-parts .pnl-plus,
