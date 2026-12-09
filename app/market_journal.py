@@ -260,7 +260,8 @@ _NUMBER = re.compile(r"([+\-▲▼]?)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d
 _INVESTOR = re.compile(r"(개인|외국인|기관)\s*[:：]?\s*([+\-▲▼]?)\s*(\d{1,3}(?:,\d{3})+|\d+)")
 _INVESTOR_KEY = {"개인": "individual", "외국인": "foreign", "기관": "institution"}
 _AMOUNT = re.compile(r"([+\-]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원")
-_AMOUNT_ONLY = re.compile(r"^[+\-]?\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원$")
+# 원 금액만 있는 줄. 뒤에 붙은 수익률 괄호(`+1,234원 (0.5%)`)는 허용한다. 글이 앞에 붙은 줄(`총 입금액 : 5,555원`)은 아니다.
+_AMOUNT_ONLY = re.compile(r"^[+\-]?\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원(\s*\(\s*[+\-]?\s*\d+(?:\.\d+)?\s*%\s*\))?$")
 _MONTH_DAY = re.compile(r"(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일")
 _SEOUL = ZoneInfo("Asia/Seoul")
 

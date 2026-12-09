@@ -149,13 +149,27 @@ def read_month_screen(raw: str) -> dict[str, Any]:
                 break
         if month:
             break
-    amount_lines = [index for index, line in enumerate(lines) if _AMOUNT_ONLY.match(line)]
+    return {"month": month, "amount": _month_amount(lines)}
+
+
+def _month_amount(lines: list[str]) -> int | None:
+    """`투자수익` 줄의 금액, 없으면 바로 다음 줄이 원 금액만 있을 때(뒤 `(±x%)` 허용) 그 금액.
+    둘 다 없을 때만 라벨 뒤(라벨이 없으면 전체)에서 수익률 괄호가 붙은 금액 줄, 그것도 없으면 금액 줄이 하나뿐일 때 그 줄.
+    라벨 앞의 줄(총자산 같은 잔고)은 쓰지 않는다."""
     marker = next((index for index, line in enumerate(lines) if "투자수익" in line.replace(" ", "")), None)
-    chosen = next((index for index in amount_lines if marker is not None and index > marker), None)
-    if chosen is None and amount_lines:
-        chosen = amount_lines[0]
-    amount = _amount(lines[chosen]) if chosen is not None else None
-    return {"month": month, "amount": amount}
+    if marker is not None:
+        value = _amount(lines[marker])
+        if value is not None:
+            return value
+        following = lines[marker + 1] if marker + 1 < len(lines) else ""
+        if _AMOUNT_ONLY.match(following):
+            return _amount(following)
+    rest = lines[marker + 1 :] if marker is not None else lines
+    matches = [match for match in (_AMOUNT_ONLY.match(line) for line in rest) if match]
+    with_rate = [match for match in matches if match.group(2)]
+    if with_rate:
+        return _amount(with_rate[0].group(0))
+    return _amount(matches[0].group(0)) if len(matches) == 1 else None
 
 
 def suggest_from_asset(connection: sqlite3.Connection, asset_id: str) -> dict[str, Any] | None:

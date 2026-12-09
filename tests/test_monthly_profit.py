@@ -171,6 +171,20 @@ class MonthScreenReadTests(unittest.TestCase):
         self.assertEqual(self.read("총 9,999원\n내 투자수익\n-77원")["amount"], -77)
         self.assertIsNone(self.read("내 투자수익\n-0.58%")["amount"])
 
+    def test_profit_not_balance(self):
+        # 라벨 줄·다음 줄(뒤 수익률 괄호 허용)의 금액이 먼저다. 라벨 앞이나 뒤쪽의 잔고 금액은 쓰지 않는다.
+        cases = [
+            ("2026.11\n투자수익\n-12,345원 (-0.58%)\n총자산\n1,000,000원", -12345),
+            ("2026.11\n투자수익 -12,345원\n평가금액\n1,000,000원", -12345),
+            ("총자산\n1,000,000원\n2026.11\n투자수익\n+1,234원(0.1%)", 1234),
+        ]
+        for text, amount in cases:
+            with self.subTest(text=text):
+                self.assertEqual(self.read(text), {"month": "2026-11", "amount": amount})
+        # 라벨 다음 줄에 금액이 없으면 라벨 뒤의 수익률 괄호 금액, 그것도 없으면 금액 줄이 하나일 때만.
+        self.assertEqual(self.read("총자산\n1,000,000원\n투자수익\n2026.11\n-55원 (-0.1%)\n잔고 9,000원")["amount"], -55)
+        self.assertIsNone(self.read("총자산\n1,000,000원\n투자수익\n2026.11\n3,000원\n4,000원")["amount"])
+        self.assertIsNone(self.read("총자산\n1,000,000원\n투자수익\n2026.11")["amount"])
 
 class MonthlyProfitMigrationTests(MonthlyCase):
     def test_version_6_database_gets_monthly_table(self):

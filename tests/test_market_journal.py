@@ -312,6 +312,11 @@ class MarketJournalSummaryReadTests(unittest.TestCase):
     def test_next_line_must_be_amount_only(self):
         body = self.read("오늘의 투자수익은\n총 입금액 : 5,555원\n누적 수익\n잔고 8,888원\n")
         self.assertEqual((body["today_profit"], body["total_profit"]), (None, None))
+        # 다음 줄 금액 뒤의 수익률 괄호는 받는다.
+        body = self.read("오늘의 투자수익은\n+1,234원 (0.5%)\n누적 수익 :\n-2,345원(-1.25%)\n")
+        self.assertEqual((body["today_profit"], body["total_profit"]), (1234, -2345))
+        body = self.read("오늘의 투자수익은\n총 입금액 : 5,555원 (0.5%)\n")
+        self.assertIsNone(body["today_profit"])
 
     def test_year_inference(self):
         line = "12월 30일 투자 현황 요약"
