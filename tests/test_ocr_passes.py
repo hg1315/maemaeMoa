@@ -215,7 +215,11 @@ class SideBySideTests(unittest.TestCase):
 
         words = [("코스피", 100, 500, 120, 40), ("코스닥", 700, 502, 120, 40), ("2,345.67", 100, 580, 260, 50),
                  ("코스피", 50, 2400, 60, 20), ("코스닥", 400, 2400, 60, 20)]
-        self.assertEqual(market_columns(words, (1300, 2600)), ((0, 460, 680, 980), (680, 460, 1300, 980)))
+        self.assertEqual(
+            market_columns(words, (1300, 2600)), (((0, 460, 680, 980), "kospi"), ((680, 460, 1300, 980), "kosdaq"))
+        )
+        swapped = [("KOSDAQ", 100, 500, 120, 40), ("KOSPI", 700, 500, 120, 40)]
+        self.assertEqual([market for _, market in market_columns(swapped, (1300, 2600))], ["kosdaq", "kospi"])
         self.assertIsNone(market_columns(words[:1] + words[2:3], (1300, 2600)), "라벨이 하나뿐")
         self.assertIsNone(market_columns([("코스피", 100, 500, 120, 40), ("코스닥", 100, 600, 120, 40)], (1300, 2600)), "위아래")
 
@@ -243,7 +247,11 @@ class SideBySideTests(unittest.TestCase):
                 unittest.mock.patch.object(engine, "_prepare", lambda path: Image.new("L", (40, 30))):
             texts = list(engine.capture_reads(Path("unused.png")))
         self.assertEqual(len(texts), len(ocr.CAPTURE_PASSES) + 1)
-        self.assertEqual(texts[1], f"{ocr.COLUMNS_HEADER}\ncrop1\ncrop2", "나란한 줄을 본 읽기 바로 다음에 한 번")
+        self.assertEqual(
+            texts[1],
+            f"{ocr.COLUMNS_HEADER}\n[moa:column kospi]\ncrop1\n[moa:column kosdaq]\ncrop2",
+            "나란한 줄을 본 읽기 바로 다음에 한 번, 카드마다 시장 줄",
+        )
         self.assertEqual(engine.crops, [(20, 24), (20, 24)])
 
 

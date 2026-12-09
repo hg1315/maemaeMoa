@@ -21,7 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from . import ledger, library
-from .ocr import COLUMNS_HEADER, paired_markets_line, side_by_side
+from .ocr import COLUMN_MARK, COLUMNS_HEADER, paired_markets_line, side_by_side
 from .errors import ApiError
 from .metadata import _choice, _given, _integer, parse_date
 
@@ -342,7 +342,10 @@ def read_screens(texts: list[str], today: date | None = None) -> dict[str, Any]:
     # 섞여 읽힌 줄에서 다른 카드의 값을 받는 것보다 비워 두는 편이 낫다.
     paired = any(raw.startswith(COLUMNS_HEADER) or side_by_side(raw) for raw in texts)
     for raw in texts:
-        found, fallback_today = _read_one(raw, today)
+        if raw.startswith(COLUMNS_HEADER):
+            found, fallback_today = _read_columns(raw, today), None
+        else:
+            found, fallback_today = _read_one(raw, today)
         if paired and not raw.startswith(COLUMNS_HEADER):
             for market in MARKETS:
                 found[market] = {field: None for field in INDEX_FIELDS}
@@ -407,7 +410,25 @@ def _dotless_change(value: float, close: float | None, pct: float) -> float | No
     return None
 
 
-def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
+_COLUMN_LINE = re.compile(
+    "^" + re.escape(COLUMN_MARK).replace(re.escape("{market}"), "(" + "|".join(MARKETS) + ")") + "$", re.MULTILINE
+)
+
+
+def _read_columns(raw: str, today: date) -> dict[str, Any]:
+    """0.23.3(앱 제보 48): 카드를 나눠 읽은 글자. 시장 줄(`[moa:column kospi]`) 아래 글자는 그 시장 칸에만 넣는다
+    (라벨을 잘못 읽어도 다른 시장으로 넘어가지 않는다). 시장 줄 없는 글자와 지수 밖 칸은 쓰지 않는다."""
+    result, _ = _read_one("", today)
+    parts = _COLUMN_LINE.split(raw.replace("\r\n", "\n"))
+    for market, body in zip(parts[1::2], parts[2::2]):
+        found, _ = _read_one(body, today, only=market)
+        for field, value in found[market].items():
+            if result[market][field] is None:
+                result[market][field] = value
+    return result
+
+
+def _read_one(raw: str, today: date, only: str | None = None) -> tuple[dict[str, Any], int | None]:
     found: dict[str, Any] = {market: {field: None for field in INDEX_FIELDS} for market in MARKETS}
     found["today_profit"] = None
     found["total_profit"] = None
@@ -415,7 +436,8 @@ def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
     fallback_today: int | None = None
     lines = [line.strip() for line in raw.translate(_DASHES).splitlines() if line.strip()]
     signs: dict[str, bool] = {market: False for market in MARKETS}
-    current: str | None = None
+    # `only`면 처음부터 그 시장이고, 라벨 줄을 만나도 다른 시장으로 바꾸지 않는다.
+    current: str | None = only
     for index, line in enumerate(lines):
         following = lines[index + 1] if index + 1 < len(lines) else ""
         if "현황" in line and found["date"] is None:
@@ -437,11 +459,11 @@ def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
             continue
         # 0.23.3(앱 제보 48): 나란한 카드의 라벨 줄 아래는 어느 시장의 값인지 알 수 없다.
         if paired_markets_line(line):
-            current = None
+            current = only
             continue
         market = _market_of(line)
         if market is not None:
-            current = market
+            current = only or market
             line = _strip_market(line)
         if current is None:
             continue

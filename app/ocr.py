@@ -218,7 +218,9 @@ _BINARY_THRESHOLD = 160
 CAPTURE_PASSES: tuple[tuple[str, int], ...] = (("marks", 6), ("marks", 4), ("plain", 4))
 # 0.23.3(앱 제보 48): 코스피·코스닥 카드가 나란히 놓인 캡처(노트 앱 화면)는 두 카드 글자가 한 줄로 섞여 읽힌다.
 # 그런 읽기가 나오면 카드 띠를 왼쪽·오른쪽으로 잘라 따로 읽은 글자를 이 머리줄을 앞에 붙여 한 번의 읽기로 낸다.
+# 잘라 읽은 글자마다 앞에 그 카드의 시장 줄(`[moa:column kospi]`)을 붙여, 라벨을 잘못 읽어도 다른 시장 칸에 들어가지 않게 한다.
 COLUMNS_HEADER = "[moa:columns]"
+COLUMN_MARK = "[moa:column {market}]"
 _MARKET_LABEL = re.compile(r"(?i)코스피|코스닥|kospi|kosdaq")
 # 라벨 높이의 몇 배까지를 카드 띠로 자를지(위로 1배, 아래로 12배: 지수 값·전일 대비·순매수 줄까지).
 _BAND_ABOVE = 1
@@ -239,9 +241,11 @@ def side_by_side(text: str) -> bool:
     return any(paired_markets_line(line) for line in text.splitlines())
 
 
-def market_columns(words: list[tuple[str, int, int, int, int]], size: tuple[int, int]) -> tuple[tuple[int, int, int, int], ...] | None:
-    """글자 상자(글자, 왼쪽, 위, 너비, 높이)에서 같은 높이에 나란한 두 시장 라벨을 찾아 왼쪽·오른쪽 카드 띠 자르기 상자를 낸다.
-    맨 위의 한 쌍만 본다. 없으면 None."""
+def market_columns(
+    words: list[tuple[str, int, int, int, int]], size: tuple[int, int]
+) -> tuple[tuple[tuple[int, int, int, int], str], ...] | None:
+    """글자 상자(글자, 왼쪽, 위, 너비, 높이)에서 같은 높이에 나란한 두 시장 라벨을 찾아 왼쪽·오른쪽 카드 띠의
+    (자르기 상자, 시장)을 낸다. 맨 위의 한 쌍만 본다. 없으면 None."""
     labels = []
     for text, left, top, width, height in words:
         found = _MARKET_LABEL.search(text)
@@ -262,7 +266,8 @@ def market_columns(words: list[tuple[str, int, int, int, int]], size: tuple[int,
             band_bottom = min(size[1], min(top, other_top) + _BAND_BELOW * label_height)
             if band_bottom <= band_top or split <= 0 or split >= size[0]:
                 return None
-            return (0, band_top, split, band_bottom), (split, band_top, size[0], band_bottom)
+            left_market, right_market = (market, other_market) if left < other_left else (other_market, market)
+            return ((0, band_top, split, band_bottom), left_market), ((split, band_top, size[0], band_bottom), right_market)
     return None
 
 
@@ -333,9 +338,10 @@ class TesseractEngine:
         if boxes is None:
             return None
         parts = [COLUMNS_HEADER]
-        for box in boxes:
+        for box, market in boxes:
             crop = image.crop(box)
             try:
+                parts.append(COLUMN_MARK.format(market=market))
                 parts.append(self._read(crop))
             finally:
                 crop.close()

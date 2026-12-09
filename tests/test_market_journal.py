@@ -459,7 +459,10 @@ class MarketJournalCaptureReadTests(unittest.TestCase):
         "A 1234 +0.53%     A 567 +0.75%\n오늘의 투자수익은 ©\n+2,345원\n뿐 3월 9일 투자 현황 요약\n¥ 누적 수익 : 76,543원\n"
     )
     SIDE_FIRST = "코스피\n2,345.67_\nA ED  2 5.67 Er 75%\n오늘의 투자수익은 ©\n+2,345원\n"
-    SIDE_COLUMNS = "[moa:columns]\n코스피\n2,345.67\nA 12.34 +0.53%\n코스닥\n765.43\nA 567 +0.75%\n"
+    SIDE_COLUMNS = (
+        "[moa:columns]\n[moa:column kospi]\n코스피\n2,345.67\nA 12.34 +0.53%\n"
+        "[moa:column kosdaq]\n코스닥\n765.43\nA 567 +0.75%\n"
+    )
 
     def test_side_by_side_merged_lines_give_no_index(self):
         body = self.read([self.SIDE_MERGED])
@@ -474,6 +477,21 @@ class MarketJournalCaptureReadTests(unittest.TestCase):
         self.assertEqual((body["kospi"]["close"], body["kospi"]["change"], body["kospi"]["change_pct"]), (2345.67, 12.34, 0.53))
         self.assertEqual((body["kosdaq"]["close"], body["kosdaq"]["change"], body["kosdaq"]["change_pct"]), (765.43, 5.67, 0.75))
         self.assertEqual((body["today_profit"], body["total_profit"], body["date"]), (2345, 76543, "2026-03-09"))
+
+    def test_column_values_stay_in_their_market(self):
+        # 오른쪽 카드 라벨을 잘못 읽어도(`코스닉`) 그 값이 비어 있는 코스피 칸으로 가지 않는다.
+        garbled = "[moa:columns]\n[moa:column kospi]\n코스피\n2,345.67\n\n[moa:column kosdaq]\n코스닉\n765.43\n▼ 5.67 -0.75%"
+        body = self.read(["코스피   코스닥", garbled])
+        self.assertEqual((body["kospi"]["close"], body["kospi"]["change"], body["kospi"]["change_pct"]), (2345.67, None, None))
+        self.assertEqual((body["kosdaq"]["close"], body["kosdaq"]["change"], body["kosdaq"]["change_pct"]), (765.43, -5.67, -0.75))
+        # 시장 줄이 없으면 어느 시장인지 모르므로 쓰지 않는다.
+        unmarked = "[moa:columns]\n코스피\n2,345.67\n\n코스닉\n765.43\n▼ 5.67 -0.75%"
+        body = self.read(["코스피   코스닥", unmarked])
+        self.assertEqual((body["kospi"]["change"], body["kospi"]["change_pct"]), (None, None))
+        # 잘못 읽은 다른 시장 라벨도 시장을 바꾸지 않는다.
+        stray = "[moa:columns]\n[moa:column kosdaq]\n765.43\n코스피\n▲ 5.67 +0.75%"
+        body = self.read(["코스피   코스닥", stray])
+        self.assertEqual((body["kosdaq"]["change"], body["kospi"]["change"]), (5.67, None))
 
     def test_dotless_change_needs_matching_percent(self):
         self.assertEqual(self.read(["KOSDAQ 765.43 ▼1690 -2.16%"])["kosdaq"]["change"], -16.9)
