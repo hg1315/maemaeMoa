@@ -345,6 +345,11 @@ def read_screens(texts: list[str], today: date | None = None) -> dict[str, Any]:
         result, _ = _read_one("", today)
     if result["today_profit"] is None:
         result["today_profit"] = fallback
+    # 읽기마다 방향을 따로 정하므로, 합친 전일 대비의 부호는 등락률의 부호를 따른다.
+    for market in MARKETS:
+        change, pct = result[market]["change"], result[market]["change_pct"]
+        if change is not None and pct:
+            result[market]["change"] = abs(change) if pct > 0 else -abs(change)
     return result
 
 
@@ -361,6 +366,13 @@ def _plausible_close(market: str, digits: str) -> float | None:
     if digits.isdigit() and len(digits) >= 5 and low <= value / 100 < high:
         return round(value / 100, 2)
     return None
+
+
+def _plausible_change(market: str, value: float, close: float | None) -> bool:
+    """전일 대비는 그 시장의 가장 낮은 지수 값의 절반보다 작고, 지수 값을 알면 그 30%보다 작아야 한다."""
+    if value >= _CLOSE_RANGE[market][0] / 2:
+        return False
+    return close is None or value < close * 0.3
 
 
 def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
@@ -412,8 +424,6 @@ def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
         # 0.23.1: 이름을 못 읽은 순매수 줄(`+1,212 -343 +56`)은 지수 줄이 아니다(방향도 정하지 않는다).
         if not any(match.group(3) for match in numbers) and sum(match.group(1) in ("+", "-") for match in numbers) >= 2:
             continue
-        # 0.23.1: 숫자 하나 뒤에 등락률만 있는 줄(`206.92 (-3.48%)`)의 숫자는 지수가 아니라 전일 대비다.
-        lone_change = sum(1 for match in numbers if not match.group(3)) == 1 and any(match.group(3) for match in numbers)
         for match in numbers:
             sign, digits, percent = match.groups()
             value = float(digits.replace(",", ""))
@@ -423,11 +433,10 @@ def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
                 has_percent = True
                 if target["change_pct"] is None and value < _INDEX_LIMIT["change_pct"]:
                     target["change_pct"] = round(value, 2)
-            elif target["close"] is None and not lone_change:
-                # 지수 값은 부호 없이 보인다. `+`·`-`가 붙은 수는 지수가 아니다.
-                if sign not in ("+", "-"):
-                    target["close"] = _plausible_close(current, digits)
-            elif target["change"] is None and value < _INDEX_LIMIT["change"]:
+            # 지수 값은 부호 없이 보이고 범위 안이어야 한다. 아니면(`206.92 (-3.48%)`의 206.92) 전일 대비로 본다.
+            elif target["close"] is None and sign not in ("+", "-") and _plausible_close(current, digits) is not None:
+                target["close"] = _plausible_close(current, digits)
+            elif target["change"] is None and _plausible_change(current, value, target["close"]):
                 target["change"] = round(value, 2)
         # 0.22.2(앱 제보 36): 등락률 줄에 `하락`만 적혀 있으면 내림이다(상승·하락 종목 수 줄은 둘 다 있어 건너뛴다).
         if has_percent and "하락" in line and "상승" not in line:

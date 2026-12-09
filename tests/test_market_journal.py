@@ -381,6 +381,27 @@ class MarketJournalCaptureReadTests(unittest.TestCase):
         self.assertEqual(self.read(["KOSPI\n234567\n"])["kospi"]["close"], 2345.67)
         self.assertIsNone(self.read(["KOSPI\n+1,234\n"])["kospi"]["close"], "부호 붙은 수는 지수가 아니다")
 
+    def test_lone_plausible_number_before_percent_is_close(self):
+        body = self.read(["코스피 2,345.67 +0.47%\n코스닥 765.43 -1.20%"])
+        self.assertEqual((body["kospi"]["close"], body["kospi"]["change"], body["kospi"]["change_pct"]), (2345.67, None, 0.47))
+        self.assertEqual((body["kosdaq"]["close"], body["kosdaq"]["change"], body["kosdaq"]["change_pct"]), (765.43, None, -1.2))
+        body = self.read(["KOSPI\n2,345.67 (0.47%)"])
+        self.assertEqual((body["kospi"]["close"], body["kospi"]["change"]), (2345.67, None))
+        # 지수 값을 이미 읽었으면 다음 줄의 숫자 하나는 전일 대비다.
+        body = self.read(["KOSPI 2,345.67\n12.34 (+0.53%)"])
+        self.assertEqual((body["kospi"]["close"], body["kospi"]["change"]), (2345.67, 12.34))
+
+    def test_change_range(self):
+        self.assertIsNone(self.read(["KOSPI 2,345.67 1,234.56"])["kospi"]["change"], "지수 값 크기의 수는 전일 대비가 아니다")
+        self.assertIsNone(self.read(["KOSDAQ 400.00 140.00"])["kosdaq"]["change"], "지수 값의 30% 이상")
+        self.assertEqual(self.read(["KOSDAQ 400.00 110.00"])["kosdaq"]["change"], 110.0)
+        self.assertIsNone(self.read(["KOSDAQ 765.43 2222 -2.22%"])["kosdaq"]["change"], "소수점 빠진 전일 대비")
+        self.assertEqual(self.read(["KOSDAQ 22.22 (-2.22%)"])["kosdaq"]["change"], -22.22)
+
+    def test_merged_change_follows_percent_sign(self):
+        body = self.read(["KOSDAQ 765.43 22.22\n", "KOSDAQ 22.22 -2.22%\n"])
+        self.assertEqual((body["kosdaq"]["change"], body["kosdaq"]["change_pct"]), (-22.22, -2.22))
+
     def test_unlabeled_investor_line_is_skipped(self):
         body = self.read(["KOSPI 1,234.56 11.11 +1.01%\n+1,212 -343 +56 2\n"])
         self.assertEqual((body["kospi"]["close"], body["kospi"]["change"]), (1234.56, 11.11), "순매수 -로 내림이 되지 않는다")
