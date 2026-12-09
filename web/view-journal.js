@@ -1,20 +1,37 @@
 // 시장 일지 목록(#/journal, 계약 F39): 홈에서 들어오는 하위 화면이다.
 // 순서(0.22.5, 앱 제보 41): F22와 같은 '최신순 ↓ / 오래된순 ↑' 한 단추. 주소 order=asc와 이 기기에 기억하고, 더 보기도 같은 순서로 잇는다.
 
+// 월별 보기(0.23.0, 앱 제보 43): '목록 / 월별' 고르기. 월별은 한 번에 한 달(‹ 달 ›)을 받아 그 달의 손익 합계·마지막 누적 수익·월별 투자수익(제보 44)을 머리에 보인다.
+
 import { h } from './dom.js';
 import { api } from './api.js';
 import { icon } from './icons.js';
-import { groupDigits } from './format.js';
+import { formatPnl, groupDigits, isNum } from './format.js';
+import { formatMonth, monthOf, monthRange, todayYmd } from './dates.js';
+import { currentMonth, pastMonth, periodStepper } from './period-step.js';
 import { journalCard, openJournalDialog, PROFIT_LABEL } from './journal.js';
+import { openMonthlyDialog } from './view-monthly.js';
 
 const PAGE = 30;
+const MONTH_LIMIT = 500;
 const ORDERS = ['desc', 'asc'];
 const ORDER_TEXT = { desc: '최신순', asc: '오래된순' };
 const ORDER_KEY = 'moa-journal-order';
+const VIEWS = ['list', 'month'];
+const VIEW_TEXT = { list: '목록', month: '월별' };
+const VIEW_KEY = 'moa-journal-view';
+const UNSUPPORTED = '이 서버는 아직 시장 일지를 지원하지 않습니다. 서버를 0.22.0 이상으로 올리면 쓸 수 있습니다.';
 
-/** 시장 일지 목록 주소. 오래된순일 때만 order=asc를 싣는다. */
-export function journalHash(order) {
-  return order === 'asc' ? '#/journal?order=asc' : '#/journal';
+/** 시장 일지 주소. 오래된순일 때만 order=asc, 월별일 때만 view=month(와 month)를 싣는다. */
+export function journalHash(order, view = 'list', month = null) {
+  const q = new URLSearchParams();
+  if (order === 'asc') q.set('order', 'asc');
+  if (view === 'month') {
+    q.set('view', 'month');
+    if (month) q.set('month', month);
+  }
+  const text = q.toString();
+  return text ? `#/journal?${text}` : '#/journal';
 }
 
 /** 볼 순서: 주소에 적힌 값, 없으면 이 기기에 기억한 값, 그것도 없으면 최신순. */
@@ -23,28 +40,62 @@ export function journalOrder(asked, stored) {
   return ORDERS.includes(stored) ? stored : 'desc';
 }
 
-function rememberedOrder() {
+/** 보기: 주소에 적힌 값, 없으면 이 기기에 기억한 값, 그것도 없으면 목록. */
+export function journalView(asked, stored) {
+  if (VIEWS.includes(asked)) return asked;
+  return VIEWS.includes(stored) ? stored : 'list';
+}
+
+/** 한 달 일지 → {count, todaySum, lastTotal}. 합·마지막 값이 없으면 null. 받은 순서와 상관없이 가장 늦은 날짜의 누적 수익을 쓴다. */
+export function monthSummary(items) {
+  const list = (Array.isArray(items) ? items : []).filter((item) => item && typeof item.date === 'string');
+  let todaySum = null;
+  let lastTotal = null;
+  let lastDate = '';
+  for (const item of list) {
+    if (isNum(item.today_profit)) todaySum = (todaySum || 0) + item.today_profit;
+    if (isNum(item.total_profit) && item.date > lastDate) {
+      lastDate = item.date;
+      lastTotal = item.total_profit;
+    }
+  }
+  return { count: list.length, todaySum, lastTotal };
+}
+
+function remembered(key) {
   try {
-    return localStorage.getItem(ORDER_KEY);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function rememberOrder(value) {
-  if (!ORDERS.includes(value)) return;
+function remember(key, value) {
   try {
-    localStorage.setItem(ORDER_KEY, value);
+    localStorage.setItem(key, value);
   } catch {
-    // 저장소를 못 써도 주소의 순서로 그대로 동작한다.
+    // 저장소를 못 써도 주소의 값으로 그대로 동작한다.
   }
+}
+
+function rememberOrder(value) {
+  if (ORDERS.includes(value)) remember(ORDER_KEY, value);
+}
+
+function rememberView(value) {
+  if (VIEWS.includes(value)) remember(VIEW_KEY, value);
 }
 
 export async function renderJournal(container, route, ctx) {
   const params = route && route.params ? route.params : new URLSearchParams();
   const asked = ORDERS.includes(params.get('order')) ? params.get('order') : null;
-  const order = journalOrder(asked, rememberedOrder());
+  const order = journalOrder(asked, remembered(ORDER_KEY));
   if (asked) rememberOrder(asked);
+  const askedView = VIEWS.includes(params.get('view')) ? params.get('view') : null;
+  const view = journalView(askedView, remembered(VIEW_KEY));
+  if (askedView) rememberView(askedView);
+  const today = todayYmd();
+  const askedMonth = view === 'month' ? pastMonth(params.get('month'), today) : null;
   const nextOrder = order === 'asc' ? 'desc' : 'asc';
   const list = h('ul', { class: 'mj-list' });
   const status = h('p', { class: 'list-status', role: 'status' }, '불러오는 중…');
@@ -58,17 +109,40 @@ export async function renderJournal(container, route, ctx) {
       onclick: () => {
         // 최신순 주소에는 order가 없어 기억한 값으로 열리므로 먼저 기억한다.
         rememberOrder(nextOrder);
-        ctx.replaceRoute(journalHash(nextOrder));
+        ctx.replaceRoute(journalHash(nextOrder, view, askedMonth));
         ctx.reload();
       },
     },
     ORDER_TEXT[order],
     h('span', { 'aria-hidden': 'true' }, order === 'asc' ? ' ↑' : ' ↓'),
   );
+  const viewSwitch = h(
+    'div',
+    { class: 'segmented segmented-fill seg-2 mj-view-switch', role: 'group', 'aria-label': '시장 일지 보기' },
+    VIEWS.map((key) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'seg-btn',
+          'aria-pressed': key === view ? 'true' : 'false',
+          onclick: () => {
+            if (key === view) return;
+            // 목록 주소에는 view가 없어 기억한 값으로 열리므로 먼저 기억한다.
+            rememberView(key);
+            ctx.replaceRoute(journalHash(order, key));
+            ctx.reload();
+          },
+        },
+        VIEW_TEXT[key],
+      ),
+    ),
+  );
   const moreBtn = h('button', { type: 'button', class: 'btn btn-block', hidden: true }, '더 보기');
   const retryBtn = h('button', { type: 'button', class: 'btn', hidden: true, onclick: () => ctx.reload() }, '다시 시도');
   const reload = () => ctx.reload();
   const edit = (entry) => openJournalDialog({ entry, onSaved: reload, onDeleted: reload });
+  const monthHead = h('div', { class: 'mj-month-head' });
 
   container.replaceChildren(
     h(
@@ -87,10 +161,19 @@ export async function renderJournal(container, route, ctx) {
         h('button', { type: 'button', class: 'btn btn-primary btn-block', onclick: () => openJournalDialog({ onSaved: reload, onDeleted: reload }) }, '시장 일지 기록'),
         h('a', { class: 'btn btn-block mj-monthly-link', href: '#/monthly' }, '월별 투자수익', h('span', { 'aria-hidden': 'true' }, ' ›')),
       ),
+      viewSwitch,
+      view === 'month' ? monthHead : null,
       h('div', { class: 'trades-list-head' }, count, orderBtn),
       h('section', { class: 'card list-card' }, list, status, retryBtn, moreBtn),
     ),
   );
+  if (ctx.setRefresher) ctx.setRefresher(null);
+
+  function failed(err) {
+    const unsupported = err.status === 404 || err.status === 405;
+    status.textContent = unsupported ? UNSUPPORTED : `시장 일지를 불러오지 못했습니다. ${err.message}`;
+    retryBtn.hidden = unsupported;
+  }
 
   let items = [];
   let total = null;
@@ -111,17 +194,85 @@ export async function renderJournal(container, route, ctx) {
       moreBtn.hidden = remaining <= 0 || !got.length;
       moreBtn.textContent = `더 보기 (남은 ${groupDigits(remaining)}건)`;
     } catch (err) {
-      status.textContent =
-        err.status === 404 || err.status === 405
-          ? '이 서버는 아직 시장 일지를 지원하지 않습니다. 서버를 0.22.0 이상으로 올리면 쓸 수 있습니다.'
-          : `시장 일지를 불러오지 못했습니다. ${err.message}`;
-      retryBtn.hidden = err.status === 404 || err.status === 405;
+      failed(err);
     } finally {
       moreBtn.disabled = false;
     }
   }
 
+  async function showMonth() {
+    let month = askedMonth;
+    try {
+      if (!month) {
+        // 주소에 달이 없으면 가장 최근 일지의 달(이번 달보다 뒤면 이번 달), 일지가 없으면 이번 달.
+        const latest = await api.listJournal({ order: 'desc', limit: 1 });
+        const first = latest && Array.isArray(latest.items) ? latest.items.find((item) => item && typeof item.date === 'string') : null;
+        month = (first && pastMonth(monthOf(first.date), today)) || currentMonth(today);
+      }
+      const range = monthRange(month);
+      const [res, record] = await Promise.all([
+        api.listJournal({ from: range.from, to: range.to, order, limit: MONTH_LIMIT }),
+        monthlyRecord(month),
+      ]);
+      const got = Array.isArray(res.items) ? res.items.filter((item) => item && typeof item.date === 'string') : [];
+      const sum = monthSummary(got);
+      const go = (target) => {
+        ctx.replaceRoute(journalHash(order, 'month', target));
+        ctx.reload();
+      };
+      monthHead.replaceChildren(periodStepper({ unit: 'month', value: month, today, onGo: go }), monthCard(month, sum, record, reload));
+      count.textContent = `일지 ${groupDigits(sum.count)}건`;
+      list.append(...got.map((entry) => journalCard(entry, { onEdit: edit })));
+      status.textContent = got.length ? '' : '이 달에는 시장 일지가 없습니다.';
+    } catch (err) {
+      failed(err);
+    }
+  }
+
+  if (view === 'month') {
+    await showMonth();
+    return;
+  }
   moreBtn.addEventListener('click', () => page(items.length));
-  if (ctx.setRefresher) ctx.setRefresher(null);
   await page(0);
+}
+
+/** 그달 월별 투자수익(제보 44): 기록이면 그 기록, 없으면 null, 옛 서버·실패면 undefined(그 줄을 뺀다). */
+async function monthlyRecord(month) {
+  try {
+    return await api.getMonthly(month);
+  } catch (err) {
+    if (err && err.status === 404 && err.message === '월별 투자수익 기록을 찾을 수 없습니다.') return null;
+    return undefined;
+  }
+}
+
+function summaryRow(label, value) {
+  return h('div', { class: 'mj-month-row' }, h('dt', null, label), h('dd', null, value));
+}
+
+function pnlText(n) {
+  const pnl = formatPnl(n);
+  return h('span', { class: `num ${pnl.cls}` }, pnl.text);
+}
+
+function monthCard(month, sum, record, reload) {
+  const rows = [summaryRow('오늘의 손익 합계', pnlText(sum.todaySum)), summaryRow('마지막 누적 수익', pnlText(sum.lastTotal))];
+  if (record !== undefined) {
+    const open = () => openMonthlyDialog({ month, record: record || null, onSaved: reload, onDeleted: reload });
+    const button = record
+      ? h(
+          'button',
+          { type: 'button', class: 'btn btn-small mj-month-record', 'aria-label': `월별 투자수익 ${formatPnl(record.amount).text}, 고치기`, onclick: open },
+          pnlText(record.amount),
+        )
+      : h('button', { type: 'button', class: 'btn btn-small mj-month-record', onclick: open }, '기록하기');
+    rows.push(summaryRow('월별 투자수익', button));
+  }
+  return h(
+    'section',
+    { class: 'card mj-month-card', 'aria-label': `${formatMonth(month)} 요약` },
+    h('h2', { class: 'section-title' }, `${formatMonth(month)} · ${groupDigits(sum.count)}건`),
+    h('dl', { class: 'mj-month-sum' }, rows),
+  );
 }

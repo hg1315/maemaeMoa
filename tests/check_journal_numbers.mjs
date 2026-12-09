@@ -125,6 +125,28 @@ assert.equal(journalOrder('up', 'sideways'), 'desc');
 assert.equal(journalHash('asc'), '#/journal?order=asc');
 assert.equal(journalHash('desc'), '#/journal');
 
+// 월별 보기(앱 제보 43): 주소, 기억한 보기, 한 달 요약.
+const { journalView, monthSummary } = await import('../web/view-journal.js');
+assert.equal(journalHash('asc', 'month', '2031-04'), '#/journal?order=asc&view=month&month=2031-04');
+assert.equal(journalHash('desc', 'month'), '#/journal?view=month');
+assert.equal(journalHash('desc', 'list', '2031-04'), '#/journal');
+assert.equal(journalView(null, null), 'list');
+assert.equal(journalView(null, 'month'), 'month');
+assert.equal(journalView('list', 'month'), 'list');
+assert.equal(journalView('grid', 'tiles'), 'list');
+// 오래된순으로 받아도 마지막 누적 수익은 가장 늦은 날짜의 값. 손익이 빈 날은 합에서 뺀다.
+assert.deepEqual(
+  monthSummary([
+    { date: '2031-04-01', today_profit: -300, total_profit: 900 },
+    { date: '2031-04-02', today_profit: null, total_profit: null },
+    { date: '2031-04-03', today_profit: 500, total_profit: 1400 },
+    { date: '2031-04-04', today_profit: 100, total_profit: null },
+  ]),
+  { count: 4, todaySum: 300, lastTotal: 1400 },
+);
+assert.deepEqual(monthSummary([{ date: '2031-04-02' }]), { count: 1, todaySum: null, lastTotal: null });
+assert.deepEqual(monthSummary(null), { count: 0, todaySum: null, lastTotal: null });
+
 // 캡처 읽기(0.23.0, 앱 제보 42): 보이는 칸만, 음수는 하락·손실, 누적 수익은 부호 그대로.
 const { suggestToForm, mergeAssetIds } = await import('../web/journal.js');
 const read = suggestToForm({
