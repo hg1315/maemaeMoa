@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from . import ledger, library
+from .ocr import COLUMNS_HEADER, paired_markets_line, side_by_side
 from .errors import ApiError
 from .metadata import _choice, _given, _integer, parse_date
 
@@ -337,8 +338,14 @@ def read_screens(texts: list[str], today: date | None = None) -> dict[str, Any]:
     today = today or datetime.now(_SEOUL).date()
     result: dict[str, Any] | None = None
     fallback: int | None = None
+    # 0.23.3(앱 제보 48): 두 시장 카드가 나란한 캡처면 지수 칸은 카드를 나눠 읽은 글자(COLUMNS_HEADER)에서만 받는다.
+    # 섞여 읽힌 줄에서 다른 카드의 값을 받는 것보다 비워 두는 편이 낫다.
+    paired = any(raw.startswith(COLUMNS_HEADER) or side_by_side(raw) for raw in texts)
     for raw in texts:
         found, fallback_today = _read_one(raw, today)
+        if paired and not raw.startswith(COLUMNS_HEADER):
+            for market in MARKETS:
+                found[market] = {field: None for field in INDEX_FIELDS}
         if fallback is None:
             fallback = fallback_today
         if result is None:
@@ -389,6 +396,17 @@ def _plausible_change(market: str, value: float, close: float | None) -> bool:
     return close is None or value < close * 0.3
 
 
+def _dotless_change(value: float, close: float | None, pct: float) -> float | None:
+    """전일 대비 = 지수 × 등락률 ÷ (100 + 등락률). 100으로 나눈 값이 등락률 반올림(±0.005%p) 안에서 맞을 때만 그 값."""
+    if close is None or not pct or pct <= -100:
+        return None
+    expected = close * abs(pct) / (100 + pct)
+    candidate = value / 100
+    if abs(candidate - expected) <= close * 0.006 / 100 + 0.01:
+        return round(candidate, 2)
+    return None
+
+
 def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
     found: dict[str, Any] = {market: {field: None for field in INDEX_FIELDS} for market in MARKETS}
     found["today_profit"] = None
@@ -417,6 +435,10 @@ def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
                 fallback_today = _line_amount(line, following)
             current = None
             continue
+        # 0.23.3(앱 제보 48): 나란한 카드의 라벨 줄 아래는 어느 시장의 값인지 알 수 없다.
+        if paired_markets_line(line):
+            current = None
+            continue
         market = _market_of(line)
         if market is not None:
             current = market
@@ -442,6 +464,8 @@ def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
         # 등락률(%)이 있는 줄에 % 아닌 수가 하나뿐이면 그 수는 범위 밖이어도 전일 대비일 수 있다(`206.92 (-3.48%)`).
         plain = [match for match in numbers if not match.group(3)]
         lone = len(plain) == 1 and len(plain) < len(numbers)
+        dotless: float | None = None
+        line_pct: float | None = None
         for match in numbers:
             sign, digits, percent = match.groups()
             value = float(digits.replace(",", ""))
@@ -449,6 +473,8 @@ def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
                 signs[current] = True
             if percent:
                 has_percent = True
+                if line_pct is None:
+                    line_pct = -value if sign == "-" else value
                 if target["change_pct"] is None and value < _INDEX_LIMIT["change_pct"]:
                     target["change_pct"] = round(value, 2)
             # 지수 값은 부호 없이 보이고 범위 안이어야 한다.
@@ -459,6 +485,11 @@ def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
                 continue
             elif target["change"] is None and _plausible_change(current, value, target["close"]):
                 target["change"] = round(value, 2)
+            elif target["change"] is None and dotless is None and sign not in ("+", "-") and digits.isdigit():
+                dotless = value
+        # 0.23.3(앱 제보 48): 소수점을 놓친 전일 대비(`13.82`가 `1382`)는 같은 줄의 등락률과 지수 값으로 맞을 때만 고친다.
+        if target["change"] is None and dotless is not None and line_pct is not None:
+            target["change"] = _dotless_change(dotless, target["close"], line_pct)
         # 0.22.2(앱 제보 36): 등락률 줄에 `하락`만 적혀 있으면 내림이다(상승·하락 종목 수 줄은 둘 다 있어 건너뛴다).
         if has_percent and "하락" in line and "상승" not in line:
             signs[current] = True

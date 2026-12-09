@@ -453,6 +453,38 @@ class MarketJournalCaptureReadTests(unittest.TestCase):
         body = self.read(["KOSDAQ 765.43 0.00 -2.22%"])
         self.assertEqual((body["kosdaq"]["change"], body["kosdaq"]["change_pct"]), (None, -2.22))
 
+    # 0.23.3(앱 제보 48): 두 시장 카드가 나란한 노트 앱 화면(지어낸 값).
+    SIDE_MERGED = (
+        "< 2026년 3월 > 4/9\n코스피           코스닥\n2,345.67                      765.43\n"
+        "A 1234 +0.53%     A 567 +0.75%\n오늘의 투자수익은 ©\n+2,345원\n뿐 3월 9일 투자 현황 요약\n¥ 누적 수익 : 76,543원\n"
+    )
+    SIDE_FIRST = "코스피\n2,345.67_\nA ED  2 5.67 Er 75%\n오늘의 투자수익은 ©\n+2,345원\n"
+    SIDE_COLUMNS = "[moa:columns]\n코스피\n2,345.67\nA 12.34 +0.53%\n코스닥\n765.43\nA 567 +0.75%\n"
+
+    def test_side_by_side_merged_lines_give_no_index(self):
+        body = self.read([self.SIDE_MERGED])
+        for market in ("kospi", "kosdaq"):
+            self.assertEqual(set(body[market].values()), {None}, "섞인 줄에서 다른 카드의 값을 받지 않는다")
+        self.assertEqual((body["today_profit"], body["total_profit"], body["date"]), (2345, 76543, "2026-03-09"))
+        body = self.read([self.SIDE_FIRST, self.SIDE_MERGED])
+        self.assertEqual(body["kospi"]["change_pct"], None, "나란한 화면이면 다른 읽기의 섞인 줄도 쓰지 않는다")
+
+    def test_side_by_side_reads_columns(self):
+        body = self.read([self.SIDE_FIRST, self.SIDE_MERGED, self.SIDE_COLUMNS])
+        self.assertEqual((body["kospi"]["close"], body["kospi"]["change"], body["kospi"]["change_pct"]), (2345.67, 12.34, 0.53))
+        self.assertEqual((body["kosdaq"]["close"], body["kosdaq"]["change"], body["kosdaq"]["change_pct"]), (765.43, 5.67, 0.75))
+        self.assertEqual((body["today_profit"], body["total_profit"], body["date"]), (2345, 76543, "2026-03-09"))
+
+    def test_dotless_change_needs_matching_percent(self):
+        self.assertEqual(self.read(["KOSDAQ 765.43 ▼1690 -2.16%"])["kosdaq"]["change"], -16.9)
+        self.assertIsNone(self.read(["KOSDAQ 765.43 1234 -2.16%"])["kosdaq"]["change"], "등락률과 맞지 않으면 고치지 않는다")
+        self.assertIsNone(self.read(["KOSDAQ 765.43 1690"])["kosdaq"]["change"], "등락률이 없으면 고치지 않는다")
+        self.assertIsNone(self.read(["KOSDAQ 1690 -2.16%"])["kosdaq"]["change"], "지수 값을 모르면 고치지 않는다")
+
+    def test_header_with_both_labels_is_not_side_by_side(self):
+        body = self.read(["코스피·코스닥 지수 요약\nKOSPI 2,345.67 ▲12.34 +0.53%\n"])
+        self.assertEqual(body["kospi"]["close"], 2345.67)
+
 
 class MarketJournalMigrationTests(JournalCase):
     def test_version_5_database_gets_journal_tables(self):

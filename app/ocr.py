@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import threading
 from collections.abc import Iterator
@@ -215,6 +216,54 @@ _BINARY_THRESHOLD = 160
 # 0.23.1: 시장 일지·월별 투자수익 캡처(꼬리표로 안다)에 첫 번째 읽기 다음으로 하는 읽기. (원본, psm).
 # 표시 지운 이미지(marks)를 두 방식으로 읽고, 원본을 줄 단위(psm 4)로 한 번 더 읽는다.
 CAPTURE_PASSES: tuple[tuple[str, int], ...] = (("marks", 6), ("marks", 4), ("plain", 4))
+# 0.23.3(앱 제보 48): 코스피·코스닥 카드가 나란히 놓인 캡처(노트 앱 화면)는 두 카드 글자가 한 줄로 섞여 읽힌다.
+# 그런 읽기가 나오면 카드 띠를 왼쪽·오른쪽으로 잘라 따로 읽은 글자를 이 머리줄을 앞에 붙여 한 번의 읽기로 낸다.
+COLUMNS_HEADER = "[moa:columns]"
+_MARKET_LABEL = re.compile(r"(?i)코스피|코스닥|kospi|kosdaq")
+# 라벨 높이의 몇 배까지를 카드 띠로 자를지(위로 1배, 아래로 12배: 지수 값·전일 대비·순매수 줄까지).
+_BAND_ABOVE = 1
+_BAND_BELOW = 12
+
+
+def paired_markets_line(line: str) -> bool:
+    """코스피·코스닥 라벨이 한 줄에 함께 있고 그 밖의 글자는 거의 없는 줄(나란한 카드의 라벨 줄)."""
+    labels = {label.lower() for label in _MARKET_LABEL.findall(line)}
+    markets = {"kospi" if label in ("코스피", "kospi") else "kosdaq" for label in labels}
+    if markets != {"kospi", "kosdaq"}:
+        return False
+    rest = re.sub(r"\s", "", _MARKET_LABEL.sub("", line))
+    return len(rest) <= 2
+
+
+def side_by_side(text: str) -> bool:
+    return any(paired_markets_line(line) for line in text.splitlines())
+
+
+def market_columns(words: list[tuple[str, int, int, int, int]], size: tuple[int, int]) -> tuple[tuple[int, int, int, int], ...] | None:
+    """글자 상자(글자, 왼쪽, 위, 너비, 높이)에서 같은 높이에 나란한 두 시장 라벨을 찾아 왼쪽·오른쪽 카드 띠 자르기 상자를 낸다.
+    맨 위의 한 쌍만 본다. 없으면 None."""
+    labels = []
+    for text, left, top, width, height in words:
+        found = _MARKET_LABEL.search(text)
+        if found is None or height <= 0:
+            continue
+        market = "kosdaq" if found.group(0).lower() in ("코스닥", "kosdaq") else "kospi"
+        labels.append((top, left, width, height, market))
+    labels.sort()
+    for index, (top, left, width, height, market) in enumerate(labels):
+        for other_top, other_left, other_width, other_height, other_market in labels[index + 1:]:
+            if other_market == market or abs(other_top - top) > max(height, other_height) / 2:
+                continue
+            if abs(other_left - left) < 2 * max(width, other_width):
+                continue
+            label_height = max(height, other_height)
+            split = max(left, other_left) - label_height // 2
+            band_top = max(0, min(top, other_top) - _BAND_ABOVE * label_height)
+            band_bottom = min(size[1], min(top, other_top) + _BAND_BELOW * label_height)
+            if band_bottom <= band_top or split <= 0 or split >= size[0]:
+                return None
+            return (0, band_top, split, band_bottom), (split, band_top, size[0], band_bottom)
+    return None
 
 
 def variant_image(base: Image.Image, name: str) -> Image.Image:
@@ -249,10 +298,25 @@ class TesseractEngine:
     def _read(self, image: Image.Image, psm: int = _FIRST_PSM) -> str:
         import pytesseract
 
+        return self._run(pytesseract.image_to_string, image, psm)
+
+    def _words(self, image: Image.Image, psm: int = _FIRST_PSM) -> list[tuple[str, int, int, int, int]]:
+        import pytesseract
+
+        data = self._run(pytesseract.image_to_data, image, psm, output_type=pytesseract.Output.DICT)
+        return [
+            (text, data["left"][index], data["top"][index], data["width"][index], data["height"][index])
+            for index, text in enumerate(data["text"])
+            if text and text.strip()
+        ]
+
+    def _run(self, function, image: Image.Image, psm: int, **options):
+        import pytesseract
+
         try:
             with _tesseract(self.command, self.tessdata):
-                return pytesseract.image_to_string(
-                    image, lang=self.lang, config=f"--oem 1 --psm {psm}", timeout=config.OCR_TIMEOUT_SECONDS
+                return function(
+                    image, lang=self.lang, config=f"--oem 1 --psm {psm}", timeout=config.OCR_TIMEOUT_SECONDS, **options
                 )
         except RuntimeError as exc:
             if "timeout" in str(exc).lower():
@@ -262,6 +326,20 @@ class TesseractEngine:
             raise RecognitionError("글자 인식 중 오류가 났습니다.") from exc
         except (pytesseract.TesseractError, pytesseract.TesseractNotFoundError, OSError) as exc:
             raise RecognitionError("글자 인식 중 오류가 났습니다.") from exc
+
+    def columns_read(self, image: Image.Image) -> str | None:
+        """0.23.3(앱 제보 48): 나란한 두 시장 카드를 왼쪽·오른쪽으로 잘라 따로 읽는다. 라벨 쌍을 못 찾으면 None."""
+        boxes = market_columns(self._words(image), image.size)
+        if boxes is None:
+            return None
+        parts = [COLUMNS_HEADER]
+        for box in boxes:
+            crop = image.crop(box)
+            try:
+                parts.append(self._read(crop))
+            finally:
+                crop.close()
+        return "\n".join(parts)
 
     def __call__(self, path: Path) -> str:
         image = self._prepare(path)
@@ -286,9 +364,11 @@ class TesseractEngine:
             base.close()
 
     def capture_reads(self, path: Path) -> Iterator[str]:
-        """0.23.1: 시장 일지·월별 투자수익 캡처용 읽기. CAPTURE_PASSES 순서대로 한 번씩 읽은 글자."""
+        """0.23.1: 시장 일지·월별 투자수익 캡처용 읽기. CAPTURE_PASSES 순서대로 한 번씩 읽은 글자.
+        0.23.3(앱 제보 48): 어느 읽기에 나란한 시장 라벨 줄이 보이면 바로 다음 읽기로 카드 띠를 나눠 읽은 글자(한 번만)."""
         marked: Image.Image | None = None
         base: Image.Image | None = None
+        columns_done = False
         try:
             for source, psm in CAPTURE_PASSES:
                 if source == "marks":
@@ -302,7 +382,13 @@ class TesseractEngine:
                     if base is None:
                         base = self._prepare(path)
                     image = base
-                yield self._read(image, psm)
+                text = self._read(image, psm)
+                yield text
+                if not columns_done and side_by_side(text):
+                    columns_done = True
+                    columns = self.columns_read(image)
+                    if columns is not None:
+                        yield columns
         finally:
             for image in (marked, base):
                 if image is not None:

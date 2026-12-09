@@ -2,6 +2,7 @@
 
 import sys
 import unittest
+import unittest.mock
 from datetime import date
 from pathlib import Path
 
@@ -196,6 +197,54 @@ class MarksImageTests(unittest.TestCase):
         glyph = [result.getpixel((x, y)) for x in range(6, 18) for y in range(2, 10)]
         self.assertEqual(set(glyph), {0}, "글자는 지우지 않고 모두 검게 한다")
         self.assertEqual(result.getpixel((1, 1)), 235)
+
+
+class SideBySideTests(unittest.TestCase):
+    """0.23.3(앱 제보 48): 나란한 두 시장 카드(지어낸 글자 상자)."""
+
+    def test_paired_line(self):
+        from app.ocr import paired_markets_line
+
+        self.assertTrue(paired_markets_line("코스피           코스닥"))
+        self.assertTrue(paired_markets_line("KOSDAQ | KOSPI"))
+        self.assertFalse(paired_markets_line("코스피 2,345.67"))
+        self.assertFalse(paired_markets_line("코스피·코스닥 지수 요약"))
+
+    def test_columns_from_label_boxes(self):
+        from app.ocr import market_columns
+
+        words = [("코스피", 100, 500, 120, 40), ("코스닥", 700, 502, 120, 40), ("2,345.67", 100, 580, 260, 50),
+                 ("코스피", 50, 2400, 60, 20), ("코스닥", 400, 2400, 60, 20)]
+        self.assertEqual(market_columns(words, (1300, 2600)), ((0, 460, 680, 980), (680, 460, 1300, 980)))
+        self.assertIsNone(market_columns(words[:1] + words[2:3], (1300, 2600)), "라벨이 하나뿐")
+        self.assertIsNone(market_columns([("코스피", 100, 500, 120, 40), ("코스닥", 100, 600, 120, 40)], (1300, 2600)), "위아래")
+
+    def test_capture_reads_add_columns_once(self):
+        from PIL import Image
+
+        from app import ocr
+
+        class Engine(ocr.TesseractEngine):
+            def __init__(self):
+                super().__init__("tesseract", None, "kor+eng", "test")
+                self.crops = []
+
+            def _read(self, image, psm=6):
+                if image.size != (40, 30):
+                    self.crops.append(image.size)
+                    return f"crop{len(self.crops)}"
+                return "코스피    코스닥\n2,345.67  765.43"
+
+            def _words(self, image, psm=6):
+                return [("코스피", 2, 10, 8, 4), ("코스닥", 22, 10, 8, 4)]
+
+        engine = Engine()
+        with unittest.mock.patch.object(ocr, "prepare_marks_image", lambda path: Image.new("L", (40, 30))), \
+                unittest.mock.patch.object(engine, "_prepare", lambda path: Image.new("L", (40, 30))):
+            texts = list(engine.capture_reads(Path("unused.png")))
+        self.assertEqual(len(texts), len(ocr.CAPTURE_PASSES) + 1)
+        self.assertEqual(texts[1], f"{ocr.COLUMNS_HEADER}\ncrop1\ncrop2", "나란한 줄을 본 읽기 바로 다음에 한 번")
+        self.assertEqual(engine.crops, [(20, 24), (20, 24)])
 
 
 if __name__ == "__main__":
