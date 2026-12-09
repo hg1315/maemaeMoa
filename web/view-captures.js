@@ -190,6 +190,17 @@ function searchForm(value, onSubmit) {
   return h('div', { class: 'capture-search-stack' }, form, recent);
 }
 
+/** 캡처 화면 머리. 하단 탭에서 빠져(0.23.6, 앱 제보 51) 홈의 하위 화면처럼 뒤로 단추를 둔다. */
+function capturesHead(ctx, action = null) {
+  return h(
+    'header',
+    { class: 'view-head is-sub' },
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': '뒤로', onclick: () => ctx.back('#/home') }, icon('back')),
+    h('h1', { class: 'view-title' }, '캡처'),
+    action ? h('div', { class: 'head-actions' }, action) : null,
+  );
+}
+
 function modeSwitch(mode) {
   return h(
     'nav',
@@ -569,7 +580,7 @@ async function renderAll(container, route, ctx) {
     h(
       'section',
       { class: 'view captures' },
-      h('header', { class: 'view-head' }, h('h1', { class: 'view-title' }, '캡처'), h('div', { class: 'head-actions' }, sel.startBtn)),
+      capturesHead(ctx, sel.startBtn),
       recognizeCard(),
       h('div', { class: 'cap-tools' }, searchForm(f.q, (q) => ctx.go(capturesHash({ ...f, q }))), modeSwitch('all'), tidyChips(), filters),
       sortSwitch(sort, (key) => capturesHash({ ...f, sort: key })),
@@ -609,7 +620,7 @@ async function renderCollections(container, ctx) {
     h(
       'section',
       { class: 'view captures' },
-      h('header', { class: 'view-head' }, h('h1', { class: 'view-title' }, '캡처')),
+      capturesHead(ctx),
       recognizeCard(),
       h('div', { class: 'cap-tools' }, searchForm('', (q) => ctx.go(capturesHash({ q }))), modeSwitch('collections')),
       body,

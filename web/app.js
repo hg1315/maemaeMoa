@@ -8,7 +8,6 @@ import {
   dataVersion,
   onDataChange,
   resetData,
-  getStats,
   getDashboard,
   getInstruments,
   getTags,
@@ -76,7 +75,6 @@ const els = {
   view: $('view'),
   detail: $('detail'),
   upload: $('upload'),
-  capturesDot: $('captures-dot'),
   settingsLink: $('settings-link'),
   recordLink: $('record-link'),
   reportBtn: $('report-btn'),
@@ -101,20 +99,20 @@ const VIEWS = {
   monthly: renderMonthly,
   help: renderHelp,
 };
-const TAB_NAMES = ['home', 'calendar', 'captures', 'instruments'];
-// 탭이 아닌 화면이 강조할 탭. 거래 내역·배당금·시장 일지는 홈에서 들어오는 화면이다. 없으면 강조하지 않는다.
-const TAB_OF = { trades: 'home', dividends: 'home', journal: 'home', monthly: 'home', settings: null, issues: null, review: null, help: null };
+const TAB_NAMES = ['home', 'calendar', 'instruments'];
+// 탭이 아닌 화면이 강조할 탭. 거래 내역·배당금·시장 일지·캡처(0.23.6, 앱 제보 51: 하단 탭에서 뺐다)는 홈에서 들어오는 화면이다. 없으면 강조하지 않는다.
+const TAB_OF = { captures: 'home', trades: 'home', dividends: 'home', journal: 'home', monthly: 'home', settings: null, issues: null, review: null, help: null };
 
 /**
  * 뒤로 단추가 있는 하위 화면인지. 하위 화면에서는 상단 바(로고·제보·설정)를 숨기고 화면 머리가 대신한다.
- * 탭 화면(홈·달력·캡처·종목 목록)과 올리기 화면은 상단 바를 보인다.
+ * 탭 화면(홈·달력·종목 목록)과 올리기 화면은 상단 바를 보인다. 캡처 화면은 홈의 하위 화면이다(0.23.6).
  */
 function isSubScreen(r, where) {
   if (where === 'detail') return true;
   if (where === 'upload') return false;
   if (['trades', 'settings', 'issues', 'review', 'dividends', 'journal', 'monthly', 'help'].includes(r.name)) return true;
   if (r.name === 'instruments' && r.args.length) return true;
-  if (r.name === 'captures' && r.args[0] === 'c') return true;
+  if (r.name === 'captures') return true;
   return false;
 }
 
@@ -494,16 +492,6 @@ function syncQuestionBadges(state) {
 async function refreshChrome() {
   if (!active) return;
   loadQuestionIssues();
-  // 캡처 탭의 점: 정리할 캡처(날짜 없음·확인 필요)가 있다.
-  const capturesTab = els.tabs.find((tab) => tab.dataset.tab === 'captures');
-  try {
-    const stats = await getStats();
-    const pending = stats.undated > 0 || stats.needs_review > 0;
-    els.capturesDot.hidden = !pending;
-    if (capturesTab) capturesTab.setAttribute('aria-label', pending ? '캡처, 정리할 캡처 있음' : '캡처');
-  } catch {
-    els.capturesDot.hidden = true;
-  }
   try {
     const [instruments, tags, dash, tradeTags] = await Promise.all([
       getInstruments(),
@@ -881,7 +869,6 @@ function leaveApp() {
   for (const name of TAB_NAMES) delete lastTabHash[name];
   activeTab = 'home';
   stopAnalysisWatch();
-  els.capturesDot.hidden = true;
   syncQuestionBadges(null);
   document.body.classList.remove('is-selecting');
   $('dl-instruments').replaceChildren();

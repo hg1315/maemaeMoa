@@ -1788,7 +1788,7 @@ html[data-android-shell='1'] .side-brand {
     max(var(--gutter), env(safe-area-inset-left));
 }
 
-/* 떠 있는 하단 탭 */
+/* 떠 있는 하단 탭: 홈·달력·+·종목 네 칸을 같은 너비로(0.23.6, 앱 제보 51에서 캡처 칸을 뺐다) */
 .tabbar {
   position: fixed;
   z-index: 30;
@@ -1796,7 +1796,7 @@ html[data-android-shell='1'] .side-brand {
   bottom: calc(var(--s3) + env(safe-area-inset-bottom));
   left: max(var(--s3), env(safe-area-inset-left));
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) 64px repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
   max-width: 480px;
   height: var(--tabbar-h);
