@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 from . import config
 
@@ -130,6 +130,50 @@ def prepare_image(path: Path) -> Image.Image:
     return work
 
 
+# 0.23.1(캡처 표시 지우기): 붉은 손글씨 동그라미·밑줄을 흰색으로 지우고, 파란·붉은 앱 글자는 검게 한다.
+# 붉은 기운(R − max(G, B))이 이 값 이상이면 표시로 보고 지운다. 앱의 붉은 글자도 함께 지워지지만
+# 그 값은 다른 읽기(첫 번째 읽기 등)에 남는다. 지운 둘레의 번진 화소도 지우도록 한 화소 넓힌다.
+_MARK_RED = 40
+_INK_BLUE = 60
+
+
+def marks_image(rgb: Image.Image) -> Image.Image:
+    """RGB 이미지 → 붉은 표시를 지우고 파란 글자를 검게 한 회색조(어두운 화면이면 뒤집는다)."""
+    red, green, blue = rgb.split()
+    gray = rgb.convert("L")
+    if ImageStat.Stat(gray).mean[0] < _DARK_MEAN:
+        gray = ImageOps.invert(gray)
+    reddish = ImageChops.darker(ImageChops.subtract(red, green), ImageChops.subtract(red, blue))
+    mark = reddish.point(lambda value: 255 if value >= _MARK_RED else 0).filter(ImageFilter.MaxFilter(3))
+    ink = ImageChops.subtract(blue, red).point(lambda value: 255 if value >= _INK_BLUE else 0)
+    for band in (red, green, blue, reddish):
+        band.close()
+    work = Image.composite(Image.new("L", gray.size, 0), gray, ink)
+    return Image.composite(Image.new("L", gray.size, 255), work, mark)
+
+
+def prepare_marks_image(path: Path) -> Image.Image:
+    """prepare_image와 같은 크기·방향의 표시 지운 회색조. 색이 필요해 RGB로 디코딩하지만 먼저 줄인다."""
+    edge = config.OCR_MAX_EDGE
+    with Image.open(path) as image:
+        try:
+            orientation = image.getexif().get(_ORIENTATION_TAG)
+        except Exception:
+            orientation = None
+        if image.format in {"JPEG", "MPO"}:
+            image.draft("RGB", (edge, edge))
+        if max(image.size) > edge:
+            image.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+        rgb = image.convert("RGB")
+    method = _TRANSPOSE.get(orientation)
+    if method is not None:
+        rgb = rgb.transpose(method)
+    try:
+        return marks_image(rgb)
+    finally:
+        rgb.close()
+
+
 @dataclass(frozen=True)
 class _Variant:
     scale: float = 1.0
@@ -150,6 +194,9 @@ VARIANTS: dict[str, _Variant] = {
 # binarize가 가장 빠르면서 남은 행을 다 읽었고, 나머지는 다른 방식의 예비 읽기다.
 EXTRA_PASSES: tuple[str, ...] = ("binarize", "upscale15", "psm4")
 _BINARY_THRESHOLD = 160
+# 0.23.1: 시장 일지·월별 투자수익 캡처(꼬리표로 안다)에 첫 번째 읽기 다음으로 하는 읽기. (원본, psm).
+# 표시 지운 이미지(marks)를 두 방식으로 읽고, 원본을 줄 단위(psm 4)로 한 번 더 읽는다.
+CAPTURE_PASSES: tuple[tuple[str, int], ...] = (("marks", 6), ("marks", 4), ("plain", 4))
 
 
 def variant_image(base: Image.Image, name: str) -> Image.Image:
@@ -219,6 +266,29 @@ class TesseractEngine:
                         image.close()
         finally:
             base.close()
+
+    def capture_reads(self, path: Path) -> Iterator[str]:
+        """0.23.1: 시장 일지·월별 투자수익 캡처용 읽기. CAPTURE_PASSES 순서대로 한 번씩 읽은 글자."""
+        marked: Image.Image | None = None
+        base: Image.Image | None = None
+        try:
+            for source, psm in CAPTURE_PASSES:
+                if source == "marks":
+                    if marked is None:
+                        try:
+                            marked = prepare_marks_image(path)
+                        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                            raise RecognitionError("사진을 읽지 못했습니다.") from exc
+                    image = marked
+                else:
+                    if base is None:
+                        base = self._prepare(path)
+                    image = base
+                yield self._read(image, psm)
+        finally:
+            for image in (marked, base):
+                if image is not None:
+                    image.close()
 
 
 _probe_lock = threading.Lock()

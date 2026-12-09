@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse
 
 from . import ledger, library
 from .errors import ApiError
-from .market_journal import _AMOUNT_ONLY, _DASHES, _is_number, _memo
+from .market_journal import _DASHES, _is_number, _memo
 from .metadata import _choice, _given
 
 if TYPE_CHECKING:
@@ -137,6 +137,17 @@ def list_records(connection: sqlite3.Connection, params: Mapping[str, str]) -> d
 _YEAR_MONTH = re.compile(r"(?<!\d)(\d{4})\s*(?:[.\-/]|년)\s*(\d{1,2})(?!\d)(?!\s*[.\-/]\s*\d)\s*(?:월)?")
 
 
+def read_month_screens(texts: list[str]) -> dict[str, Any]:
+    """0.23.1: 같은 캡처를 여러 번 읽은 글자(첫 번째 읽기 먼저)에서 칸마다 처음 읽힌 값을 쓴다."""
+    result: dict[str, Any] = {"month": None, "amount": None}
+    for text in texts:
+        found = read_month_screen(text)
+        for key in result:
+            if result[key] is None:
+                result[key] = found[key]
+    return result
+
+
 def read_month_screen(raw: str) -> dict[str, Any]:
     """`2026.12`(달)과 큰 `-1,234원`(금액)을 읽는다. %는 읽지 않는다. 못 읽으면 None."""
     lines = [line.strip() for line in raw.translate(_DASHES).splitlines() if line.strip()]
@@ -156,15 +167,29 @@ def read_month_screen(raw: str) -> dict[str, Any]:
 _PROFIT_LABEL = re.compile(r"(?:투자\s*수익|평가\s*손익|투자\s*손익)(?!\s*률)")
 # 라벨과 금액 사이의 숫자 없는 기준 안내 줄(시간평잔 기준)은 건너뛴다.
 _BASIS_NOTE = re.compile(r"^[^\d]*기준[^\d]*$")
-_LINE_WON = re.compile(r"([+\-]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원")
+# 0.23.1: 금액 숫자는 콤마 묶음, 점 묶음(묶음이 둘 이상일 때만: `1.045.989`. `12.345`는 소수와 헷갈려 아니다), 묶지 않은 숫자.
+# 콤마와 점을 섞은 것(`1,234.567`)은 아니다.
+_DIGITS = r"(\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3}){2,}|\d+)"
+_PERCENT_TAIL = r"(?:\s*\(\s*[+\-]?\s*\d+(?:\.\d+)?\s*%\s*\))?"
+_STRICT_WON = re.compile(rf"([+\-]?)\s*{_DIGITS}\s*원{_PERCENT_TAIL}")
+# 다음 줄 금액 앞의 인식 잡티: 기호 1~2개(붙어도 된다) 또는 한글 한 글자와 공백(`© -1,234원`, `_-1.234.567원`, `대 -1,234원`).
+_NOISE = r"(?:(?:[^\w\s+\-]|_){1,2}\s*|[가-힣]\s+)?"
+_LOOSE_WON = re.compile(rf"{_NOISE}([+\-]?)\s*{_DIGITS}\s*원{_PERCENT_TAIL}\s*(?:[^\w\s%()]|_){{0,2}}")
+# `원`을 `24`·`74`·`!`·`H!`로 읽은 줄: 콤마 묶음이 바르게 끝난 뒤에 그 글자만 붙어 있을 때(`-1,234,56724`)만 받는다.
+_GLITCH_WON = re.compile(rf"{_NOISE}([+\-]?)\s*(\d{{1,3}}(?:,\d{{3}})+)(?:24|74|!|H!)")
 
 
 def _won(match: re.Match[str] | None) -> int | None:
     if match is None:
         return None
-    value = int(match.group(2).replace(",", ""))
+    value = int(re.sub(r"[,.]", "", match.group(2)))
     value = -value if match.group(1) == "-" else value
     return value if abs(value) < _LIMIT else None
+
+
+def _next_line_won(line: str) -> int | None:
+    """라벨 다음 줄의 금액. 줄 전체가 (잡티 +) 금액 하나여야 한다."""
+    return _won(_LOOSE_WON.fullmatch(line) or _GLITCH_WON.fullmatch(line))
 
 
 def _month_amount(lines: list[str]) -> int | None:
@@ -178,9 +203,9 @@ def _month_amount(lines: list[str]) -> int | None:
     if any(char.isdigit() for char in line):
         # 숫자가 있는 라벨 줄은 라벨 뒤 글 전체가 잘 짜인 금액 하나여야 한다. 아니면 다음 줄로 넘어가지 않고 비운다.
         tail = line[_PROFIT_LABEL.search(line).end() :].strip().lstrip(":：").strip()
-        return _won(_LINE_WON.match(tail)) if _AMOUNT_ONLY.match(tail) else None
+        return _won(_STRICT_WON.fullmatch(tail))
     following = next((line for line in lines[marker + 1 :] if not _BASIS_NOTE.match(line)), "")
-    return _won(_LINE_WON.match(following)) if _AMOUNT_ONLY.match(following) else None
+    return _next_line_won(following)
 
 
 def suggest_from_asset(connection: sqlite3.Connection, asset_id: str) -> dict[str, Any] | None:
@@ -189,7 +214,9 @@ def suggest_from_asset(connection: sqlite3.Connection, asset_id: str) -> dict[st
         return None
     analysis = asset.get("analysis") or {}
     suggested = analysis.get("suggested") or {}
-    result = read_month_screen(suggested.get("text") or asset.get("text") or "")
+    # 0.23.1: 첫 번째 읽기 다음에 캡처용 읽기(capture_texts)를 차례로 본다.
+    texts = [suggested.get("text") or asset.get("text") or "", *(suggested.get("capture_texts") or [])]
+    result = read_month_screens(texts)
     result["state"] = analysis.get("state")
     return result
 

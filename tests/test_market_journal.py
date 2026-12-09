@@ -40,7 +40,7 @@ SCREEN_TEXT = """09:41
 ▲ 11.11 +1.01%
 개인 -1,212 외국인 +343 기관 -56
 코스닥
-222.22
+333.33
 ▼ 2.22 -0.99%
 개인 +77
 외국인 -88
@@ -228,7 +228,7 @@ class MarketJournalSuggestTests(JournalCase):
         self.assertEqual(body["state"], "done")
         self.assertEqual(body["kospi"], {"close": 1111.11, "change": 11.11, "change_pct": 1.01,
                                          "individual": -1212, "foreign": 343, "institution": -56})
-        self.assertEqual(body["kosdaq"], {"close": 222.22, "change": -2.22, "change_pct": -0.99,
+        self.assertEqual(body["kosdaq"], {"close": 333.33, "change": -2.22, "change_pct": -0.99,
                                           "individual": 77, "foreign": -88, "institution": 9})
         self.assertEqual((body["today_profit"], body["total_profit"]), (-54321, 1098765))
         # 읽기만 한다: 일지도 거래도 만들지 않는다.
@@ -243,7 +243,7 @@ WORD_SCREEN_TEXT = """코스피
 11.11 1.01% 하락
 상승 333 하락 444
 코스닥
-222.22
+333.33
 2.22 0.99% 상승
 """
 
@@ -269,7 +269,7 @@ SUMMARY_SCREEN_TEXT = """KOSPI 장마감
 -1.01%
 개인 +12 외국인 -34 기관 +5
 KOSDAQ 장마감
-222.22 ▲
+333.33 ▲
 2.22
 +0.99%
 개인 -6 외국인 +7 기관 -8
@@ -294,7 +294,7 @@ class MarketJournalSummaryReadTests(unittest.TestCase):
     def test_reads_summary_screen(self):
         body = self.read(SUMMARY_SCREEN_TEXT)
         self.assertEqual((body["kospi"]["close"], body["kospi"]["change_pct"]), (1111.11, -1.01))
-        self.assertEqual((body["kosdaq"]["close"], body["kosdaq"]["change_pct"]), (222.22, 0.99))
+        self.assertEqual((body["kosdaq"]["close"], body["kosdaq"]["change_pct"]), (333.33, 0.99))
         self.assertEqual(body["today_profit"], -4321, "오늘의 투자수익 줄이 먼저다(오늘의 수익 줄·큰 잔고가 아니라)")
         self.assertEqual(body["total_profit"], -76543, "총 입금액이 아니라 누적 수익")
         self.assertEqual(body["date"], "2026-12-30")
@@ -326,6 +326,64 @@ class MarketJournalSummaryReadTests(unittest.TestCase):
         self.assertIsNone(self.read("2월 30일 투자 현황")["date"])
         self.assertEqual(self.read("2025년 3월 4일 투자 현황", date(2026, 1, 1))["date"], "2025-03-04")
         self.assertIsNone(self.read("12월 30일 매매 요약")["date"], "현황 줄만 읽는다")
+
+
+# 0.23.1: 실제 인식 결과를 흉내 낸 지어낸 글자. 첫 번째 읽기는 동그라미 때문에 지수 값을 놓치고
+# 전일 대비 값만 `(` 와 함께 남는다. 표시 지운 읽기는 지수 값을 읽지만 ▼은 `ㅋ`·`v`로, 소수점은 빠지기도 한다.
+FIRST_READ_TEXT = """KOSPI 111.11 ( -1.11%
++1,212 -343 +56
+KOSDAQ   22.22 (-2.22%
+오늘의 투자수익은 ©
+-4,321원
+9,876,543원
+0) 오늘의 수익 -4,321원 (4.14%)
+oT 12월 30일 투자 현황 요약
+¥ 누적 수익 : 76,543원
+"""
+MARKS_READ_TEXT = """KOSPI           2345.67 ㅋ 111.11  -1.11%
+KOSDAQ          65432 v 2222 -2.22%
+오늘의 투자수익은 @
+4,321
+(2) 오늘의 수익 -4,321원 (4.14%)
+"""
+
+
+class MarketJournalCaptureReadTests(unittest.TestCase):
+    def read(self, texts):
+        from app.market_journal import read_screens
+
+        return read_screens(texts, today=date(2026, 12, 31))
+
+    def test_lone_number_before_percent_is_change(self):
+        body = self.read([FIRST_READ_TEXT])
+        self.assertEqual(body["kospi"]["close"], None, "전일 대비 값을 지수로 받지 않는다")
+        self.assertEqual((body["kospi"]["change"], body["kospi"]["change_pct"]), (-111.11, -1.11))
+        self.assertEqual(body["kosdaq"]["close"], None)
+
+    def test_merges_reads(self):
+        body = self.read([FIRST_READ_TEXT, MARKS_READ_TEXT])
+        self.assertEqual((body["kospi"]["close"], body["kospi"]["change_pct"]), (2345.67, -1.11))
+        self.assertEqual((body["kosdaq"]["close"], body["kosdaq"]["change_pct"]), (654.32, -2.22), "빠진 소수점")
+        self.assertEqual((body["today_profit"], body["total_profit"], body["date"]), (-4321, 76543, "2026-12-30"))
+
+    def test_fallback_only_when_no_read_has_today(self):
+        first = FIRST_READ_TEXT.replace("오늘의 투자수익은 ©\n-4,321원\n", "")
+        later = "오늘의 투자수익은\n-1,234원\n"
+        self.assertEqual(self.read([first, later])["today_profit"], -1234)
+        self.assertEqual(self.read([first])["today_profit"], -4321)
+
+    def test_implausible_close(self):
+        self.assertIsNone(self.read(["KOSPI\n999.99\n"])["kospi"]["close"])
+        self.assertIsNone(self.read(["KOSDAQ\n299.99\n"])["kosdaq"]["close"])
+        self.assertEqual(self.read(["KOSDAQ\n300.00\n"])["kosdaq"]["close"], 300.0)
+        self.assertIsNone(self.read(["KOSPI\n1,234,567\n"])["kospi"]["close"], "콤마 있는 큰 수는 소수점을 넣어 보지 않는다")
+        self.assertIsNone(self.read(["KOSDAQ\n9876\n"])["kosdaq"]["close"], "네 자리는 소수점을 넣어 보지 않는다")
+        self.assertEqual(self.read(["KOSPI\n234567\n"])["kospi"]["close"], 2345.67)
+        self.assertIsNone(self.read(["KOSPI\n+1,234\n"])["kospi"]["close"], "부호 붙은 수는 지수가 아니다")
+
+    def test_unlabeled_investor_line_is_skipped(self):
+        body = self.read(["KOSPI 1,234.56 11.11 +1.01%\n+1,212 -343 +56 2\n"])
+        self.assertEqual((body["kospi"]["close"], body["kospi"]["change"]), (1234.56, 11.11), "순매수 -로 내림이 되지 않는다")
 
 
 class MarketJournalMigrationTests(JournalCase):

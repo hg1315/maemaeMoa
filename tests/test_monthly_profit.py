@@ -213,8 +213,76 @@ class MonthScreenReadTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(self.read(text)["amount"])
 
+    def test_ocr_noise_on_next_line(self):
+        # 0.23.1: 실제 인식에서 본 모양(지어낸 값). 금액 앞 잡티, 점 묶음, `원`을 잘못 읽은 꼬리.
+        for line, amount in [
+            ("© -1,234,567원", -1234567),
+            ("대 -1.234.567원 `", -1234567),
+            ("_-1.234.567원", -1234567),
+            ("< -1,234,56724", -1234567),
+            ("+7,654,32174", 7654321),
+            ("-12,345!", -12345),
+            ("-12,345H!", -12345),
+        ]:
+            with self.subTest(line=line):
+                self.assertEqual(self.read(f"2026.12\n내 투자수익   시간평잔 기준 *\n{line}\n-0.58%")["amount"], amount)
+        for line in [
+            "-12.345원",  # 점 하나는 소수와 헷갈린다
+            "-1,234.567원",  # 콤마·점을 섞었다
+            "대-1,234원",  # 붙은 한글은 잡티로 보지 않는다
+            "총 -1,234원 잔고",
+            "ab -1,234원",
+            "-1,234,567",  # 원도 꼬리도 없다
+            "-1,234,5674",  # 묶음이 바르지 않다
+            "-1234567 24",
+            "-1,234,56799",
+            "1,000,000원 9,999원",
+        ]:
+            with self.subTest(line=line):
+                self.assertIsNone(self.read(f"내 투자수익\n{line}")["amount"])
+        # 라벨 줄에는 잡티·꼬리 허용이 없다.
+        self.assertIsNone(self.read("투자수익 -1,234,56724")["amount"])
+        self.assertEqual(self.read("투자수익 -1.234.567원")["amount"], -1234567)
 
-class MonthlyProfitMigrationTests(MonthlyCase):
+    def test_merges_reads(self):
+        from app.monthly_profit import read_month_screens
+
+        first = "일별 월별\n내 투자수익   시간평잔 기준 *\n© -1,234,567원\n"
+        marks = "< _2026.12ㆍ\n내 투자수익\n-7,654,321원\n"
+        self.assertEqual(read_month_screens([first, marks]), {"month": "2026-12", "amount": -1234567})
+        self.assertEqual(read_month_screens(["", ""]), {"month": None, "amount": None})
+
+
+class _CaptureRecognizer:
+    """첫 번째 읽기에는 달이 없고, 캡처용 읽기에서야 달이 보이는 인식기(지어낸 글자)."""
+
+    def __init__(self):
+        self.capture_calls = 0
+
+    def __call__(self, path):
+        return "일별 월별\n내 투자수익\n© -1,234,567원\n"
+
+    def capture_reads(self, path):
+        self.capture_calls += 1
+        yield "< 2026.12\n"
+        yield "내 투자수익\n-9원\n"
+
+
+class MonthlyProfitCaptureReadTests(MonthlyCase):
+    ENV = {"MOA_OCR": "auto"}
+
+    def app_options(self):
+        self.recognizer = _CaptureRecognizer()
+        return {"ocr": self.recognizer, "sync_analysis": True}
+
+    def test_capture_reads_only_for_tagged_uploads(self):
+        asset = self.upload_one(metadata={"kind": "memo", "tags": ["월별 투자수익"]})
+        body = self.get_json("/api/monthly-profit/suggest", asset_id=asset["id"])
+        self.assertEqual((body["month"], body["amount"]), ("2026-12", -1234567), "첫 번째 읽기의 금액이 먼저다")
+        self.assertEqual(self.recognizer.capture_calls, 1)
+        plain = self.upload_one(metadata={"kind": "memo"})
+        self.assertIsNone(self.get_json("/api/monthly-profit/suggest", asset_id=plain["id"])["month"])
+        self.assertEqual(self.recognizer.capture_calls, 1, "꼬리표 없는 사진은 더 읽지 않는다")
     def test_version_6_database_gets_monthly_table(self):
         asset = self.upload_one()
         self.server.close()

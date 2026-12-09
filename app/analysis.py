@@ -138,6 +138,34 @@ def read_more(
     return texts
 
 
+# 0.23.1: 이 꼬리표(공백 없이 비교)가 붙은 캡처는 캡처용 읽기를 더 한다.
+CAPTURE_TAGS = frozenset({"시장일지", "월별투자수익"})
+
+
+def read_captures(recognizer: Any, path: Path, max_reads: int) -> list[str]:
+    """인식기의 캡처용 읽기(capture_reads)를 많아야 max_reads번 한다. 실패하면 그때까지 읽은 것만 쓴다."""
+    texts: list[str] = []
+    capture = getattr(recognizer, "capture_reads", None)
+    if capture is None or max_reads < 1:
+        return texts
+    reads = None
+    try:
+        reads = iter(capture(path))
+        for text in reads:
+            if not isinstance(text, str):
+                break
+            texts.append(text)
+            if len(texts) >= max_reads:
+                break
+    except Exception as exc:
+        logger.warning("캡처용 읽기를 멈췄습니다(%s).", type(exc).__name__)
+    finally:
+        close = getattr(reads, "close", None)
+        if close is not None:
+            close()
+    return texts
+
+
 class Analyzer:
     def __init__(
         self,
@@ -358,6 +386,7 @@ class Analyzer:
             logger.warning("사진 %s 인식에 실패했습니다.", job.asset_id, exc_info=True)
             error = _GENERIC_FAILURE
         texts = [raw] if raw is not None else None
+        capture_texts: list[str] = []
         if texts is not None and self._passes > 1 and getattr(self._recognizer, "extra_reads", None) is not None:
             try:
                 rows_of = self._rows_reader(job, raw)
@@ -365,11 +394,24 @@ class Analyzer:
                     texts = read_more(self._recognizer, job.path, texts, rows_of, self._passes)
             except Exception:
                 logger.warning("사진 %s 추가 읽기를 준비하지 못했습니다.", job.asset_id, exc_info=True)
+        if texts is not None and self._passes > 1 and self._is_capture(job):
+            capture_texts = read_captures(self._recognizer, job.path, self._passes - 1)
         try:
-            self._finish(job, texts, error)
+            self._finish(job, texts, error, capture_texts)
         except Exception:
             logger.exception("사진 %s 인식 결과를 반영하지 못했습니다.", job.asset_id)
             self._finish(job, None, _GENERIC_FAILURE)
+
+    def _is_capture(self, job: _Job) -> bool:
+        """시장 일지·월별 투자수익 시트에서 올린 캡처(꼬리표)인가(0.23.1)."""
+        with self._database.read() as connection:
+            names = [
+                name
+                for (name,) in connection.execute(
+                    "SELECT n.name FROM asset_tags l JOIN tags n ON n.id = l.tag_id WHERE l.asset_seq = ?", (job.seq,)
+                )
+            ]
+        return any(name.replace(" ", "") in CAPTURE_TAGS for name in names)
 
     def _plan(self, connection: Any, job: _Job, raw: str) -> _Plan:
         """첫 번째 읽기로 정하는 것들(본문·날짜·종목·유형·매수/매도와 거래 행을 읽을지). 계약 F28: 이것들은 첫 번째 읽기 기준이다."""
@@ -403,7 +445,7 @@ class Analyzer:
             db_names=plan.db_names,
         )
 
-    def _finish(self, job: _Job, texts: list[str] | None, error: str | None) -> None:
+    def _finish(self, job: _Job, texts: list[str] | None, error: str | None, capture_texts: list[str] | None = None) -> None:
         with self._database.write() as connection:
             row = connection.execute(
                 "SELECT state, job FROM asset_analysis WHERE asset_seq = ?", (job.seq,)
@@ -442,6 +484,9 @@ class Analyzer:
             suggested["skipped_rows"] = read.skipped
             # 실제로 읽은 횟수(계약 F28). 첫 번째 읽기만 했으면 1.
             suggested["passes"] = len(texts)
+            if capture_texts:
+                # 0.23.1: 캡처용 읽기 글자. 시장 일지·월별 투자수익 suggest가 첫 번째 읽기 다음에 본다.
+                suggested["capture_texts"] = capture_texts
             # 같은 거래를 두 번 세지 않는다(계약): 이미 있는 거래와 같아 새로 만들지 않은 행 수와,
             # 더 나중 캡처라 값을 바꾼 거래(무엇에서 무엇으로). 금액은 응답에만 있고 로그에 남기지 않는다.
             outcome = auto_trades.apply(connection, job.seq, job.asset_id, rows)

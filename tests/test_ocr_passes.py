@@ -142,5 +142,41 @@ class OnePassTests(ExtraOcrCase):
         self.assertEqual((suggested["passes"], suggested["skipped_rows"], self.ocr.extra_count), (1, 1, 0))
 
 
+class MarksImageTests(unittest.TestCase):
+    """0.23.1: 붉은 손글씨 표시는 지우고 파란 글자는 검게 한다(지어낸 화소)."""
+
+    def test_pixel_mapping(self):
+        from PIL import Image
+
+        from app.ocr import marks_image
+
+        colors = {
+            "circle": (240, 40, 40),
+            "pink_edge": (240, 150, 150),
+            "blue_text": (60, 100, 210),
+            "black_text": (20, 20, 20),
+            "yellow": (255, 240, 0),
+            "white": (250, 250, 250),
+        }
+        image = Image.new("RGB", (len(colors) * 9, 9), (250, 250, 250))
+        for index, color in enumerate(colors.values()):
+            image.paste(color, (index * 9, 0, index * 9 + 9, 9))
+        result = marks_image(image)
+        got = {name: result.getpixel((index * 9 + 4, 4)) for index, name in enumerate(colors)}
+        self.assertEqual((got["circle"], got["pink_edge"], got["white"]), (255, 255, 250))
+        self.assertEqual((got["blue_text"], got["black_text"]), (0, 20))
+        self.assertGreater(got["yellow"], 200, "노란 형광 밑줄은 글자를 덮지 않는다")
+
+    def test_dark_screen_is_inverted(self):
+        from PIL import Image
+
+        from app.ocr import marks_image
+
+        image = Image.new("RGB", (8, 8), (20, 20, 20))
+        image.paste((240, 40, 40), (0, 0, 4, 8))
+        result = marks_image(image)
+        self.assertEqual((result.getpixel((6, 4)), result.getpixel((1, 4))), (235, 255))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -318,7 +318,52 @@ def _summary_date(line: str, today: date) -> str | None:
 
 def read_screen(raw: str, today: date | None = None) -> dict[str, Any]:
     """지수 캡처 글자에서 값을 읽는다. 못 읽은 칸은 None. 사람이 확인하고 저장한다."""
+    return read_screens([raw], today)
+
+
+def read_screens(texts: list[str], today: date | None = None) -> dict[str, Any]:
+    """0.23.1: 같은 캡처를 여러 번 읽은 글자(첫 번째 읽기 먼저)에서 칸마다 처음 읽힌 값을 쓴다.
+    `오늘의 수익` 줄(보조)은 어느 읽기에서도 `오늘의 투자수익`을 못 읽었을 때만 쓴다."""
     today = today or datetime.now(_SEOUL).date()
+    result: dict[str, Any] | None = None
+    fallback: int | None = None
+    for raw in texts:
+        found, fallback_today = _read_one(raw, today)
+        if fallback is None:
+            fallback = fallback_today
+        if result is None:
+            result = found
+            continue
+        for key, value in found.items():
+            if isinstance(value, dict):
+                for field, item in value.items():
+                    if result[key][field] is None:
+                        result[key][field] = item
+            elif result[key] is None:
+                result[key] = value
+    if result is None:
+        result, _ = _read_one("", today)
+    if result["today_profit"] is None:
+        result["today_profit"] = fallback
+    return result
+
+
+# 0.23.1: 지수 값으로 받을 범위. 범위 밖이면(전일 대비 값, 소수점을 놓친 값 등) 지수로 쓰지 않는다.
+_CLOSE_RANGE = {"kospi": (1000, 20000), "kosdaq": (300, 5000)}
+
+
+def _plausible_close(market: str, digits: str) -> float | None:
+    low, high = _CLOSE_RANGE[market]
+    value = float(digits.replace(",", ""))
+    if low <= value < high:
+        return round(value, 2)
+    # 소수점을 놓친 지수(`573074`, `72438`): 구분 기호 없는 다섯 자리 이상이고 100으로 나눠야 범위 안일 때만.
+    if digits.isdigit() and len(digits) >= 5 and low <= value / 100 < high:
+        return round(value / 100, 2)
+    return None
+
+
+def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
     found: dict[str, Any] = {market: {field: None for field in INDEX_FIELDS} for market in MARKETS}
     found["today_profit"] = None
     found["total_profit"] = None
@@ -363,7 +408,13 @@ def read_screen(raw: str, today: date | None = None) -> dict[str, Any]:
         if investors:
             continue
         has_percent = False
-        for match in _NUMBER.finditer(line):
+        numbers = list(_NUMBER.finditer(line))
+        # 0.23.1: 이름을 못 읽은 순매수 줄(`+1,212 -343 +56`)은 지수 줄이 아니다(방향도 정하지 않는다).
+        if not any(match.group(3) for match in numbers) and sum(match.group(1) in ("+", "-") for match in numbers) >= 2:
+            continue
+        # 0.23.1: 숫자 하나 뒤에 등락률만 있는 줄(`206.92 (-3.48%)`)의 숫자는 지수가 아니라 전일 대비다.
+        lone_change = sum(1 for match in numbers if not match.group(3)) == 1 and any(match.group(3) for match in numbers)
+        for match in numbers:
             sign, digits, percent = match.groups()
             value = float(digits.replace(",", ""))
             if sign in ("-", "▼"):
@@ -372,9 +423,10 @@ def read_screen(raw: str, today: date | None = None) -> dict[str, Any]:
                 has_percent = True
                 if target["change_pct"] is None and value < _INDEX_LIMIT["change_pct"]:
                     target["change_pct"] = round(value, 2)
-            elif target["close"] is None:
-                if value >= 100 and value < _INDEX_LIMIT["close"]:
-                    target["close"] = round(value, 2)
+            elif target["close"] is None and not lone_change:
+                # 지수 값은 부호 없이 보인다. `+`·`-`가 붙은 수는 지수가 아니다.
+                if sign not in ("+", "-"):
+                    target["close"] = _plausible_close(current, digits)
             elif target["change"] is None and value < _INDEX_LIMIT["change"]:
                 target["change"] = round(value, 2)
         # 0.22.2(앱 제보 36): 등락률 줄에 `하락`만 적혀 있으면 내림이다(상승·하락 종목 수 줄은 둘 다 있어 건너뛴다).
@@ -383,14 +435,12 @@ def read_screen(raw: str, today: date | None = None) -> dict[str, Any]:
         # 0.23.0(앱 제보 42): 지수 값 뒤에 붙은 ▼(`1,234.56 ▼`)도 내림이다.
         if "▼" in line:
             signs[current] = True
-    if found["today_profit"] is None:
-        found["today_profit"] = fallback_today
     for market in MARKETS:
         if signs[market]:
             for field in ("change", "change_pct"):
                 if found[market][field] is not None:
                     found[market][field] = -found[market][field]
-    return found
+    return found, fallback_today
 
 
 def suggest_from_asset(connection: sqlite3.Connection, asset_id: str) -> dict[str, Any] | None:
@@ -400,7 +450,8 @@ def suggest_from_asset(connection: sqlite3.Connection, asset_id: str) -> dict[st
     analysis = asset.get("analysis") or {}
     suggested = analysis.get("suggested") or {}
     text = suggested.get("text") or asset.get("text") or ""
-    result = read_screen(text)
+    # 0.23.1: 첫 번째 읽기 다음에 캡처용 읽기(capture_texts)를 차례로 본다.
+    result = read_screens([text, *(suggested.get("capture_texts") or [])])
     result["state"] = analysis.get("state")
     return result
 
