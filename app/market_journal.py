@@ -350,6 +350,9 @@ def read_screens(texts: list[str], today: date | None = None) -> dict[str, Any]:
         change, pct = result[market]["change"], result[market]["change_pct"]
         if change is not None and pct:
             result[market]["change"] = abs(change) if pct > 0 else -abs(change)
+        close = result[market]["close"]
+        if change is not None and close is not None and not _plausible_change(market, abs(change), close):
+            result[market]["change"] = None
     return result
 
 
@@ -424,6 +427,9 @@ def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
         # 0.23.1: 이름을 못 읽은 순매수 줄(`+1,212 -343 +56`)은 지수 줄이 아니다(방향도 정하지 않는다).
         if not any(match.group(3) for match in numbers) and sum(match.group(1) in ("+", "-") for match in numbers) >= 2:
             continue
+        # 등락률(%)이 있는 줄에 % 아닌 수가 하나뿐이면 그 수는 범위 밖이어도 전일 대비일 수 있다(`206.92 (-3.48%)`).
+        plain = [match for match in numbers if not match.group(3)]
+        lone = len(plain) == 1 and len(plain) < len(numbers)
         for match in numbers:
             sign, digits, percent = match.groups()
             value = float(digits.replace(",", ""))
@@ -433,9 +439,12 @@ def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
                 has_percent = True
                 if target["change_pct"] is None and value < _INDEX_LIMIT["change_pct"]:
                     target["change_pct"] = round(value, 2)
-            # 지수 값은 부호 없이 보이고 범위 안이어야 한다. 아니면(`206.92 (-3.48%)`의 206.92) 전일 대비로 본다.
+            # 지수 값은 부호 없이 보이고 범위 안이어야 한다.
             elif target["close"] is None and sign not in ("+", "-") and _plausible_close(current, digits) is not None:
                 target["close"] = _plausible_close(current, digits)
+            # 지수 값을 읽기 전의 부호 없는 범위 밖 수(시각·잘못 읽은 지수)는 위의 한 수 줄일 때만 전일 대비다.
+            elif target["close"] is None and not sign and not lone:
+                continue
             elif target["change"] is None and _plausible_change(current, value, target["close"]):
                 target["change"] = round(value, 2)
         # 0.22.2(앱 제보 36): 등락률 줄에 `하락`만 적혀 있으면 내림이다(상승·하락 종목 수 줄은 둘 다 있어 건너뛴다).

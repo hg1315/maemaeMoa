@@ -402,6 +402,22 @@ class MarketJournalCaptureReadTests(unittest.TestCase):
         body = self.read(["KOSDAQ 765.43 22.22\n", "KOSDAQ 22.22 -2.22%\n"])
         self.assertEqual((body["kosdaq"]["change"], body["kosdaq"]["change_pct"]), (-22.22, -2.22))
 
+    def test_early_out_of_range_number_is_not_change(self):
+        cases = [
+            (["코스닥 76.54 ▼5.20 -0.72%", "코스닥 765.43 ▼5.20 -0.72%"], "kosdaq", (765.43, -5.2)),
+            (["코스피 234.56 ▲12.30 +0.47%", "코스피 2,345.60 ▲12.30 +0.47%"], "kospi", (2345.6, 12.3)),
+            (["코스피 12.09 15:30\n2,345.60\n▲12.30 +0.47%"], "kospi", (2345.6, 12.3)),
+            (["코스피 15:30 2,345.60 ▲12.30 +0.47%"], "kospi", (2345.6, 12.3)),
+        ]
+        for texts, market, expected in cases:
+            with self.subTest(texts=texts):
+                body = self.read(texts)[market]
+                self.assertEqual((body["close"], body["change"]), expected)
+
+    def test_merged_change_checked_against_merged_close(self):
+        body = self.read(["KOSDAQ 140.00 (+1.00%)", "KOSDAQ 400.00"])
+        self.assertEqual((body["kosdaq"]["close"], body["kosdaq"]["change"]), (400.0, None))
+
     def test_unlabeled_investor_line_is_skipped(self):
         body = self.read(["KOSPI 1,234.56 11.11 +1.01%\n+1,212 -343 +56 2\n"])
         self.assertEqual((body["kospi"]["close"], body["kospi"]["change"]), (1234.56, 11.11), "순매수 -로 내림이 되지 않는다")
