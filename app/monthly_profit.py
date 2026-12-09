@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse
 
 from . import ledger, library
 from .errors import ApiError
-from .market_journal import _AMOUNT_ONLY, _DASHES, _amount, _is_number, _memo
+from .market_journal import _AMOUNT_ONLY, _DASHES, _is_number, _memo
 from .metadata import _choice, _given
 
 if TYPE_CHECKING:
@@ -152,24 +152,33 @@ def read_month_screen(raw: str) -> dict[str, Any]:
     return {"month": month, "amount": _month_amount(lines)}
 
 
+# 수익 라벨: `투자수익`·`평가손익`·`투자손익`(띄어 써도 된다). `투자수익률`은 라벨이 아니다.
+_PROFIT_LABEL = re.compile(r"(?:투자수익|평가손익|투자손익)(?!률)")
+# 라벨과 금액 사이의 숫자 없는 기준 안내 줄(시간평잔 기준)은 건너뛴다.
+_BASIS_NOTE = re.compile(r"^[^\d]*기준[^\d]*$")
+# 라벨 줄 안의 원 금액. 앞이 숫자·점·쉼표면 깨진 숫자(`-12.345원`, `2026.11 원`)의 꼬리라 읽지 않는다.
+_LINE_WON = re.compile(r"(?<![\d.,])([+\-]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원")
+
+
+def _won(match: re.Match[str] | None) -> int | None:
+    if match is None:
+        return None
+    value = int(match.group(2).replace(",", ""))
+    value = -value if match.group(1) == "-" else value
+    return value if abs(value) < _LIMIT else None
+
+
 def _month_amount(lines: list[str]) -> int | None:
-    """`투자수익` 줄의 금액, 없으면 바로 다음 줄이 원 금액만 있을 때(뒤 `(±x%)` 허용) 그 금액.
-    둘 다 없을 때만 라벨 뒤(라벨이 없으면 전체)에서 수익률 괄호가 붙은 금액 줄, 그것도 없으면 금액 줄이 하나뿐일 때 그 줄.
-    라벨 앞의 줄(총자산 같은 잔고)은 쓰지 않는다."""
-    marker = next((index for index, line in enumerate(lines) if "투자수익" in line.replace(" ", "")), None)
-    if marker is not None:
-        value = _amount(lines[marker])
-        if value is not None:
-            return value
-        following = lines[marker + 1] if marker + 1 < len(lines) else ""
-        if _AMOUNT_ONLY.match(following):
-            return _amount(following)
-    rest = lines[marker + 1 :] if marker is not None else lines
-    matches = [match for match in (_AMOUNT_ONLY.match(line) for line in rest) if match]
-    with_rate = [match for match in matches if match.group(2)]
-    if with_rate:
-        return _amount(with_rate[0].group(0))
-    return _amount(matches[0].group(0)) if len(matches) == 1 else None
+    """수익 라벨 줄의 원 금액, 없으면 바로 다음 줄(기준 안내 줄은 건너뛴다)이 원 금액만 있을 때(뒤 `(±x%)` 허용) 그 금액.
+    라벨이 없거나 두 줄 모두 금액이 없으면 None이다. 잔고(`총자산`·`평가금액`)를 잘못 채우기보다 비워 둔다."""
+    marker = next((index for index, line in enumerate(lines) if _PROFIT_LABEL.search(line.replace(" ", ""))), None)
+    if marker is None:
+        return None
+    found = _LINE_WON.search(lines[marker])
+    if found:
+        return _won(found)
+    following = next((line for line in lines[marker + 1 :] if not _BASIS_NOTE.match(line)), "")
+    return _won(_LINE_WON.match(following)) if _AMOUNT_ONLY.match(following) else None
 
 
 def suggest_from_asset(connection: sqlite3.Connection, asset_id: str) -> dict[str, Any] | None:

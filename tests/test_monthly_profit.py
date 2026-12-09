@@ -181,10 +181,27 @@ class MonthScreenReadTests(unittest.TestCase):
         for text, amount in cases:
             with self.subTest(text=text):
                 self.assertEqual(self.read(text), {"month": "2026-11", "amount": amount})
-        # 라벨 다음 줄에 금액이 없으면 라벨 뒤의 수익률 괄호 금액, 그것도 없으면 금액 줄이 하나일 때만.
-        self.assertEqual(self.read("총자산\n1,000,000원\n투자수익\n2026.11\n-55원 (-0.1%)\n잔고 9,000원")["amount"], -55)
-        self.assertIsNone(self.read("총자산\n1,000,000원\n투자수익\n2026.11\n3,000원\n4,000원")["amount"])
-        self.assertIsNone(self.read("총자산\n1,000,000원\n투자수익\n2026.11")["amount"])
+        self.assertEqual(self.read("평가금액\n1,000,000원 (+1.2%)\n평가손익\n-12,345원")["amount"], -12345)
+        self.assertEqual(self.read("투자 손익 +321원")["amount"], 321)
+
+    def test_unsure_amount_is_empty(self):
+        # 라벨 줄·다음 줄에 금액이 없거나 라벨이 없으면 잔고를 채우지 않고 비운다. 투자수익률은 라벨이 아니다.
+        for text in [
+            "2026.11\n투자수익\n-0.58%\n총자산\n1,000,000원",
+            "2026.11\n총자산\n1,000,000원",
+            "투자수익률 -0.58%\n총자산\n1,000,000원",
+            "총자산\n1,000,000원\n투자수익\n2026.11\n-55원 (-0.1%)",
+            "2026.11\n-55원 (-0.1%)",
+            "투자수익\n시간평잔 기준\n-0.12%\n총자산\n1,000,000원",
+        ]:
+            with self.subTest(text=text):
+                self.assertIsNone(self.read(text)["amount"])
+
+    def test_malformed_number_on_label_line(self):
+        for text in ["투자수익 -12.345원", "투자수익 -1,234.567원", "투자수익 2026.11 원"]:
+            with self.subTest(text=text):
+                self.assertIsNone(self.read(text)["amount"])
+
 
 class MonthlyProfitMigrationTests(MonthlyCase):
     def test_version_6_database_gets_monthly_table(self):
