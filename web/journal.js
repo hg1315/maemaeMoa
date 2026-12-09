@@ -1,10 +1,11 @@
 // 시장 일지(계약 F39, 앱 제보 34): 날짜마다 코스피·코스닥 지수, 투자자별 순매수(억원), 오늘·누적 수익(평가 기준, 직접 입력),
 // 메모, 지수 캡처. 실현손익·배당금 합계와 섞지 않는 참고 기록이다.
 // - 0.22.3(앱 제보 39)부터 시트는 지수·등락률·오늘의 손익·누적 수익·메모만 받는다. 옛 일지의 다른 값은 보이고, 고쳐도 남는다.
+// - 0.23.0(앱 제보 42): 시트에서 캡처를 올리면 보이는 칸(과 날짜)만 읽어 채운다.
 // - 지수·수익의 색은 한국식이다: 오름·이익 빨강, 내림·손실 파랑.
 
 import { h, uid } from './dom.js';
-import { api } from './api.js';
+import { api, uploadFile } from './api.js';
 import { bumpData } from './state.js';
 import { confirmDialog, focusSheetStart, openModal, toast } from './components.js';
 import { assetHash, formatPnl, groupDigits, isNum, NONE, signClass, thumbUrl } from './format.js';
@@ -29,6 +30,11 @@ const SIGN_KEYS = [...MARKETS.map(([key]) => key), 'today_profit'];
 // 0.22.3(앱 제보 39): 시트에는 지수와 등락률만 보인다. 나머지(전일 대비·순매수·캡처)는 숨기고 고칠 때 그대로 실어 보낸다.
 const FORM_INDEX_FIELDS = ['close', 'change_pct'];
 const HIDDEN_INDEX_FIELDS = INDEX_FIELDS.filter((field) => !FORM_INDEX_FIELDS.includes(field));
+// 0.23.0(앱 제보 42): 시트에서 캡처를 올려 보이는 칸만 채운다. 캡처는 기존 사진 올리기로 올린다(계약 F39 인식 절).
+export const MAX_ASSETS = 10;
+const UPLOAD_META = { kind: 'memo', tags: ['시장 일지'], title: '시장 일지 캡처' };
+const ANALYSIS_WAIT_MS = 40000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ---------- 숫자 ----------
 
@@ -124,8 +130,9 @@ export function isDownIndex(index) {
 /**
  * 시트에서 숨긴 값(0.22.3, 앱 제보 39)을 그 날짜의 기존 일지(previous)에서 body에 옮겨 싣는다. PUT은 통째로 쓰기 때문이다.
  * 전일 대비의 부호는 시트에서 고른 방향(downs[시장])을 따른다. previous가 없으면 숨긴 값은 비운다.
+ * 캡처는 기존 일지의 것 다음에 시트에서 새로 올린 것(addedIds, 앱 제보 42)을 잇는다.
  */
-export function withHiddenValues(body, previous, downs = {}) {
+export function withHiddenValues(body, previous, downs = {}, addedIds = []) {
   const prev = previous && typeof previous === 'object' ? previous : {};
   const out = { ...body };
   for (const [key] of MARKETS) {
@@ -135,8 +142,41 @@ export function withHiddenValues(body, previous, downs = {}) {
     if (isNum(ix.change)) ix.change = withDirection(ix.change, Boolean(downs[key]));
     out[key] = ix;
   }
-  out.asset_ids = Array.isArray(prev.assets) ? prev.assets.filter((a) => a && typeof a.id === 'string').map((a) => a.id) : [];
+  const prevIds = Array.isArray(prev.assets) ? prev.assets.filter((a) => a && typeof a.id === 'string').map((a) => a.id) : [];
+  out.asset_ids = mergeAssetIds(prevIds, addedIds);
   return out;
+}
+
+/** 기존 일지의 캡처 다음에 시트에서 새로 올린 캡처를 잇는다(순서 유지, 겹침은 하나로). */
+export function mergeAssetIds(prevIds, addedIds) {
+  const list = [...(Array.isArray(prevIds) ? prevIds : []), ...(Array.isArray(addedIds) ? addedIds : [])];
+  return [...new Set(list.filter((id) => typeof id === 'string' && id))];
+}
+
+/**
+ * 캡처에서 읽은 값(suggest 응답) → 시트에 보이는 칸의 글자와 방향(앱 제보 42).
+ * 지수·등락률·오늘의 손익·누적 수익만 돌려준다. 전일 대비·순매수는 싣지 않는다.
+ * values: {'kospi.close': '1,234.56', 'kospi.change_pct': '1.01', today_profit: '1,234', total_profit: '-1,234'},
+ * downs: {kospi: true, today_profit: true}(음수로 읽은 것만), date: 'YYYY-MM-DD' 또는 null.
+ */
+export function suggestToForm(read) {
+  const r = read && typeof read === 'object' ? read : {};
+  const values = {};
+  const downs = {};
+  for (const [key] of MARKETS) {
+    const ix = r[key] && typeof r[key] === 'object' ? r[key] : {};
+    if (isNum(ix.close) && ix.close > 0) values[`${key}.close`] = inputText(ix.close, 'close');
+    if (isNum(ix.change_pct)) {
+      values[`${key}.change_pct`] = inputText(ix.change_pct, 'change_pct', { unsigned: true });
+      if (ix.change_pct < 0) downs[key] = true;
+    }
+  }
+  if (isNum(r.today_profit) && Number.isInteger(r.today_profit)) {
+    values.today_profit = inputText(r.today_profit, 'today_profit', { unsigned: true });
+    if (r.today_profit < 0) downs.today_profit = true;
+  }
+  if (isNum(r.total_profit) && Number.isInteger(r.total_profit)) values.total_profit = inputText(r.total_profit, 'total_profit');
+  return { values, downs, date: isValidYmd(r.date) ? r.date : null };
 }
 
 /** 서버에서 그 날짜의 일지를 읽는다. 없으면 null, 읽지 못하면 예외. */
@@ -154,6 +194,23 @@ export async function confirmedEntry(day, known, fetchEntry) {
   if (known && known.date === day) return known.entry || null;
   const found = await fetchEntry(day);
   return found && typeof found === 'object' ? found : null;
+}
+
+/** 사진 인식이 끝나길 기다린다(최대 40초). 끝난 사진(또는 마지막으로 본 사진)을 돌려준다. */
+async function waitAnalysis(id, isOpen) {
+  const start = Date.now();
+  let asset = null;
+  while (Date.now() - start < ANALYSIS_WAIT_MS && isOpen()) {
+    try {
+      asset = await api.getAsset(id);
+    } catch {
+      return asset;
+    }
+    const state = asset && asset.analysis ? asset.analysis.state : null;
+    if (state !== 'pending' && state !== 'running') return asset;
+    await sleep(1500);
+  }
+  return asset;
 }
 
 // ---------- 보기 ----------
@@ -394,6 +451,24 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
   for (const key of SIGN_KEYS) setDown(key, false);
   const memoIn = h('textarea', { class: 'input', rows: 2, maxlength: 1000 });
 
+  // 캡처(앱 제보 42): 이 시트에서 새로 올린 것만 보인다. 기존 일지의 캡처는 숨긴 채 그대로 남는다.
+  let added = [];
+  let uploading = 0;
+  const fileIn = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  const uploadBtn = h('button', { type: 'button', class: 'btn btn-block mj-upload' }, '캡처 올리기');
+  const thumbList = h('ul', { class: 'mj-edit-thumbs', hidden: true });
+  const captureNote = h('p', { class: 'field-hint', role: 'status' });
+  const captureSet = h(
+    'fieldset',
+    { class: 'mj-set mj-capture' },
+    h('legend', { class: 'mj-legend' }, '캡처'),
+    h('p', { class: 'field-hint' }, '투자 현황 캡처를 올리면 지수·등락률·손익·누적 수익과 날짜를 읽어 빈 칸에 채웁니다. 캡처 보관함에도 함께 들어갑니다.'),
+    thumbList,
+    uploadBtn,
+    fileIn,
+    captureNote,
+  );
+
   const formMsg = h('p', { class: 'form-msg is-error', role: 'alert' });
   const cancelBtn = h('button', { type: 'button', class: 'btn' }, '취소');
   const saveBtn = h('button', { type: 'submit', class: 'btn btn-primary' }, '저장');
@@ -402,6 +477,7 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
     'fieldset',
     { class: 'fieldset' },
     h('div', { class: 'field' }, h('label', { class: 'field-label', for: (dateIn.id = uid('mj')) }, '날짜'), dateIn, dateNote),
+    captureSet,
     marketSets,
     profitSet,
     fieldBox('memo', '메모', memoIn),
@@ -477,6 +553,111 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
 
   dateIn.addEventListener('change', () => loadDate(dateIn.value));
 
+  // ----- 캡처 올리기(앱 제보 42) -----
+
+  function renderThumbs() {
+    thumbList.replaceChildren(
+      ...added.map((asset, i) =>
+        h(
+          'li',
+          { class: 'mj-edit-thumb' },
+          h('img', { class: 'mj-thumb-img', src: thumbUrl(asset), alt: `올린 캡처 ${i + 1}` }),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-icon mj-thumb-remove',
+              'aria-label': `캡처 ${i + 1} 빼기`,
+              onclick: () => {
+                added = added.filter((a) => a.id !== asset.id);
+                renderThumbs();
+              },
+            },
+            '×',
+          ),
+        ),
+      ),
+    );
+    thumbList.hidden = !added.length;
+    uploadBtn.disabled = saving || added.length + uploading >= MAX_ASSETS;
+  }
+
+  /** 읽은 값을 보이는 빈 칸에만 넣는다. 넣은 칸 수. 음수로 읽은 등락률·오늘의 손익은 하락·손실로 바꾼다. */
+  function fillEmpty(read) {
+    const { values, downs } = suggestToForm(read);
+    let count = 0;
+    for (const [key, text] of Object.entries(values)) {
+      const input = inputs[key];
+      if (!input || input.value.trim()) continue;
+      input.value = text;
+      const signKey = key.includes('.') ? key.split('.')[0] : key;
+      if (key.endsWith('.change_pct') || key === 'today_profit') setDown(signKey, Boolean(downs[signKey]));
+      count += 1;
+    }
+    paintTotal();
+    return count;
+  }
+
+  uploadBtn.addEventListener('click', () => fileIn.click());
+  fileIn.addEventListener('change', async () => {
+    const files = Array.from(fileIn.files || []).slice(0, Math.max(0, MAX_ASSETS - added.length - uploading));
+    fileIn.value = '';
+    if (!files.length) return;
+    const day = isValidYmd(dateIn.value) ? dateIn.value : todayYmd();
+    uploading += files.length;
+    renderThumbs();
+    captureNote.textContent = `캡처 ${files.length}장을 올리는 중…`;
+    const fresh = [];
+    for (const file of files) {
+      try {
+        const res = await uploadFile(file, { ...UPLOAD_META, dates: [day] });
+        const asset = (Array.isArray(res.items) && res.items[0]) || (Array.isArray(res.duplicates) && res.duplicates[0]) || null;
+        if (asset && typeof asset.id === 'string' && !added.some((a) => a.id === asset.id)) {
+          added.push(asset);
+          fresh.push(asset);
+        }
+      } catch (err) {
+        captureNote.textContent = `캡처를 올리지 못했습니다. ${err.message}`;
+      } finally {
+        uploading -= 1;
+        if (open) renderThumbs();
+      }
+    }
+    if (!open || !fresh.length) return;
+    bumpData();
+    captureNote.textContent = '캡처에서 지수와 수익을 읽는 중…';
+    let filled = 0;
+    let anyRead = false;
+    for (const asset of fresh) {
+      const done = await waitAnalysis(asset.id, () => open);
+      if (!open) return;
+      if (!done || !done.analysis || done.analysis.state !== 'done') continue;
+      let read;
+      try {
+        read = await api.journalSuggest(asset.id);
+      } catch {
+        continue; // 읽기는 가능한 만큼만 한다. 실패하면 직접 입력한다.
+      }
+      if (!open) return;
+      anyRead = true;
+      // 읽은 날짜: 새 일지이고 아직 아무 칸도 손대지 않았을 때만 그 날짜로 옮긴다(옮긴 날짜에 일지가 있으면 불러온다).
+      const readDate = suggestToForm(read).date;
+      if (readDate && readDate !== dateIn.value && !loaded && snapshot() === initial) {
+        dateIn.value = readDate;
+        await loadDate(readDate, { force: true });
+        if (!open) return;
+        filled += dateIn.value === readDate ? 1 : 0;
+      }
+      filled += fillEmpty(read);
+    }
+    if (!open) return;
+    captureNote.textContent = filled
+      ? `캡처에서 읽은 값 ${filled}칸을 채웠어요. 맞는지 확인해 주세요.`
+      : anyRead
+        ? '캡처에서 새로 채울 값을 찾지 못했어요. 직접 입력해 주세요.'
+        : '자동으로 읽지 못했어요. 직접 입력해 주세요.';
+  });
+
   // ----- 모으기 -----
 
   const snapshot = () =>
@@ -549,8 +730,11 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
     body.total_profit = total === 0 ? 0 : total;
     body.memo = memoIn.value.trim() || null;
     if (errors.length) return { errors };
-    // 숨긴 값(전일 대비·순매수·캡처)은 이 날짜의 기존 일지에서 그대로 옮긴다(앱 제보 39).
-    const full = withHiddenValues(body, previous, down);
+    // 숨긴 값(전일 대비·순매수·캡처)은 이 날짜의 기존 일지에서 그대로 옮기고, 새로 올린 캡처를 잇는다(앱 제보 39·42).
+    const full = withHiddenValues(body, previous, down, added.map((a) => a.id));
+    if (full.asset_ids.length > MAX_ASSETS) {
+      return { errors: [['form', `캡처는 한 일지에 ${MAX_ASSETS}장까지 붙일 수 있습니다. 올린 캡처를 몇 장 빼 주세요.`]] };
+    }
     const empty =
       MARKETS.every(([key]) => INDEX_FIELDS.every((field) => full[key][field] === null)) &&
       full.today_profit === null &&
@@ -572,7 +756,7 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
   // ----- 열고 닫기 -----
 
   let initial = null;
-  const isDirty = () => initial !== null && snapshot() !== initial;
+  const isDirty = () => initial !== null && (snapshot() !== initial || added.length > 0);
   const closeModal = openModal(dialog, {
     keepOpen: () => {
       if (saving) return true;
@@ -622,6 +806,10 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
     event.preventDefault();
     if (saving) return;
     clearErrors();
+    if (uploading > 0) {
+      formMsg.textContent = '캡처를 올리는 중입니다. 다 올라간 뒤 저장을 누르세요.';
+      return;
+    }
     const day = dateIn.value;
     saving = true;
     setBusy(true, '저장하는 중…');

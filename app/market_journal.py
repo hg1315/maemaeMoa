@@ -12,7 +12,9 @@ import math
 import re
 import sqlite3
 from collections.abc import Mapping
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request
 from starlette.concurrency import run_in_threadpool
@@ -258,6 +260,9 @@ _NUMBER = re.compile(r"([+\-▲▼]?)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d
 _INVESTOR = re.compile(r"(개인|외국인|기관)\s*[:：]?\s*([+\-▲▼]?)\s*(\d{1,3}(?:,\d{3})+|\d+)")
 _INVESTOR_KEY = {"개인": "individual", "외국인": "foreign", "기관": "institution"}
 _AMOUNT = re.compile(r"([+\-]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원")
+_AMOUNT_ONLY = re.compile(r"^[+\-]?\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원$")
+_MONTH_DAY = re.compile(r"(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일")
+_SEOUL = ZoneInfo("Asia/Seoul")
 
 
 def _market_of(line: str) -> str | None:
@@ -282,20 +287,61 @@ def _amount(text: str) -> int | None:
     return value if abs(value) < _PROFIT_LIMIT else None
 
 
-def read_screen(raw: str) -> dict[str, Any]:
+def _line_amount(line: str, following: str) -> int | None:
+    """줄의 원 금액. 없으면 다음 줄이 원 금액만 있는 줄일 때 그 금액(큰 잔고·입금액 줄을 잘못 읽지 않게)."""
+    value = _amount(line)
+    if value is None and _AMOUNT_ONLY.match(following):
+        value = _amount(following)
+    return value
+
+
+def _summary_date(line: str, today: date) -> str | None:
+    """0.23.0(앱 제보 42): `N월 D일 투자 현황 요약`의 날짜. 연도가 없으면 오늘이거나 지난 가장 가까운 해."""
+    match = _MONTH_DAY.search(line)
+    if match is None:
+        return None
+    month, day = int(match.group(2)), int(match.group(3))
+    if match.group(1):
+        years = [int(match.group(1))]
+    else:
+        years = [today.year - back for back in range(0, 5)]
+    for year in years:
+        try:
+            found = date(year, month, day)
+        except ValueError:
+            continue
+        if match.group(1) or found <= today:
+            return found.isoformat()
+    return None
+
+
+def read_screen(raw: str, today: date | None = None) -> dict[str, Any]:
     """지수 캡처 글자에서 값을 읽는다. 못 읽은 칸은 None. 사람이 확인하고 저장한다."""
+    today = today or datetime.now(_SEOUL).date()
     found: dict[str, Any] = {market: {field: None for field in INDEX_FIELDS} for market in MARKETS}
     found["today_profit"] = None
     found["total_profit"] = None
+    found["date"] = None
+    fallback_today: int | None = None
     lines = [line.strip() for line in raw.translate(_DASHES).splitlines() if line.strip()]
     signs: dict[str, bool] = {market: False for market in MARKETS}
     current: str | None = None
     for index, line in enumerate(lines):
         following = lines[index + 1] if index + 1 < len(lines) else ""
+        if "현황" in line and found["date"] is None:
+            found["date"] = _summary_date(line, today)
+            current = None
+            continue
         if "수익" in line and ("오늘" in line or "누적" in line):
-            field = "today_profit" if "오늘" in line else "total_profit"
-            if found[field] is None:
-                found[field] = _amount(line) if _amount(line) is not None else _amount(following)
+            if "누적" in line:
+                if found["total_profit"] is None:
+                    found["total_profit"] = _line_amount(line, following)
+            elif "투자수익" in line.replace(" ", ""):
+                if found["today_profit"] is None:
+                    found["today_profit"] = _line_amount(line, following)
+            elif fallback_today is None:
+                # `오늘의 수익 -1,234원 (0.12%)`: 오늘의 투자수익을 못 읽었을 때만 쓴다.
+                fallback_today = _line_amount(line, following)
             current = None
             continue
         market = _market_of(line)
@@ -333,6 +379,11 @@ def read_screen(raw: str) -> dict[str, Any]:
         # 0.22.2(앱 제보 36): 등락률 줄에 `하락`만 적혀 있으면 내림이다(상승·하락 종목 수 줄은 둘 다 있어 건너뛴다).
         if has_percent and "하락" in line and "상승" not in line:
             signs[current] = True
+        # 0.23.0(앱 제보 42): 지수 값 뒤에 붙은 ▼(`1,234.56 ▼`)도 내림이다.
+        if "▼" in line:
+            signs[current] = True
+    if found["today_profit"] is None:
+        found["today_profit"] = fallback_today
     for market in MARKETS:
         if signs[market]:
             for field in ("change", "change_pct"):

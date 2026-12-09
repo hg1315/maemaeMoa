@@ -11,9 +11,11 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -208,6 +210,7 @@ class MarketJournalApiTests(JournalCase):
         body = self.get_json("/api/market-journal/suggest", asset_id=asset["id"])
         self.assertEqual(body["kospi"], EMPTY_INDEX)
         self.assertEqual((body["today_profit"], body["total_profit"]), (None, None))
+        self.assertIsNone(body["date"])
         self.assertEqual(body["state"], "skipped")
         self.assertEqual(self.client.get("/api/market-journal/suggest", params={"asset_id": "nope"}).status_code, 404)
         self.assertEqual(self.client.get("/api/market-journal/suggest").status_code, 422)
@@ -256,6 +259,68 @@ class MarketJournalWordDirectionTests(JournalCase):
         body = self.get_json("/api/market-journal/suggest", asset_id=asset["id"])
         self.assertEqual((body["kospi"]["change"], body["kospi"]["change_pct"]), (-11.11, -1.01))
         self.assertEqual((body["kosdaq"]["change"], body["kosdaq"]["change_pct"]), (2.22, 0.99))
+
+
+# 0.23.0(앱 제보 42): 투자 현황 요약 화면 모양(지어낸 값). 지수 값 뒤 ▼, 다음 줄 전일 대비, 등락률 줄, 순매수 한 줄,
+# 오늘의 투자수익(다음 줄 금액), 큰 잔고, 오늘의 수익(보조), 날짜, 총 입금액, 누적 수익.
+SUMMARY_SCREEN_TEXT = """KOSPI 장마감
+1,111.11 ▼
+11.11
+-1.01%
+개인 +12 외국인 -34 기관 +5
+KOSDAQ 장마감
+222.22 ▲
+2.22
++0.99%
+개인 -6 외국인 +7 기관 -8
+오늘의 투자수익은
+-4,321원
+9,876,543원
+ⓘ 오늘의 수익 -1,111원 (4.14%)
+📅 12월 30일 투자 현황 요약
+💰 총 입금액 : 5,555,555원
+🏆 누적 수익 : -76,543원
+"""
+
+
+class MarketJournalSummaryReadTests(unittest.TestCase):
+    """read_screen만 부른다(서버 없음)."""
+
+    def read(self, text, today=date(2026, 12, 31)):
+        from app.market_journal import read_screen
+
+        return read_screen(text, today=today)
+
+    def test_reads_summary_screen(self):
+        body = self.read(SUMMARY_SCREEN_TEXT)
+        self.assertEqual((body["kospi"]["close"], body["kospi"]["change_pct"]), (1111.11, -1.01))
+        self.assertEqual((body["kosdaq"]["close"], body["kosdaq"]["change_pct"]), (222.22, 0.99))
+        self.assertEqual(body["today_profit"], -4321, "오늘의 투자수익 줄이 먼저다(오늘의 수익 줄·큰 잔고가 아니라)")
+        self.assertEqual(body["total_profit"], -76543, "총 입금액이 아니라 누적 수익")
+        self.assertEqual(body["date"], "2026-12-30")
+
+    def test_trailing_down_mark(self):
+        body = self.read("KOSPI\n1,111.11 ▼\n11.11\n1.01%\n")
+        self.assertEqual((body["kospi"]["change"], body["kospi"]["change_pct"]), (-11.11, -1.01))
+
+    def test_today_profit_fallback_only_when_missing(self):
+        text = SUMMARY_SCREEN_TEXT.replace("오늘의 투자수익은\n-4,321원\n", "")
+        self.assertEqual(self.read(text)["today_profit"], -1111)
+        text = "ⓘ 오늘의 수익 +2,222원 (0.10%)\n오늘의 투자수익은 -3,333원\n"
+        self.assertEqual(self.read(text)["today_profit"], -3333)
+
+    def test_next_line_must_be_amount_only(self):
+        body = self.read("오늘의 투자수익은\n총 입금액 : 5,555원\n누적 수익\n잔고 8,888원\n")
+        self.assertEqual((body["today_profit"], body["total_profit"]), (None, None))
+
+    def test_year_inference(self):
+        line = "12월 30일 투자 현황 요약"
+        self.assertEqual(self.read(line, date(2027, 1, 5))["date"], "2026-12-30", "앞날이면 지난해")
+        self.assertEqual(self.read(line, date(2026, 12, 30))["date"], "2026-12-30", "오늘은 그해")
+        self.assertEqual(self.read("2월 29일 투자 현황", date(2027, 3, 1))["date"], "2024-02-29", "없는 날은 그 전 해")
+        self.assertIsNone(self.read("2월 30일 투자 현황")["date"])
+        self.assertEqual(self.read("2025년 3월 4일 투자 현황", date(2026, 1, 1))["date"], "2025-03-04")
+        self.assertIsNone(self.read("12월 30일 매매 요약")["date"], "현황 줄만 읽는다")
 
 
 class MarketJournalMigrationTests(JournalCase):

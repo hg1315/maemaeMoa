@@ -124,4 +124,31 @@ assert.equal(journalOrder('asc', 'desc'), 'asc');
 assert.equal(journalOrder('up', 'sideways'), 'desc');
 assert.equal(journalHash('asc'), '#/journal?order=asc');
 assert.equal(journalHash('desc'), '#/journal');
+
+// 캡처 읽기(0.23.0, 앱 제보 42): 보이는 칸만, 음수는 하락·손실, 누적 수익은 부호 그대로.
+const { suggestToForm, mergeAssetIds } = await import('../web/journal.js');
+const read = suggestToForm({
+  kospi: { close: 1111.11, change: -11.11, change_pct: -1.01, individual: 12, foreign: -34, institution: 5 },
+  kosdaq: { close: 222.22, change: 2.22, change_pct: 0.99, individual: -6, foreign: 7, institution: -8 },
+  today_profit: -4321,
+  total_profit: -76543,
+  date: '2026-12-30',
+  state: 'done',
+});
+assert.deepEqual(read.values, {
+  'kospi.close': '1,111.11', 'kospi.change_pct': '1.01', 'kosdaq.close': '222.22', 'kosdaq.change_pct': '0.99',
+  today_profit: '4,321', total_profit: '-76,543',
+});
+assert.deepEqual(read.downs, { kospi: true, today_profit: true });
+assert.equal(read.date, '2026-12-30');
+const none = suggestToForm({ kospi: { close: null, change_pct: null }, today_profit: null, total_profit: 0, date: '2026-02-30' });
+assert.deepEqual(none.values, { total_profit: '0' });
+assert.equal(none.date, null);
+assert.deepEqual(suggestToForm(null), { values: {}, downs: {}, date: null });
+// 새로 올린 캡처는 기존 캡처 다음에, 겹침은 하나로. 숨긴 순매수는 읽은 값이 아니라 기존 일지의 것.
+assert.deepEqual(mergeAssetIds(['a', 'b'], ['c', 'a']), ['a', 'b', 'c']);
+const withNew = withHiddenValues({ kospi: { close: 1, change_pct: 1 }, kosdaq: {} }, { kospi: { individual: 3 }, assets: [{ id: 'old' }] }, {}, ['new']);
+assert.deepEqual(withNew.asset_ids, ['old', 'new']);
+assert.equal(withNew.kospi.individual, 3);
+assert.equal(withNew.kosdaq.individual, null);
 console.log('OK');
