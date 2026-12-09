@@ -85,6 +85,7 @@ export async function renderJournal(container, route, ctx) {
         { class: 'card mj-intro' },
         h('p', { class: 'hint' }, `코스피·코스닥 지수와 오늘·누적 수익(${PROFIT_LABEL})을 날짜마다 적어 둡니다. 실현손익과 따로 두는 참고 기록입니다.`),
         h('button', { type: 'button', class: 'btn btn-primary btn-block', onclick: () => openJournalDialog({ onSaved: reload, onDeleted: reload }) }, '시장 일지 기록'),
+        h('a', { class: 'btn btn-block mj-monthly-link', href: '#/monthly' }, '월별 투자수익', h('span', { 'aria-hidden': 'true' }, ' ›')),
       ),
       h('div', { class: 'trades-list-head' }, count, orderBtn),
       h('section', { class: 'card list-card' }, list, status, retryBtn, moreBtn),

@@ -172,6 +172,12 @@ export const api = {
   putJournal: (date, body) => request('PUT', `/api/market-journal/${encodeURIComponent(String(date))}`, { body }),
   deleteJournal: (date) => request('DELETE', `/api/market-journal/${encodeURIComponent(String(date))}`),
   journalSuggest: (assetId) => request('GET', '/api/market-journal/suggest', { query: { asset_id: assetId } }),
+  // 월별 투자수익(0.23.0, 앱 제보 44)
+  listMonthly: (query) => request('GET', '/api/monthly-profit', { query }),
+  getMonthly: (month) => request('GET', `/api/monthly-profit/${encodeURIComponent(String(month))}`),
+  putMonthly: (month, body) => request('PUT', `/api/monthly-profit/${encodeURIComponent(String(month))}`, { body }),
+  deleteMonthly: (month) => request('DELETE', `/api/monthly-profit/${encodeURIComponent(String(month))}`),
+  monthlySuggest: (assetId) => request('GET', '/api/monthly-profit/suggest', { query: { asset_id: assetId } }),
 
   // 통계·보유·태그(계산값은 응답에서만 만든다)
   tradeStats: (query) => request('GET', '/api/trades/stats', { query }),

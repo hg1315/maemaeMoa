@@ -341,7 +341,7 @@ class MarketJournalMigrationTests(JournalCase):
         self.assertTrue(self.login().is_success)
         connection = sqlite3.connect(path)
         try:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertGreaterEqual(connection.execute("PRAGMA user_version").fetchone()[0], 6)
             names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
         finally:
             connection.close()

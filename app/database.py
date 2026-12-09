@@ -220,9 +220,20 @@ CREATE TABLE IF NOT EXISTS market_journal_assets (
     PRIMARY KEY (date, asset_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS market_journal_assets_by_asset ON market_journal_assets (asset_id);
+
+-- 7판(계약 0.23.0, 앱 제보 44): 월별 투자수익. 달마다 한 건(YYYY-MM). 캡처를 지우면 asset_id만 비운다.
+CREATE TABLE IF NOT EXISTS monthly_profit (
+    month TEXT PRIMARY KEY,
+    amount INTEGER NOT NULL,
+    memo TEXT,
+    asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS monthly_profit_by_asset ON monthly_profit (asset_id);
 """
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 DATABASE_NAME = "moa.sqlite3"
 
 

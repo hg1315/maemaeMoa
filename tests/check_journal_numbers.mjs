@@ -151,4 +151,22 @@ const withNew = withHiddenValues({ kospi: { close: 1, change_pct: 1 }, kosdaq: {
 assert.deepEqual(withNew.asset_ids, ['old', 'new']);
 assert.equal(withNew.kospi.individual, 3);
 assert.equal(withNew.kosdaq.individual, null);
+
+// 월별 투자수익(앱 제보 44): 달 글자 고르기, 금액 칸 글자, 해별 묶음.
+const { normalizeMonth, amountText, groupByYear } = await import('../web/view-monthly.js');
+assert.equal(normalizeMonth('2031.3'), '2031-03');
+assert.equal(normalizeMonth('2031년 11월'), '2031-11');
+assert.equal(normalizeMonth('2031-13'), null);
+assert.equal(normalizeMonth(''), null);
+assert.equal(amountText(-1234567), '-1,234,567');
+assert.equal(amountText(0), '0');
+assert.equal(amountText(-0), '0');
+assert.equal(amountText(null), '');
+const years = groupByYear([
+  { month: '2031-02', amount: 500 },
+  { month: '2031-01', amount: -200 },
+  { month: '2030-12', amount: 100 },
+  { month: 'bad' },
+]);
+assert.deepEqual(years.map((g) => [g.year, g.amount, g.count]), [[2031, 300, 2], [2030, 100, 1]]);
 console.log('OK');

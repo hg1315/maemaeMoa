@@ -51,6 +51,7 @@ const SHELL = [
   '/static/view-dividends.js',
   '/static/view-help.js',
   '/static/view-journal.js',
+  '/static/view-monthly.js',
   '/static/view-holdings.js',
   '/static/view-instruments.js',
   '/static/view-review.js',

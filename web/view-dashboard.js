@@ -318,7 +318,7 @@ function journalTile() {
   return tile;
 }
 
-/** 시장 일지(F39)로 가는 줄. 홈의 모든 보기 아래에 있다. 평가 기준 수익은 실현손익과 따로 적는다. */
+/** 시장 일지(F39)·월별 투자수익(앱 제보 44)으로 가는 줄. 홈의 모든 보기 아래에 있다. 평가 기준 수익은 실현손익과 따로 적는다. */
 function journalLink() {
   return h(
     'section',
@@ -332,6 +332,18 @@ function journalLink() {
         { class: 'row-main' },
         h('span', { class: 'row-title' }, '시장 일지'),
         h('span', { class: 'row-sub' }, '코스피·코스닥 지수와 오늘·누적 수익(평가 기준, 직접 입력)'),
+      ),
+      h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
+    ),
+    h(
+      'a',
+      { class: 'row-link has-avatar monthly-link', href: '#/monthly' },
+      h('span', { class: 'row-avatar div-avatar', 'aria-hidden': 'true' }, '월'),
+      h(
+        'span',
+        { class: 'row-main' },
+        h('span', { class: 'row-title' }, '월별 투자수익'),
+        h('span', { class: 'row-sub' }, '달마다의 투자수익과 해별 합계(평가 기준, 직접 입력)'),
       ),
       h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
     ),
