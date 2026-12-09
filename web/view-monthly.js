@@ -1,5 +1,5 @@
 // 월별 투자수익(0.23.0, 앱 제보 44): 달마다 한 건, 증권 앱의 월별 투자수익을 옮겨 적는 참고 기록이다.
-// 목록(#/monthly)은 해별 묶음과 그해 합계, 시트는 달·금액(부호 그대로)·메모·캡처 한 장. 실현손익 합계에 더하지 않는다.
+// 목록(#/monthly)은 해별 묶음(그해 합계는 0.23.7부터 보이지 않음), 시트는 달·금액(부호 그대로)·메모·캡처 한 장. 실현손익 합계에 더하지 않는다.
 // 해 고르기·순서(0.23.5, 앱 제보 50): 해가 둘 이상이면 해 칩으로 한 해씩(기본은 가장 늦은 해) 보이고,
 // 시장 일지와 같은 '최신순 ↓ / 오래된순 ↑' 단추로 달과 해 칩의 차례를 바꾼다. 순서는 주소 order=asc와 이 기기에 기억한다.
 
@@ -603,7 +603,6 @@ export async function renderMonthly(container, route, ctx) {
             ),
           )
         : null;
-    const total = formatPnl(group.amount);
     const headId = uid('mp');
     content.replaceChildren(
       h(
@@ -620,7 +619,6 @@ export async function renderMonthly(container, route, ctx) {
           'div',
           { class: 'mp-year-head' },
           h('h2', { class: 'section-title', id: headId }, `${group.year}년 · ${groupDigits(group.count)}개월`),
-          h('span', { class: `mp-year-total num ${total.cls}`, 'aria-label': `${group.year}년 합계 ${total.text}` }, total.text),
         ),
         h('ul', { class: 'mp-list' }, group.items.map((item) => monthRow(item, edit))),
       ),
