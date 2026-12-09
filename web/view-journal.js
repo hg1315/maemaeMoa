@@ -2,6 +2,7 @@
 // 순서(0.22.5, 앱 제보 41): F22와 같은 '최신순 ↓ / 오래된순 ↑' 한 단추. 주소 order=asc와 이 기기에 기억하고, 더 보기도 같은 순서로 잇는다.
 
 // 월별 보기(0.23.0, 앱 제보 43): '목록 / 월별' 고르기. 월별은 한 번에 한 달(‹ 달 ›)을 받아 그 달의 건수와 월별 투자수익(제보 44)을 머리에 보인다(0.23.2, 제보 45: 손익 합계·마지막 누적 수익 줄은 뺐다).
+// 0.23.8: 목록은 일지가 있는 해가 둘 이상이면 해 칩으로 한 해씩(제보 53, 주소 year=), 건수 글('일지 N건'·달 카드의 'N건')은 뺐다(제보 55).
 
 import { h } from './dom.js';
 import { api } from './api.js';
@@ -22,16 +23,29 @@ const VIEW_TEXT = { list: '목록', month: '월별' };
 const VIEW_KEY = 'moa-journal-view';
 const UNSUPPORTED = '이 서버는 아직 시장 일지를 지원하지 않습니다. 서버를 0.22.0 이상으로 올리면 쓸 수 있습니다.';
 
-/** 시장 일지 주소. 오래된순일 때만 order=asc, 월별일 때만 view=month(와 month)를 싣는다. */
-export function journalHash(order, view = 'list', month = null) {
+/** 시장 일지 주소. 오래된순일 때만 order=asc, 월별일 때만 view=month(와 month), 목록에서 고른 해가 있으면 year를 싣는다. */
+export function journalHash(order, view = 'list', month = null, year = null) {
   const q = new URLSearchParams();
   if (order === 'asc') q.set('order', 'asc');
   if (view === 'month') {
     q.set('view', 'month');
     if (month) q.set('month', month);
+  } else if (year) {
+    q.set('year', String(year));
   }
   const text = q.toString();
   return text ? `#/journal?${text}` : '#/journal';
+}
+
+/** 주소의 해(4자리 숫자)만 받는다. 아니면 null. */
+export function askedJournalYear(value) {
+  return /^\d{4}$/.test(String(value || '')) ? Number(value) : null;
+}
+
+/** 해 칩 차례: 최신순은 늦은 해부터, 오래된순은 이른 해부터. */
+export function orderYears(years, order) {
+  const list = [...new Set((Array.isArray(years) ? years : []).filter((y) => Number.isInteger(y)))].sort((a, b) => a - b);
+  return order === 'asc' ? list : list.reverse();
 }
 
 /** 볼 순서: 주소에 적힌 값, 없으면 이 기기에 기억한 값, 그것도 없으면 최신순. */
@@ -96,10 +110,11 @@ export async function renderJournal(container, route, ctx) {
   if (askedView) rememberView(askedView);
   const today = todayYmd();
   const askedMonth = view === 'month' ? pastMonth(params.get('month'), today) : null;
+  const askedYear = view === 'list' ? askedJournalYear(params.get('year')) : null;
   const nextOrder = order === 'asc' ? 'desc' : 'asc';
   const list = h('ul', { class: 'mj-list' });
   const status = h('p', { class: 'list-status', role: 'status' }, '불러오는 중…');
-  const count = h('p', { class: 'trades-count' });
+  const yearRow = h('div', { class: 'chip-row mj-year-chips', role: 'group', 'aria-label': '해 고르기', hidden: true });
   const orderBtn = h(
     'button',
     {
@@ -109,7 +124,7 @@ export async function renderJournal(container, route, ctx) {
       onclick: () => {
         // 최신순 주소에는 order가 없어 기억한 값으로 열리므로 먼저 기억한다.
         rememberOrder(nextOrder);
-        ctx.replaceRoute(journalHash(nextOrder, view, askedMonth));
+        ctx.replaceRoute(journalHash(nextOrder, view, askedMonth, askedYear));
         ctx.reload();
       },
     },
@@ -163,7 +178,8 @@ export async function renderJournal(container, route, ctx) {
       ),
       viewSwitch,
       view === 'month' ? monthHead : null,
-      h('div', { class: 'trades-list-head' }, count, orderBtn),
+      h('div', { class: 'trades-list-head' }, orderBtn),
+      view === 'list' ? yearRow : null,
       h('section', { class: 'card list-card' }, list, status, retryBtn, moreBtn),
     ),
   );
@@ -177,19 +193,19 @@ export async function renderJournal(container, route, ctx) {
 
   let items = [];
   let total = null;
+  let range = {};
 
   async function page(offset) {
     status.textContent = '불러오는 중…';
     retryBtn.hidden = true;
     moreBtn.disabled = true;
     try {
-      const res = await api.listJournal({ order, limit: PAGE, offset });
+      const res = await api.listJournal({ ...range, order, limit: PAGE, offset });
       const got = Array.isArray(res.items) ? res.items.filter((item) => item && typeof item.date === 'string') : [];
       items = items.concat(got);
       total = typeof res.total === 'number' ? res.total : items.length;
       list.append(...got.map((entry) => journalCard(entry, { onEdit: edit })));
       status.textContent = items.length ? '' : '아직 시장 일지가 없습니다. 위의 시장 일지 기록으로 첫 일지를 적어 보세요.';
-      count.textContent = `일지 ${groupDigits(total)}건`;
       const remaining = Math.max(0, total - items.length);
       moreBtn.hidden = remaining <= 0 || !got.length;
       moreBtn.textContent = `더 보기 (남은 ${groupDigits(remaining)}건)`;
@@ -198,6 +214,39 @@ export async function renderJournal(container, route, ctx) {
     } finally {
       moreBtn.disabled = false;
     }
+  }
+
+  /** 해 칩(0.23.8, 앱 제보 53): 일지가 있는 해가 둘 이상이면 한 해만(기본은 가장 늦은 해) 그해 범위로 읽는다. 해를 못 읽으면 칩 없이 전체. */
+  async function pickListYear() {
+    let years = [];
+    try {
+      years = await journalYears();
+    } catch {
+      return;
+    }
+    if (years.length < 2) return;
+    const year = years.includes(askedYear) ? askedYear : Math.max(...years);
+    range = { from: `${year}-01-01`, to: `${year}-12-31` };
+    yearRow.replaceChildren(
+      ...orderYears(years, order).map((y) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'chip-btn',
+            'data-year': String(y),
+            'aria-pressed': y === year ? 'true' : 'false',
+            onclick: () => {
+              if (y === year) return;
+              ctx.replaceRoute(journalHash(order, 'list', null, y));
+              ctx.reload();
+            },
+          },
+          `${y}년`,
+        ),
+      ),
+    );
+    yearRow.hidden = false;
   }
 
   async function showMonth() {
@@ -220,10 +269,9 @@ export async function renderJournal(container, route, ctx) {
         ctx.replaceRoute(journalHash(order, 'month', target));
         ctx.reload();
       };
-      monthHead.replaceChildren(periodStepper({ unit: 'month', value: month, today, onGo: go }), monthCard(month, sum, record, reload));
-      count.textContent = `일지 ${groupDigits(sum.count)}건`;
+      monthHead.replaceChildren(periodStepper({ unit: 'month', value: month, today, onGo: go }), monthCard(month, record, reload));
       list.append(...got.map((entry) => journalCard(entry, { onEdit: edit })));
-      status.textContent = got.length ? '' : '이 달에는 시장 일지가 없습니다.';
+      status.textContent = sum.count ? '' : '이 달에는 시장 일지가 없습니다.';
     } catch (err) {
       failed(err);
     }
@@ -234,7 +282,25 @@ export async function renderJournal(container, route, ctx) {
     return;
   }
   moreBtn.addEventListener('click', () => page(items.length));
+  await pickListYear();
   await page(0);
+}
+
+/** 일지가 있는 해들(오름차순). 가장 이른·늦은 일지의 해 사이를 해마다 건수 1건만 물어 고른다. */
+async function journalYears() {
+  const [newest, oldest] = await Promise.all([api.listJournal({ order: 'desc', limit: 1 }), api.listJournal({ order: 'asc', limit: 1 })]);
+  const yearOf = (res) => {
+    const first = res && Array.isArray(res.items) ? res.items.find((item) => item && typeof item.date === 'string') : null;
+    return first ? Number(first.date.slice(0, 4)) : null;
+  };
+  const hi = yearOf(newest);
+  const lo = yearOf(oldest);
+  if (!Number.isInteger(hi) || !Number.isInteger(lo)) return [];
+  if (hi === lo) return [hi];
+  const candidates = [];
+  for (let y = lo; y <= hi && candidates.length < 100; y += 1) candidates.push(y);
+  const totals = await Promise.all(candidates.map((y) => api.listJournal({ from: `${y}-01-01`, to: `${y}-12-31`, limit: 1 })));
+  return candidates.filter((y, i) => totals[i] && totals[i].total > 0);
 }
 
 /** 그달 월별 투자수익(제보 44): 기록이면 그 기록, 없으면 null, 옛 서버·실패면 undefined(그 줄을 뺀다). */
@@ -256,8 +322,8 @@ function pnlText(n) {
   return h('span', { class: `num ${pnl.cls}` }, pnl.text);
 }
 
-function monthCard(month, sum, record, reload) {
-  // 0.23.2(앱 제보 45): 손익 합계·마지막 누적 수익 줄은 빼고, 제목(달·건수)과 월별 투자수익 줄만 둔다.
+function monthCard(month, record, reload) {
+  // 0.23.2(앱 제보 45): 손익 합계·마지막 누적 수익 줄은 빼고, 제목과 월별 투자수익 줄만 둔다. 0.23.8(제보 55): 제목은 달만(건수 없음).
   const rows = [];
   if (record !== undefined) {
     const open = () => openMonthlyDialog({ month, record: record || null, onSaved: reload, onDeleted: reload });
@@ -273,7 +339,7 @@ function monthCard(month, sum, record, reload) {
   return h(
     'section',
     { class: 'card mj-month-card', 'aria-label': `${formatMonth(month)} 요약` },
-    h('h2', { class: 'section-title' }, `${formatMonth(month)} · ${groupDigits(sum.count)}건`),
+    h('h2', { class: 'section-title' }, formatMonth(month)),
     rows.length ? h('dl', { class: 'mj-month-sum' }, rows) : null,
   );
 }

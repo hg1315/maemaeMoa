@@ -558,7 +558,6 @@ export async function renderMonthly(container, route, ctx) {
     const year = pickYear(groups, askedYear);
     const group = groups.find((g) => g.year === year);
     const nextOrder = order === 'asc' ? 'desc' : 'asc';
-    const months = groups.reduce((sum, g) => sum + g.count, 0);
     const orderBtn = h(
       'button',
       {
@@ -605,12 +604,8 @@ export async function renderMonthly(container, route, ctx) {
         : null;
     const headId = uid('mp');
     content.replaceChildren(
-      h(
-        'div',
-        { class: 'trades-list-head' },
-        h('p', { class: 'trades-count' }, groups.length > 1 ? `${groupDigits(groups.length)}년 · ${groupDigits(months)}개월` : `${groupDigits(months)}개월`),
-        orderBtn,
-      ),
+      // 0.23.8(앱 제보 54): 'N년 · M개월' 글은 빼고 순서 단추만 오른쪽에 둔다.
+      h('div', { class: 'trades-list-head' }, orderBtn),
       ...(yearChips ? [yearChips] : []),
       h(
         'section',
@@ -618,7 +613,7 @@ export async function renderMonthly(container, route, ctx) {
         h(
           'div',
           { class: 'mp-year-head' },
-          h('h2', { class: 'section-title', id: headId }, `${group.year}년 · ${groupDigits(group.count)}개월`),
+          h('h2', { class: 'section-title', id: headId }, `${group.year}년`),
         ),
         h('ul', { class: 'mp-list' }, group.items.map((item) => monthRow(item, edit))),
       ),

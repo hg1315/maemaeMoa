@@ -129,6 +129,17 @@ assert.equal(journalHash('desc'), '#/journal');
 const { journalView, monthSummary } = await import('../web/view-journal.js');
 assert.equal(journalHash('asc', 'month', '2031-04'), '#/journal?order=asc&view=month&month=2031-04');
 assert.equal(journalHash('desc', 'month'), '#/journal?view=month');
+// 목록 해 칩(앱 제보 53): 목록에서만 year를 싣고, 해 칩 차례는 순서를 따른다.
+const { askedJournalYear, orderYears } = await import('../web/view-journal.js');
+assert.equal(journalHash('desc', 'list', null, 2030), '#/journal?year=2030');
+assert.equal(journalHash('asc', 'list', null, 2030), '#/journal?order=asc&year=2030');
+assert.equal(journalHash('desc', 'month', '2031-04', 2030), '#/journal?view=month&month=2031-04');
+assert.equal(askedJournalYear('2030'), 2030);
+assert.equal(askedJournalYear('30'), null);
+assert.equal(askedJournalYear(null), null);
+assert.deepEqual(orderYears([2029, 2031, 2030, 2031], 'desc'), [2031, 2030, 2029]);
+assert.deepEqual(orderYears([2031, 2029], 'asc'), [2029, 2031]);
+assert.deepEqual(orderYears([], 'desc'), []);
 assert.equal(journalHash('desc', 'list', '2031-04'), '#/journal');
 assert.equal(journalView(null, null), 'list');
 assert.equal(journalView(null, 'month'), 'month');
