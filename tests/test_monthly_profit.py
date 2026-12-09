@@ -198,7 +198,18 @@ class MonthScreenReadTests(unittest.TestCase):
                 self.assertIsNone(self.read(text)["amount"])
 
     def test_malformed_number_on_label_line(self):
-        for text in ["투자수익 -12.345원", "투자수익 -1,234.567원", "투자수익 2026.11 원"]:
+        # 숫자가 있는 라벨 줄은 라벨 뒤가 금액 하나여야 하고, 아니면 다음 줄로 넘어가지 않는다.
+        self.assertEqual(self.read("투자수익 : +1,234원 (0.1%)\n9,999원")["amount"], 1234)
+        for text in [
+            "투자수익 -12.345원",
+            "투자수익 -1,234.567원",
+            "투자수익 2026.11 원",
+            "투자수익 -12.345원\n10,000,000원",
+            "투자수익 1,2345원\n9,999원",
+            "투자수익 1,234, 567원",
+            "투자수익 -12. 345원",
+            "11월 투자수익\n-55원",
+        ]:
             with self.subTest(text=text):
                 self.assertIsNone(self.read(text)["amount"])
 

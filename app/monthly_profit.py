@@ -153,11 +153,10 @@ def read_month_screen(raw: str) -> dict[str, Any]:
 
 
 # 수익 라벨: `투자수익`·`평가손익`·`투자손익`(띄어 써도 된다). `투자수익률`은 라벨이 아니다.
-_PROFIT_LABEL = re.compile(r"(?:투자수익|평가손익|투자손익)(?!률)")
+_PROFIT_LABEL = re.compile(r"(?:투자\s*수익|평가\s*손익|투자\s*손익)(?!\s*률)")
 # 라벨과 금액 사이의 숫자 없는 기준 안내 줄(시간평잔 기준)은 건너뛴다.
 _BASIS_NOTE = re.compile(r"^[^\d]*기준[^\d]*$")
-# 라벨 줄 안의 원 금액. 앞이 숫자·점·쉼표면 깨진 숫자(`-12.345원`, `2026.11 원`)의 꼬리라 읽지 않는다.
-_LINE_WON = re.compile(r"(?<![\d.,])([+\-]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원")
+_LINE_WON = re.compile(r"([+\-]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원")
 
 
 def _won(match: re.Match[str] | None) -> int | None:
@@ -169,14 +168,17 @@ def _won(match: re.Match[str] | None) -> int | None:
 
 
 def _month_amount(lines: list[str]) -> int | None:
-    """수익 라벨 줄의 원 금액, 없으면 바로 다음 줄(기준 안내 줄은 건너뛴다)이 원 금액만 있을 때(뒤 `(±x%)` 허용) 그 금액.
+    """수익 라벨 줄에 숫자가 있으면 라벨 뒤 글이 원 금액 하나(뒤 `(±x%)` 허용)일 때만 그 금액.
+    숫자가 없으면 다음 줄(기준 안내 줄은 건너뛴다)이 원 금액만 있을 때(뒤 `(±x%)` 허용) 그 금액.
     라벨이 없거나 두 줄 모두 금액이 없으면 None이다. 잔고(`총자산`·`평가금액`)를 잘못 채우기보다 비워 둔다."""
-    marker = next((index for index, line in enumerate(lines) if _PROFIT_LABEL.search(line.replace(" ", ""))), None)
+    marker = next((index for index, line in enumerate(lines) if _PROFIT_LABEL.search(line)), None)
     if marker is None:
         return None
-    found = _LINE_WON.search(lines[marker])
-    if found:
-        return _won(found)
+    line = lines[marker]
+    if any(char.isdigit() for char in line):
+        # 숫자가 있는 라벨 줄은 라벨 뒤 글 전체가 잘 짜인 금액 하나여야 한다. 아니면 다음 줄로 넘어가지 않고 비운다.
+        tail = line[_PROFIT_LABEL.search(line).end() :].strip().lstrip(":：").strip()
+        return _won(_LINE_WON.match(tail)) if _AMOUNT_ONLY.match(tail) else None
     following = next((line for line in lines[marker + 1 :] if not _BASIS_NOTE.match(line)), "")
     return _won(_LINE_WON.match(following)) if _AMOUNT_ONLY.match(following) else None
 
