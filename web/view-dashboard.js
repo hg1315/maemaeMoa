@@ -5,7 +5,7 @@
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { getCalendarOverview, getDashboard } from './state.js';
-import { NONE, formatCount, formatWon, groupDigits, isNum } from './format.js';
+import { NONE, formatCount, formatPnl, formatWon, groupDigits, isNum } from './format.js';
 import { addMonths, formatDateWeekday, formatMonth, isValidYmd, parseMonth, todayYmd } from './dates.js';
 import { currentMonth, currentYear, monthRange, pastMonth, pastYear, periodStepper, yearRange } from './period-step.js';
 import { openTradeDialog, pnlNode, tradeRow } from './trades.js';
@@ -318,7 +318,47 @@ function journalTile() {
   return tile;
 }
 
-/** 시장 일지(F39)·월별 투자수익(앱 제보 44)으로 가는 줄. 홈의 모든 보기 아래에 있다. 평가 기준 수익은 실현손익과 따로 적는다. */
+/**
+ * 요약 카드의 월별 투자수익 칸(0.23.2, 앱 제보 46): 시장 일지 칸 바로 옆, 같은 모양. 가장 최근 달과 그 금액(formatPnl 색).
+ * 기록이 없으면 `기록하기 ›`. 어느 쪽이든 누르면 월별 투자수익 목록(#/monthly). 옛 서버거나 읽지 못하면 칸을 숨긴 채 둔다.
+ */
+function monthlyTile() {
+  const title = h('dt', null, '월별 투자수익');
+  const value = h('dd');
+  const tile = h('div', { class: 'sum-row sum-monthly', hidden: true }, title, value);
+  api
+    .listMonthly({ order: 'desc' })
+    .then((res) => {
+      const items = res && Array.isArray(res.items) ? res.items.filter((item) => item && typeof item.month === 'string' && isNum(item.amount)) : [];
+      const total = res && isNum(res.total) ? res.total : items.length;
+      if (!items.length) {
+        value.replaceChildren(h('a', { class: 'sum-link', href: '#/monthly' }, '기록하기', h('span', { 'aria-hidden': 'true' }, ' ›')));
+      } else {
+        const latest = items[0];
+        const pnl = formatPnl(latest.amount);
+        title.textContent = `월별 투자수익 (${groupDigits(total)}건)`;
+        value.replaceChildren(
+          h(
+            'a',
+            { class: 'sum-link sum-journal-link', href: '#/monthly' },
+            h(
+              'span',
+              { class: 'sum-journal-text' },
+              h('span', { class: 'sum-journal-date' }, formatMonth(latest.month)),
+              h('span', { class: `num ${pnl.cls}` }, pnl.text),
+            ),
+            h('span', { 'aria-hidden': 'true' }, ' ›'),
+          ),
+        );
+      }
+      tile.hidden = false;
+    })
+    .catch(() => {});
+  return tile;
+}
+
+/** 시장 일지(F39)로 가는 줄. 홈의 모든 보기 아래에 있다. 평가 기준 수익은 실현손익과 따로 적는다.
+ * 월별 투자수익 줄(0.23.0)은 0.23.2(앱 제보 46)부터 요약 카드의 칸으로 옮겼다. */
 function journalLink() {
   return h(
     'section',
@@ -332,18 +372,6 @@ function journalLink() {
         { class: 'row-main' },
         h('span', { class: 'row-title' }, '시장 일지'),
         h('span', { class: 'row-sub' }, '코스피·코스닥 지수와 오늘·누적 수익(평가 기준, 직접 입력)'),
-      ),
-      h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
-    ),
-    h(
-      'a',
-      { class: 'row-link has-avatar monthly-link', href: '#/monthly' },
-      h('span', { class: 'row-avatar div-avatar', 'aria-hidden': 'true' }, '월'),
-      h(
-        'span',
-        { class: 'row-main' },
-        h('span', { class: 'row-title' }, '월별 투자수익'),
-        h('span', { class: 'row-sub' }, '달마다의 투자수익과 해별 합계(평가 기준, 직접 입력)'),
       ),
       h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
     ),
@@ -566,6 +594,7 @@ function summaryCard(t, listHash, period, scope) {
           )
         : null,
       journalTile(),
+      monthlyTile(),
     ),
     totalReturnTile(t, period, scope),
     h(

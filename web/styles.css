@@ -6884,9 +6884,6 @@ a.chip-remove {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 /* 월별 투자수익(앱 제보 44) */
-.journal-link > .row-link + .row-link {
-  border-top: 1px solid var(--line);
-}
 .mp-content {
   display: grid;
   gap: 12px;
