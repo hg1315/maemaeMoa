@@ -191,4 +191,31 @@ const years = groupByYear([
   { month: 'bad' },
 ]);
 assert.deepEqual(years.map((g) => [g.year, g.amount, g.count]), [[2031, 300, 2], [2030, 100, 1]]);
+
+// 해 고르기·순서(앱 제보 50): 주소 > 기억 > 최신순, 달과 해의 차례, 기본 해는 가장 늦은 해.
+const { monthlyOrder, monthlyHash, orderedYears, pickYear } = await import('../web/view-monthly.js');
+assert.equal(monthlyOrder(null, null), 'desc');
+assert.equal(monthlyOrder(null, 'asc'), 'asc');
+assert.equal(monthlyOrder('desc', 'asc'), 'desc');
+assert.equal(monthlyOrder('up', 'sideways'), 'desc');
+assert.equal(monthlyHash('desc'), '#/monthly');
+assert.equal(monthlyHash('asc'), '#/monthly?order=asc');
+assert.equal(monthlyHash('asc', 2030), '#/monthly?order=asc&year=2030');
+const mixed = [
+  { month: '2030-11', amount: 1 },
+  { month: '2031-02', amount: 2 },
+  { month: '2030-03', amount: 3 },
+  { month: '2031-01', amount: 4 },
+];
+const desc = orderedYears(mixed, 'desc');
+assert.deepEqual(desc.map((g) => [g.year, g.items.map((i) => i.month)]), [[2031, ['2031-02', '2031-01']], [2030, ['2030-11', '2030-03']]]);
+const asc = orderedYears(mixed, 'asc');
+assert.deepEqual(asc.map((g) => [g.year, g.items.map((i) => i.month), g.amount]), [[2030, ['2030-03', '2030-11'], 4], [2031, ['2031-01', '2031-02'], 6]]);
+assert.equal(pickYear(asc, null), 2031);
+assert.equal(pickYear(desc, '2030'), 2030);
+assert.equal(pickYear(desc, '2029'), 2031);
+assert.equal(pickYear(desc, 'abc'), 2031);
+assert.equal(pickYear(orderedYears([{ month: '2030-05', amount: 0 }], 'asc'), null), 2030);
+assert.equal(pickYear([], null), null);
+assert.deepEqual(orderedYears([], 'desc'), []);
 console.log('OK');

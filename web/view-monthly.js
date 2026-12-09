@@ -1,5 +1,7 @@
 // 월별 투자수익(0.23.0, 앱 제보 44): 달마다 한 건, 증권 앱의 월별 투자수익을 옮겨 적는 참고 기록이다.
 // 목록(#/monthly)은 해별 묶음과 그해 합계, 시트는 달·금액(부호 그대로)·메모·캡처 한 장. 실현손익 합계에 더하지 않는다.
+// 해 고르기·순서(0.23.5, 앱 제보 50): 해가 둘 이상이면 해 칩으로 한 해씩(기본은 가장 늦은 해) 보이고,
+// 시장 일지와 같은 '최신순 ↓ / 오래된순 ↑' 단추로 달과 해 칩의 차례를 바꾼다. 순서는 주소 order=asc와 이 기기에 기억한다.
 
 import { h, uid } from './dom.js';
 import { api, uploadFile } from './api.js';
@@ -13,6 +15,9 @@ import { parseSignedWon } from './journal.js';
 const UPLOAD_META = { kind: 'memo', tags: ['월별 투자수익'], title: '월별 투자수익 캡처' };
 const ANALYSIS_WAIT_MS = 40000;
 const UNSUPPORTED = '이 서버는 아직 월별 투자수익을 지원하지 않습니다. 서버를 0.23.0 이상으로 올리면 쓸 수 있습니다.';
+const ORDERS = ['desc', 'asc'];
+const ORDER_TEXT = { desc: '최신순', asc: '오래된순' };
+const ORDER_KEY = 'moa-monthly-order';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 달 글자 → 'YYYY-MM'. 2026-12·2026.12·2026/12·2026년 12월을 받는다. 못 읽으면 null. */
@@ -45,6 +50,55 @@ export function groupByYear(items) {
     group.items.push(item);
   }
   return groups;
+}
+
+/** 볼 순서: 주소에 적힌 값, 없으면 이 기기에 기억한 값, 그것도 없으면 최신순. */
+export function monthlyOrder(asked, stored) {
+  if (ORDERS.includes(asked)) return asked;
+  return ORDERS.includes(stored) ? stored : 'desc';
+}
+
+/** 월별 투자수익 주소. 오래된순일 때만 order=asc, 고른 해가 있으면 year를 싣는다. */
+export function monthlyHash(order, year = null) {
+  const q = new URLSearchParams();
+  if (order === 'asc') q.set('order', 'asc');
+  if (year) q.set('year', String(year));
+  const text = q.toString();
+  return text ? `#/monthly?${text}` : '#/monthly';
+}
+
+/** 목록 항목 → 순서(desc|asc)대로 늘어선 해별 묶음. 해 안의 달과 해의 차례가 모두 그 순서를 따른다. */
+export function orderedYears(items, order) {
+  const list = (Array.isArray(items) ? items : []).filter((item) => item && typeof item.month === 'string');
+  list.sort((a, b) => (a.month < b.month ? -1 : a.month > b.month ? 1 : 0));
+  if (order !== 'asc') list.reverse();
+  return groupByYear(list);
+}
+
+/** 보일 해: 주소의 해가 있으면 그해, 없거나 기록이 없는 해면 가장 늦은 해. 묶음이 없으면 null. */
+export function pickYear(groups, asked) {
+  if (!Array.isArray(groups) || !groups.length) return null;
+  const years = groups.map((group) => group.year);
+  const want = Number(asked);
+  if (/^\d{4}$/.test(String(asked || '')) && years.includes(want)) return want;
+  return Math.max(...years);
+}
+
+function rememberedOrder() {
+  try {
+    return localStorage.getItem(ORDER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function rememberOrder(value) {
+  if (!ORDERS.includes(value)) return;
+  try {
+    localStorage.setItem(ORDER_KEY, value);
+  } catch {
+    // 저장소를 못 써도 주소의 값으로 그대로 동작한다.
+  }
 }
 
 async function waitAnalysis(id, isOpen) {
@@ -449,6 +503,11 @@ function monthRow(item, onEdit) {
 }
 
 export async function renderMonthly(container, route, ctx) {
+  const params = route && route.params ? route.params : new URLSearchParams();
+  const asked = ORDERS.includes(params.get('order')) ? params.get('order') : null;
+  let order = monthlyOrder(asked, rememberedOrder());
+  if (asked) rememberOrder(asked);
+  let askedYear = params.get('year');
   const reload = () => ctx.reload();
   const edit = (record) => openMonthlyDialog({ record, onSaved: reload, onDeleted: reload });
   const content = h('div', { class: 'mp-content' }, h('p', { class: 'list-status', role: 'status' }, '불러오는 중…'));
@@ -485,18 +544,76 @@ export async function renderMonthly(container, route, ctx) {
     );
     return;
   }
-  const groups = groupByYear(res && res.items);
-  if (!groups.length) {
+  const items = res && Array.isArray(res.items) ? res.items : [];
+  if (!groupByYear(items).length) {
     content.replaceChildren(
       h('section', { class: 'card list-card' }, h('p', { class: 'list-status', role: 'status' }, '아직 기록이 없습니다. 위의 월별 투자수익 기록으로 첫 달을 적어 보세요.')),
     );
     return;
   }
-  content.replaceChildren(
-    ...groups.map((group) => {
-      const total = formatPnl(group.amount);
-      const headId = uid('mp');
-      return h(
+
+  // 순서·해를 바꿔도 다시 받지 않고 받은 목록으로 다시 그린다. 주소만 맞춰 둔다.
+  const paint = () => {
+    const groups = orderedYears(items, order);
+    const year = pickYear(groups, askedYear);
+    const group = groups.find((g) => g.year === year);
+    const nextOrder = order === 'asc' ? 'desc' : 'asc';
+    const months = groups.reduce((sum, g) => sum + g.count, 0);
+    const orderBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-small order-toggle',
+        'aria-label': `순서: ${ORDER_TEXT[order]}. 누르면 ${ORDER_TEXT[nextOrder]}으로 바꿉니다.`,
+        onclick: () => {
+          // 최신순 주소에는 order가 없어 기억한 값으로 열리므로 먼저 기억한다.
+          rememberOrder(nextOrder);
+          order = nextOrder;
+          if (ctx.replaceRoute) ctx.replaceRoute(monthlyHash(order, askedYear ? year : null));
+          paint();
+          content.querySelector('.order-toggle')?.focus();
+        },
+      },
+      ORDER_TEXT[order],
+      h('span', { 'aria-hidden': 'true' }, order === 'asc' ? ' ↑' : ' ↓'),
+    );
+    const yearChips =
+      groups.length > 1
+        ? h(
+            'div',
+            { class: 'chip-row mp-year-chips', role: 'group', 'aria-label': '해 고르기' },
+            groups.map((g) =>
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'chip-btn',
+                  'data-year': String(g.year),
+                  'aria-pressed': g.year === year ? 'true' : 'false',
+                  onclick: () => {
+                    if (g.year === year) return;
+                    askedYear = String(g.year);
+                    if (ctx.replaceRoute) ctx.replaceRoute(monthlyHash(order, g.year));
+                    paint();
+                    content.querySelector(`.mp-year-chips [data-year="${g.year}"]`)?.focus();
+                  },
+                },
+                `${g.year}년`,
+              ),
+            ),
+          )
+        : null;
+    const total = formatPnl(group.amount);
+    const headId = uid('mp');
+    content.replaceChildren(
+      h(
+        'div',
+        { class: 'trades-list-head' },
+        h('p', { class: 'trades-count' }, groups.length > 1 ? `${groupDigits(groups.length)}년 · ${groupDigits(months)}개월` : `${groupDigits(months)}개월`),
+        orderBtn,
+      ),
+      yearChips,
+      h(
         'section',
         { class: 'card list-card mp-year', 'aria-labelledby': headId, 'data-year': String(group.year) },
         h(
@@ -506,7 +623,8 @@ export async function renderMonthly(container, route, ctx) {
           h('span', { class: `mp-year-total num ${total.cls}`, 'aria-label': `${group.year}년 합계 ${total.text}` }, total.text),
         ),
         h('ul', { class: 'mp-list' }, group.items.map((item) => monthRow(item, edit))),
-      );
-    }),
-  );
+      ),
+    );
+  };
+  paint();
 }
