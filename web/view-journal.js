@@ -1,7 +1,7 @@
 // 시장 일지 목록(#/journal, 계약 F39): 홈에서 들어오는 하위 화면이다.
 // 순서(0.22.5, 앱 제보 41): F22와 같은 '최신순 ↓ / 오래된순 ↑' 한 단추. 주소 order=asc와 이 기기에 기억하고, 더 보기도 같은 순서로 잇는다.
 
-// 월별 보기(0.23.0, 앱 제보 43): '목록 / 월별' 고르기. 월별은 한 번에 한 달(‹ 달 ›)을 받아 그 달의 손익 합계·마지막 누적 수익·월별 투자수익(제보 44)을 머리에 보인다.
+// 월별 보기(0.23.0, 앱 제보 43): '목록 / 월별' 고르기. 월별은 한 번에 한 달(‹ 달 ›)을 받아 그 달의 건수와 월별 투자수익(제보 44)을 머리에 보인다(0.23.2, 제보 45: 손익 합계·마지막 누적 수익 줄은 뺐다).
 
 import { h } from './dom.js';
 import { api } from './api.js';
@@ -257,7 +257,8 @@ function pnlText(n) {
 }
 
 function monthCard(month, sum, record, reload) {
-  const rows = [summaryRow('오늘의 손익 합계', pnlText(sum.todaySum)), summaryRow('마지막 누적 수익', pnlText(sum.lastTotal))];
+  // 0.23.2(앱 제보 45): 손익 합계·마지막 누적 수익 줄은 빼고, 제목(달·건수)과 월별 투자수익 줄만 둔다.
+  const rows = [];
   if (record !== undefined) {
     const open = () => openMonthlyDialog({ month, record: record || null, onSaved: reload, onDeleted: reload });
     const button = record
@@ -273,6 +274,6 @@ function monthCard(month, sum, record, reload) {
     'section',
     { class: 'card mj-month-card', 'aria-label': `${formatMonth(month)} 요약` },
     h('h2', { class: 'section-title' }, `${formatMonth(month)} · ${groupDigits(sum.count)}건`),
-    h('dl', { class: 'mj-month-sum' }, rows),
+    rows.length ? h('dl', { class: 'mj-month-sum' }, rows) : null,
   );
 }
