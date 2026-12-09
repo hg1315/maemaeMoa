@@ -153,17 +153,22 @@ class MarksImageTests(unittest.TestCase):
         colors = {
             "circle": (240, 40, 40),
             "pink_edge": (240, 150, 150),
+            "white": (250, 250, 250),
+            "red_text": (237, 81, 82),
+            "pink_pen": (230, 110, 110),
             "blue_text": (60, 100, 210),
             "black_text": (20, 20, 20),
             "yellow": (255, 240, 0),
-            "white": (250, 250, 250),
         }
         image = Image.new("RGB", (len(colors) * 9, 9), (250, 250, 250))
         for index, color in enumerate(colors.values()):
             image.paste(color, (index * 9, 0, index * 9 + 9, 9))
+        # 펜 자국 바로 옆(두 화소 안)의 번진 분홍(x=9, 10)은 펜으로 지운다.
         result = marks_image(image)
         got = {name: result.getpixel((index * 9 + 4, 4)) for index, name in enumerate(colors)}
-        self.assertEqual((got["circle"], got["pink_edge"], got["white"]), (255, 255, 250))
+        self.assertEqual((got["circle"], result.getpixel((10, 4)), got["white"]), (255, 255, 250))
+        # 0.23.2(앱 제보 47): 펜에서 떨어진 붉은 앱 글자·분홍은 지우지 않고 검게 한다.
+        self.assertEqual((got["red_text"], got["pink_pen"], got["pink_edge"]), (0, 0, 0))
         self.assertEqual((got["blue_text"], got["black_text"]), (0, 20))
         self.assertGreater(got["yellow"], 200, "노란 형광 밑줄은 글자를 덮지 않는다")
 

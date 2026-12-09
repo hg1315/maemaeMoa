@@ -259,7 +259,10 @@ _DASHES = str.maketrans({"−": "-", "–": "-", "—": "-", "－": "-", "＋": 
 _NUMBER = re.compile(r"([+\-▲▼]?)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(%?)")
 _INVESTOR = re.compile(r"(개인|외국인|기관)\s*[:：]?\s*([+\-▲▼]?)\s*(\d{1,3}(?:,\d{3})+|\d+)")
 _INVESTOR_KEY = {"개인": "individual", "외국인": "foreign", "기관": "institution"}
-_AMOUNT = re.compile(r"([+\-]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원")
+# 0.23.2: 앞에 숫자·점·콤마가 붙은 금액(`+15.477,365원`의 477,365)은 금액이 아니다.
+_AMOUNT = re.compile(r"(?<![\d.,])([+\-]?)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원")
+# 라벨과 금액 사이에 끼는 인식 잡티 줄(숫자 없는 1~3글자: `o`, `@`, `oO`).
+_NOISE_LINE = re.compile(r"^\D{1,3}$")
 # 원 금액만 있는 줄. 뒤에 붙은 수익률 괄호(`+1,234원 (0.5%)`)는 허용한다. 글이 앞에 붙은 줄(`총 입금액 : 5,555원`)은 아니다.
 _AMOUNT_ONLY = re.compile(r"^[+\-]?\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원(\s*\(\s*[+\-]?\s*\d+(?:\.\d+)?\s*%\s*\))?$")
 _MONTH_DAY = re.compile(r"(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일")
@@ -288,11 +291,18 @@ def _amount(text: str) -> int | None:
     return value if abs(value) < _PROFIT_LIMIT else None
 
 
-def _line_amount(line: str, following: str) -> int | None:
-    """줄의 원 금액. 없으면 다음 줄이 원 금액만 있는 줄일 때 그 금액(큰 잔고·입금액 줄을 잘못 읽지 않게)."""
+def _line_amount(line: str, following: str, signed: bool = False, after: str = "") -> int | None:
+    """줄의 원 금액. 없으면 다음 줄이 원 금액만 있는 줄일 때 그 금액(큰 잔고·입금액 줄을 잘못 읽지 않게).
+    0.23.2(앱 제보 47): `signed`면 다음 줄 금액은 +/− 부호가 있을 때(또는 0)만 받는다. 앱의 오늘 손익은 늘
+    부호를 붙이고, 펜 표시에 손익 글자가 가려지면 바로 아래의 부호 없는 큰 잔고가 다음 줄이 되기 때문이다.
+    `signed`일 때 다음 줄이 숫자 없는 1~3글자 잡티(펜 동그라미 조각)면 그다음 줄(`after`)을 다음 줄로 본다."""
+    if signed and _NOISE_LINE.match(following.strip()):
+        following = after
     value = _amount(line)
     if value is None and _AMOUNT_ONLY.match(following):
         value = _amount(following)
+        if signed and value and following.lstrip()[:1] not in ("+", "-"):
+            value = None
     return value
 
 
@@ -349,7 +359,8 @@ def read_screens(texts: list[str], today: date | None = None) -> dict[str, Any]:
     for market in MARKETS:
         change, pct = result[market]["change"], result[market]["change_pct"]
         if change is not None and pct:
-            result[market]["change"] = abs(change) if pct > 0 else -abs(change)
+            # 등락률이 0이 아닌데 전일 대비가 0이면 잘못 읽은 값이다(-0.0을 내지 않는다).
+            result[market]["change"] = (abs(change) if pct > 0 else -abs(change)) if change else None
         close = result[market]["close"]
         if change is not None and close is not None and not _plausible_change(market, abs(change), close):
             result[market]["change"] = None
@@ -399,7 +410,8 @@ def _read_one(raw: str, today: date) -> tuple[dict[str, Any], int | None]:
                     found["total_profit"] = _line_amount(line, following)
             elif "투자수익" in line.replace(" ", ""):
                 if found["today_profit"] is None:
-                    found["today_profit"] = _line_amount(line, following)
+                    after = lines[index + 2] if index + 2 < len(lines) else ""
+                    found["today_profit"] = _line_amount(line, following, signed=True, after=after)
             elif fallback_today is None:
                 # `오늘의 수익 -1,234원 (0.12%)`: 오늘의 투자수익을 못 읽었을 때만 쓴다.
                 fallback_today = _line_amount(line, following)

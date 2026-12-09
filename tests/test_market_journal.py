@@ -422,6 +422,37 @@ class MarketJournalCaptureReadTests(unittest.TestCase):
         body = self.read(["KOSPI 1,234.56 11.11 +1.01%\n+1,212 -343 +56 2\n"])
         self.assertEqual((body["kospi"]["close"], body["kospi"]["change"]), (1234.56, 11.11), "순매수 -로 내림이 되지 않는다")
 
+    def test_today_profit_next_line_needs_sign(self):
+        # 0.23.2(앱 제보 47): 펜 표시에 손익 글자가 가려지면 다음 줄은 부호 없는 큰 잔고다.
+        covered = "오늘의 투자수익은 ®\n123,456,789원\n오늘의 수익 +2,345원 (1.23%)\n"
+        self.assertEqual(self.read([covered])["today_profit"], 2345, "잔고 대신 보조 줄을 쓴다")
+        self.assertEqual(self.read(["오늘의 투자수익은\n+2,345원\n123,456,789원"])["today_profit"], 2345)
+        self.assertEqual(self.read(["오늘의 투자수익은\n0원\n"])["today_profit"], 0)
+        self.assertEqual(self.read(["오늘의 투자수익은 +2,345원\n"])["today_profit"], 2345)
+        self.assertEqual(self.read(["누적 수익\n76,543원\n"])["total_profit"], 76543, "누적 수익은 부호 없이도 받는다")
+        merged = self.read([covered.replace("오늘의 수익 +2,345원 (1.23%)\n", ""), "오늘의 투자수익은\n+3,456원\n"])
+        self.assertEqual(merged["today_profit"], 3456, "앞선 읽기의 잔고가 다른 읽기의 손익을 막지 않는다")
+
+    def test_today_profit_skips_noise_line(self):
+        self.assertEqual(self.read(["오늘의 투자수익은 ©\no\n+2,345원\n"])["today_profit"], 2345)
+        self.assertEqual(self.read(["오늘의 투자수익은 ©\n@\n-2,345원\n"])["today_profit"], -2345)
+        self.assertIsNone(self.read(["오늘의 투자수익은 ©\no\n123,456,789원\n"])["today_profit"], "잡티 뒤 부호 없는 잔고")
+        self.assertIsNone(self.read(["오늘의 투자수익은 ©\no\nx\n+2,345원\n"])["today_profit"], "잡티는 한 줄만 건너뛴다")
+
+    def test_broken_amount_is_not_cut(self):
+        body = self.read(["오늘의 수익 +12.345,678원 (1.23%)\n", "오늘의 수익 +12,345,678원 (1.23%)\n"])
+        self.assertEqual(body["today_profit"], 12345678, "앞이 깨진 금액의 뒷부분을 읽지 않는다")
+        self.assertIsNone(self.read(["누적 수익 : 1.234,567원\n"])["total_profit"])
+
+    def test_up_day_red_text_reads(self):
+        body = self.read(["KOSPI 2,345.67 ▲12.34 +0.53%\nKOSDAQ 765.43 ▲5.67 +0.75%\n"])
+        self.assertEqual((body["kospi"]["close"], body["kospi"]["change"], body["kospi"]["change_pct"]), (2345.67, 12.34, 0.53))
+        self.assertEqual((body["kosdaq"]["close"], body["kosdaq"]["change"], body["kosdaq"]["change_pct"]), (765.43, 5.67, 0.75))
+
+    def test_zero_change_with_percent_is_dropped(self):
+        body = self.read(["KOSDAQ 765.43 0.00 -2.22%"])
+        self.assertEqual((body["kosdaq"]["change"], body["kosdaq"]["change_pct"]), (None, -2.22))
+
 
 class MarketJournalMigrationTests(JournalCase):
     def test_version_5_database_gets_journal_tables(self):

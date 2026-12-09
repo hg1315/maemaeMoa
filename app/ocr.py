@@ -130,27 +130,37 @@ def prepare_image(path: Path) -> Image.Image:
     return work
 
 
-# 0.23.1(캡처 표시 지우기): 붉은 손글씨 동그라미·밑줄을 흰색으로 지우고, 파란·붉은 앱 글자는 검게 한다.
-# 붉은 기운(R − max(G, B))이 이 값 이상이면 표시로 보고 지운다. 앱의 붉은 글자도 함께 지워지지만
-# 그 값은 다른 읽기(첫 번째 읽기 등)에 남는다. 지운 둘레의 번진 화소도 지우도록 한 화소 넓힌다.
+# 0.23.1(캡처 표시 지우기): 붉은 손글씨 동그라미·밑줄을 흰색으로 지우고, 파란 앱 글자는 검게 한다.
+# 0.23.2(앱 제보 47): 오른 날의 앱 글자도 붉어서(대략 (237, 81, 82)) 붉은 기운만 보고 지우면 글자까지 사라졌다.
+# 펜 자국은 G·B가 훨씬 낮은 진한 빨강(대략 (240, 40, 40)~(250, 56, 56))이라, 그 "펜 심" 화소와 둘레
+# 두 화소 안의 붉은 화소만 지우고, 나머지 붉은 화소(앱 글자, 분홍 펜)는 파란 글자처럼 검게 한다.
 _MARK_RED = 40
+_PEN_RED = 120
+_PEN_MAX_GB = 72
+_PEN_REACH = 5
 _INK_BLUE = 60
 
 
 def marks_image(rgb: Image.Image) -> Image.Image:
-    """RGB 이미지 → 붉은 표시를 지우고 파란 글자를 검게 한 회색조(어두운 화면이면 뒤집는다)."""
+    """RGB 이미지 → 붉은 펜 자국을 지우고 붉은·파란 글자를 검게 한 회색조(어두운 화면이면 뒤집는다)."""
     red, green, blue = rgb.split()
     gray = rgb.convert("L")
     if ImageStat.Stat(gray).mean[0] < _DARK_MEAN:
         gray = ImageOps.invert(gray)
     reddish = ImageChops.darker(ImageChops.subtract(red, green), ImageChops.subtract(red, blue))
-    mark = reddish.point(lambda value: 255 if value >= _MARK_RED else 0).filter(ImageFilter.MaxFilter(3))
-    ink = ImageChops.subtract(blue, red).point(lambda value: 255 if value >= _INK_BLUE else 0)
-    for band in (red, green, blue, reddish):
+    red_mask = reddish.point(lambda value: 255 if value >= _MARK_RED else 0)
+    green_blue = ImageChops.lighter(green, blue)
+    core = ImageChops.darker(
+        reddish.point(lambda value: 255 if value >= _PEN_RED else 0),
+        green_blue.point(lambda value: 255 if value < _PEN_MAX_GB else 0),
+    )
+    pen = ImageChops.darker(core.filter(ImageFilter.MaxFilter(_PEN_REACH)), red_mask)
+    blue_mask = ImageChops.subtract(blue, red).point(lambda value: 255 if value >= _INK_BLUE else 0)
+    ink = ImageChops.lighter(blue_mask, red_mask)
+    for band in (red, green, blue, reddish, red_mask, green_blue, core, blue_mask):
         band.close()
     work = Image.composite(Image.new("L", gray.size, 0), gray, ink)
-    return Image.composite(Image.new("L", gray.size, 255), work, mark)
-
+    return Image.composite(Image.new("L", gray.size, 255), work, pen)
 
 def prepare_marks_image(path: Path) -> Image.Image:
     """prepare_image와 같은 크기·방향의 표시 지운 회색조. 색이 필요해 RGB로 디코딩하지만 먼저 줄인다."""
