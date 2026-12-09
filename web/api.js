@@ -168,6 +168,7 @@ export const api = {
   patchDividend: (id, patch) => request('PATCH', `/api/dividends/${encodeURIComponent(String(id))}`, { body: patch }),
   deleteDividend: (id) => request('DELETE', `/api/dividends/${encodeURIComponent(String(id))}`),
   listJournal: (query) => request('GET', '/api/market-journal', { query }),
+  journalYears: () => request('GET', '/api/market-journal/years'),
   getJournal: (date) => request('GET', `/api/market-journal/${encodeURIComponent(String(date))}`),
   putJournal: (date, body) => request('PUT', `/api/market-journal/${encodeURIComponent(String(date))}`, { body }),
   deleteJournal: (date) => request('DELETE', `/api/market-journal/${encodeURIComponent(String(date))}`),

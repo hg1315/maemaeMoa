@@ -145,6 +145,15 @@ class MarketJournalApiTests(JournalCase):
         self.assertEqual(([item["date"] for item in page["items"]], page["total"]), (["2026-02-11"], 4))
         self.assertEqual(self.client.get("/api/market-journal", params={"order": "up"}).status_code, 422)
 
+    def test_years_lists_every_year_once(self):
+        self.assertEqual(self.get_json("/api/market-journal/years"), {"years": []})
+        for day in ("2026-01-05", "2024-07-01", "2026-03-01", "2926-02-03", "0026-02-03"):
+            self.put_ok(day, {"memo": "합성"})
+        # 잘못 적은 해(2926·0026)도 칩으로 보여야 찾아 고칠 수 있다. 빈 해(2025)는 없다.
+        self.assertEqual(self.get_json("/api/market-journal/years"), {"years": ["0026", "2024", "2026", "2926"]})
+        typo = self.get_json("/api/market-journal", **{"from": "0026-01-01", "to": "0026-12-31"})
+        self.assertEqual([item["date"] for item in typo["items"]], ["0026-02-03"])
+
     def test_assets_link_and_follow_deletes(self):
         first = self.upload_one()
         second = self.upload_one()

@@ -254,6 +254,12 @@ def list_entries(connection: sqlite3.Connection, params: Mapping[str, str]) -> d
     return {"items": [_json(row, assets[row["date"]]) for row in rows], "total": total}
 
 
+def list_years(connection: sqlite3.Connection) -> dict[str, Any]:
+    """일지가 있는 해(0.23.8, 앱 제보 53). 잘못 적은 해(0026·2926 등)도 고칠 수 있게 그대로 넣는다. 오름차순 'YYYY'."""
+    rows = connection.execute("SELECT DISTINCT substr(date, 1, 4) AS year FROM market_journal ORDER BY year").fetchall()
+    return {"years": [row["year"] for row in rows if isinstance(row["year"], str) and row["year"].isdigit() and len(row["year"]) == 4]}
+
+
 # ── 캡처에서 읽기(가능한 만큼) ──────────────────────────────────────
 
 _DASHES = str.maketrans({"−": "-", "–": "-", "—": "-", "－": "-", "＋": "+", "△": "▲", "▽": "▼", "，": ","})
@@ -551,6 +557,11 @@ def register(app: FastAPI, runtime: Runtime) -> None:
             return JSONResponse(list_entries(connection, request.query_params))
 
     # /api/market-journal/{date}보다 먼저 둔다.
+    @app.get("/api/market-journal/years")
+    def get_years() -> JSONResponse:
+        with runtime.database.read() as connection:
+            return JSONResponse(list_years(connection))
+
     @app.get("/api/market-journal/suggest")
     def get_suggestion(request: Request) -> JSONResponse:
         asset_id = _given(request.query_params, "asset_id")

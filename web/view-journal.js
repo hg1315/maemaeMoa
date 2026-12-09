@@ -31,7 +31,7 @@ export function journalHash(order, view = 'list', month = null, year = null) {
     q.set('view', 'month');
     if (month) q.set('month', month);
   } else if (year) {
-    q.set('year', String(year));
+    q.set('year', yearText(year));
   }
   const text = q.toString();
   return text ? `#/journal?${text}` : '#/journal';
@@ -226,7 +226,7 @@ export async function renderJournal(container, route, ctx) {
     }
     if (years.length < 2) return;
     const year = years.includes(askedYear) ? askedYear : Math.max(...years);
-    range = { from: `${year}-01-01`, to: `${year}-12-31` };
+    range = { from: `${yearText(year)}-01-01`, to: `${yearText(year)}-12-31` };
     yearRow.replaceChildren(
       ...orderYears(years, order).map((y) =>
         h(
@@ -242,7 +242,7 @@ export async function renderJournal(container, route, ctx) {
               ctx.reload();
             },
           },
-          `${y}년`,
+          `${yearText(y)}년`,
         ),
       ),
     );
@@ -286,21 +286,21 @@ export async function renderJournal(container, route, ctx) {
   await page(0);
 }
 
-/** 일지가 있는 해들(오름차순). 가장 이른·늦은 일지의 해 사이를 해마다 건수 1건만 물어 고른다. */
+/** 일지가 있는 해들(서버 GET /api/market-journal/years 한 번). 잘못 적은 해도 칩으로 보여 고칠 수 있게 한다. */
 async function journalYears() {
-  const [newest, oldest] = await Promise.all([api.listJournal({ order: 'desc', limit: 1 }), api.listJournal({ order: 'asc', limit: 1 })]);
-  const yearOf = (res) => {
-    const first = res && Array.isArray(res.items) ? res.items.find((item) => item && typeof item.date === 'string') : null;
-    return first ? Number(first.date.slice(0, 4)) : null;
-  };
-  const hi = yearOf(newest);
-  const lo = yearOf(oldest);
-  if (!Number.isInteger(hi) || !Number.isInteger(lo)) return [];
-  if (hi === lo) return [hi];
-  const candidates = [];
-  for (let y = lo; y <= hi && candidates.length < 100; y += 1) candidates.push(y);
-  const totals = await Promise.all(candidates.map((y) => api.listJournal({ from: `${y}-01-01`, to: `${y}-12-31`, limit: 1 })));
-  return candidates.filter((y, i) => totals[i] && totals[i].total > 0);
+  const res = await api.journalYears();
+  return yearsOf(res);
+}
+
+/** 해 응답 → 숫자 해 목록. 'YYYY'(네 자리 숫자)만 받는다. */
+export function yearsOf(res) {
+  const raw = res && Array.isArray(res.years) ? res.years : [];
+  return raw.filter((y) => typeof y === 'string' && /^\d{4}$/.test(y)).map(Number);
+}
+
+/** 해 → 'YYYY'(0026처럼 앞의 0을 채운다). */
+export function yearText(y) {
+  return String(y).padStart(4, '0');
 }
 
 /** 그달 월별 투자수익(제보 44): 기록이면 그 기록, 없으면 null, 옛 서버·실패면 undefined(그 줄을 뺀다). */
