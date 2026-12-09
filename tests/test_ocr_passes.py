@@ -182,6 +182,21 @@ class MarksImageTests(unittest.TestCase):
         result = marks_image(image)
         self.assertEqual((result.getpixel((6, 4)), result.getpixel((1, 4))), (235, 255))
 
+    def test_dark_screen_red_text_edges_are_not_pen(self):
+        # 어두운 화면의 붉은 앱 글자: 가운데 (237, 81, 82), 번진 가장자리 (190, 70, 70)·(225, 76, 77).
+        from PIL import Image
+
+        from app.ocr import marks_image
+
+        image = Image.new("RGB", (24, 12), (20, 20, 20))
+        image.paste((190, 70, 70), (6, 2, 18, 10))
+        image.paste((225, 76, 77), (7, 3, 17, 9))
+        image.paste((237, 81, 82), (8, 4, 16, 8))
+        result = marks_image(image)
+        glyph = [result.getpixel((x, y)) for x in range(6, 18) for y in range(2, 10)]
+        self.assertEqual(set(glyph), {0}, "글자는 지우지 않고 모두 검게 한다")
+        self.assertEqual(result.getpixel((1, 1)), 235)
+
 
 if __name__ == "__main__":
     unittest.main()
