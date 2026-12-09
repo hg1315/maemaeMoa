@@ -612,7 +612,7 @@ export async function renderMonthly(container, route, ctx) {
         h('p', { class: 'trades-count' }, groups.length > 1 ? `${groupDigits(groups.length)}년 · ${groupDigits(months)}개월` : `${groupDigits(months)}개월`),
         orderBtn,
       ),
-      yearChips,
+      ...(yearChips ? [yearChips] : []),
       h(
         'section',
         { class: 'card list-card mp-year', 'aria-labelledby': headId, 'data-year': String(group.year) },
