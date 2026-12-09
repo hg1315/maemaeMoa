@@ -1,14 +1,20 @@
 // 배당금·이자(계약 F24·F34): 줄 표시, 목록(더 보기), 입력·수정 시트.
-// - 배당금과 이자는 거래가 아니다. 실현손익·매수·매도 합계에 섞지 않고, 손익이 아니므로 빨강·파랑을 쓰지 않는다.
+// - 배당금과 이자는 거래가 아니다. 실현손익·매수·매도 합계에 섞지 않는다.
+// - 0.23.4(앱 제보 49): 받은 돈(수익)이므로 금액은 손익과 같은 색(+ 빨강, - 파랑, 0 기본)으로 보인다(incomeNode).
 // - 저장하는 값은 사용자가 적은 값뿐이다. 주당 배당금·수익률은 계산하지도 보이지도 않는다.
 
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
 import { confirmDialog, focusSheetStart, instrumentPickerButton, openModal, toast } from './components.js';
-import { foldName, formatShares, formatWon, groupDigits, isNum, normalizeName } from './format.js';
+import { foldName, formatShares, formatWon, groupDigits, isNum, normalizeName, signClass } from './format.js';
 import { formatDateLong, formatDateWeekday, formatMonth, isValidYmd, todayYmd } from './dates.js';
 import { numberInput, parseDigits } from './trades.js';
+
+/** 배당금·이자 금액(0.23.4, 앱 제보 49): 글자는 formatWon 그대로, 색은 손익과 같다(+ 빨강, - 파랑). */
+export function incomeNode(n) {
+  return h('span', { class: `income ${signClass(n)}` }, formatWon(n));
+}
 
 const MAX_ABS = 1e13;
 const MAX_LIMIT = 500;
@@ -134,7 +140,7 @@ export function dividendRow(item, { onEdit, showDate = true, showInstrument = tr
   const end = h(
     'span',
     { class: 'trade-end' },
-    h('span', { class: 'trade-amount num' }, formatWon(isNum(item.amount) ? item.amount : null)),
+    h('span', { class: 'trade-amount num' }, incomeNode(isNum(item.amount) ? item.amount : null)),
     h('span', { class: 'trade-amount-sub' }, interest ? '받은 이자' : '받은 배당금'),
   );
   const avatar = h('span', { class: `trade-avatar div-avatar${interest ? ' int-avatar' : ''}`, 'aria-hidden': 'true' }, interest ? '이자' : '배당');

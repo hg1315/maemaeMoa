@@ -9,7 +9,7 @@ import { formatDateWeekday, periodRange, todayYmd } from './dates.js';
 import { NONE, foldName, formatCompact, formatCount, formatPercent, formatPnl, formatShares, formatWon, groupDigits, isNum } from './format.js';
 import { dataTable } from './table.js';
 import { inflateSmall, squarify } from './treemap.js';
-import { dividendTotalsByName } from './dividends.js';
+import { dividendTotalsByName, incomeNode } from './dividends.js';
 
 const VIEWS = [
   ['map', '지도'],
@@ -276,7 +276,7 @@ function detailNode(item, divTotals) {
       row('매수 금액', formatWon(num(item.buy_amount))),
       row('실현손익', pnlSpan(num(item.realized_pnl))),
       row('실현 수익률', formatPercent(num(item.return_rate), 1, true)),
-      dividend === undefined ? null : row('배당금', isNum(dividend) ? formatWon(dividend) : '—'),
+      dividend === undefined ? null : row('배당금', isNum(dividend) ? incomeNode(dividend) : '—'),
       row('거래', formatCount(num(item.trades))),
     ),
   ];
@@ -336,7 +336,7 @@ function tableNode(items, size, category = 'all', divTotals = null) {
     { label: '실현손익', cls: 'num', cell: (r) => pnlSpan(num(r.realized_pnl)) },
     { label: '실현 수익률', cls: 'num', cell: (r) => formatPercent(num(r.return_rate), 1, true) },
     divTotals
-      ? { label: '배당금', cls: 'num', cell: (r) => (isNum(dividendOf(r, divTotals)) ? formatWon(dividendOf(r, divTotals)) : '—') }
+      ? { label: '배당금', cls: 'num', cell: (r) => (isNum(dividendOf(r, divTotals)) ? incomeNode(dividendOf(r, divTotals)) : '—') }
       : null,
     { label: '거래', cls: 'num', cell: (r) => formatCount(num(r.trades)) },
   ].filter(Boolean);

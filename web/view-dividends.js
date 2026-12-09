@@ -13,7 +13,7 @@ import { svg } from './charts.js';
 import { formatCount, formatWon, groupDigits, isNum } from './format.js';
 import { formatMonth, todayYmd } from './dates.js';
 import { icon } from './icons.js';
-import { DIVIDENDS_UNSUPPORTED, KINDS, KIND_TEXT, dividendPager, isDividendsUnsupported, kindOf, summaryKnowsKind } from './dividends.js';
+import { DIVIDENDS_UNSUPPORTED, KINDS, KIND_TEXT, dividendPager, incomeNode, isDividendsUnsupported, kindOf, summaryKnowsKind } from './dividends.js';
 import { recordButton, recordHint } from './components.js';
 import { dataTable } from './table.js';
 import { inflateSmall, squarify } from './treemap.js';
@@ -201,11 +201,11 @@ function kindLegend() {
 
 /** 나눠 보기 표의 금액 열. split이면 배당금·이자·합계, 아니면 금액 하나. */
 function amountColumns(split) {
-  if (!split) return [{ label: '금액', cls: 'num', cell: (r) => formatWon(r.amount) }];
+  if (!split) return [{ label: '금액', cls: 'num', cell: (r) => incomeNode(r.amount) }];
   return [
-    { label: '배당금', cls: 'num', cell: (r) => formatWon(r.dividend) },
-    { label: '이자', cls: 'num', cell: (r) => formatWon(r.interest) },
-    { label: '합계', cls: 'num', cell: (r) => formatWon(r.amount) },
+    { label: '배당금', cls: 'num', cell: (r) => incomeNode(r.dividend) },
+    { label: '이자', cls: 'num', cell: (r) => incomeNode(r.interest) },
+    { label: '합계', cls: 'num', cell: (r) => incomeNode(r.amount) },
   ];
 }
 
@@ -359,7 +359,7 @@ function mapNode(summary, per, hashOf, kind, yearRows = null) {
       caption: `${unit}별 ${what}, ${periodText(per)}`,
       columns: [
         { label: yearRows ? '계좌·해' : kind === 'interest' ? '계좌' : hasInterest ? '종목·계좌' : '종목', cell: (r) => nameCell(r, listHash(r)) },
-        { label: '금액', cls: 'num', cell: (r) => formatWon(num(r.amount)) },
+        { label: '금액', cls: 'num', cell: (r) => incomeNode(num(r.amount)) },
         { label: '건수', cls: 'num', cell: (r) => formatCount(num(r.count)) },
       ],
       rows: items,
@@ -626,13 +626,13 @@ export async function renderDividends(container, route, ctx) {
     if (summary.knowsKind) kindNav.hidden = false;
     else dropKind();
     if (summary.knowsKind && !kind) summaryLabel.textContent = `받은 배당금·이자 · ${label}`;
-    heroAmount.textContent = formatWon(summary.total_amount);
+    heroAmount.replaceChildren(incomeNode(summary.total_amount));
     // 전체일 때는 배당금과 이자를 나눠 함께 적는다(F34).
     const parts = [`${groupDigits(summary.count)}건`];
     if (summary.knowsKind && !kind && summary.count > 0) {
-      parts.push(`배당금 ${formatWon(summary.dividend_amount ?? 0)}`, `이자 ${formatWon(summary.interest_amount ?? 0)}`);
+      parts.push(' · 배당금 ', incomeNode(summary.dividend_amount ?? 0), ' · 이자 ', incomeNode(summary.interest_amount ?? 0));
     }
-    heroCount.textContent = parts.join(' · ');
+    heroCount.replaceChildren(...parts);
     breakdownBox.replaceChildren(...[breakdownNode(per, summary, today, hashOf, kind)].filter(Boolean));
     return null;
   }
@@ -695,14 +695,14 @@ export async function renderDividends(container, route, ctx) {
         countText.textContent = total === null ? '' : `${listWhat} ${groupDigits(total)}건`;
         // 요약 API가 없는 서버면 목록 응답으로 합계를 채운다(거르지 않았을 때만).
         if (!summary && !instrument) {
-          heroAmount.textContent = formatWon(num(res.total_amount));
+          heroAmount.replaceChildren(incomeNode(num(res.total_amount)));
           heroCount.textContent = total === null ? '' : `${groupDigits(total)}건`;
         }
       },
       onChange: () => loadSummary(),
       onError: (err) => {
         if (!isDividendsUnsupported(err)) {
-          if (!summary) heroAmount.textContent = formatWon(null);
+          if (!summary) heroAmount.replaceChildren(incomeNode(null));
           return false;
         }
         showUnsupported();
@@ -716,7 +716,7 @@ export async function renderDividends(container, route, ctx) {
   }
 
   if (summaryError) {
-    heroAmount.textContent = formatWon(null);
+    heroAmount.replaceChildren(incomeNode(null));
     heroCount.textContent = '';
     if (view === 'map') {
       content.replaceChildren(

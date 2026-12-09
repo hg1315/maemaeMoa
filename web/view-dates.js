@@ -12,6 +12,7 @@ import { h, uid } from './dom.js';
 import { getCalendar, getCalendarOverview, getDashboard, onDataChange } from './state.js';
 import { captureGrid } from './grid.js';
 import { NONE, formatCompact, formatCount, formatPnl, formatWon, groupDigits, isNum } from './format.js';
+import { incomeNode } from './dividends.js';
 import {
   WEEKDAYS,
   addDays,
@@ -412,7 +413,7 @@ export async function renderDates(container, route, ctx) {
           overviewMetrics(totals),
           dividend !== null
             ? h('dl', { class: 'sum-rows overview-metrics' },
-              sumRow('배당금', h('a', { class: 'sum-link num', href: '#/dividends' }, formatWon(dividend), h('span', { 'aria-hidden': 'true' }, ' ›'))))
+              sumRow('배당금', h('a', { class: 'sum-link num', href: '#/dividends' }, incomeNode(dividend), h('span', { 'aria-hidden': 'true' }, ' ›'))))
             : null,
           dividend !== null ? h('p', { class: 'hint' }, '배당금은 실현손익에 더하지 않고 따로 보입니다.') : null,
           overviewMissing(totals),

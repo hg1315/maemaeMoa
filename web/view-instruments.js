@@ -11,7 +11,7 @@ import { foldName, formatCount, formatWon, groupDigits, isNum } from './format.j
 import { formatDateWeekday, isValidYmd } from './dates.js';
 import { pnlNode, tradePager } from './trades.js';
 import { ORDER_TEXT, rememberOrder, rememberedOrder, tradesHash } from './view-trades.js';
-import { dividendPager, dividendTotalsByName, isDividendsUnsupported } from './dividends.js';
+import { dividendPager, dividendTotalsByName, incomeNode, isDividendsUnsupported } from './dividends.js';
 import { dividendsHash } from './view-dividends.js';
 import {
   CATEGORIES,
@@ -437,7 +437,7 @@ async function renderOne(container, name) {
           { class: 'sum-rows' },
           line('매수 금액', formatWon(num(row.buy_amount))),
           line('매도 금액', formatWon(num(row.sell_amount))),
-          dividend === undefined ? null : line('배당금', isNum(dividend) ? formatWon(dividend) : '—', 'sum-row-dividend'),
+          dividend === undefined ? null : line('배당금', isNum(dividend) ? incomeNode(dividend) : '—', 'sum-row-dividend'),
           line('거래', formatCount(num(row.trades))),
           line('마지막 거래', isValidYmd(row.last_date) ? formatDateWeekday(row.last_date) : '—'),
           // 배당금이 있을 때만. 판 적이 없으면 실현손익을 0으로 보고, 팔았는데 실현손익을 모르면 합도 모른다(—).

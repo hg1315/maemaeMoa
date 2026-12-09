@@ -21,6 +21,7 @@ import { reviewHash } from './view-review.js';
 import { updateBand } from './app-update.js';
 import { moveBand } from './server-move.js';
 import { dividendsHash } from './view-dividends.js';
+import { incomeNode } from './dividends.js';
 import { loadQuestionIssues, questionCard } from './issues.js';
 import { journalGlance, openJournalDialog } from './journal.js';
 
@@ -251,9 +252,13 @@ function dividendRowCard(t, period) {
   const interest = num(t.interest_amount);
   if (!isNum(dividend) && !isNum(interest)) return null;
   const parts = [];
-  if (isNum(dividend)) parts.push(`배당금 ${formatWon(dividend)}`);
-  if (isNum(interest)) parts.push(`이자 ${formatWon(interest)}`);
-  const sub = isNum(interest) ? parts.join(' · ') : isNum(num(t.dividends)) ? `${groupDigits(t.dividends)}건 · 실현손익과 따로 모읍니다` : '실현손익과 따로 모읍니다';
+  if (isNum(dividend)) parts.push(['배당금 ', incomeNode(dividend)]);
+  if (isNum(interest)) parts.push(['이자 ', incomeNode(interest)]);
+  const sub = isNum(interest)
+    ? parts.flatMap((part, i) => (i ? [' · ', ...part] : part))
+    : isNum(num(t.dividends))
+      ? `${groupDigits(t.dividends)}건 · 실현손익과 따로 모읍니다`
+      : '실현손익과 따로 모읍니다';
   return h(
     'section',
     { class: 'card list-card' },
@@ -265,9 +270,9 @@ function dividendRowCard(t, period) {
         'span',
         { class: 'row-main' },
         h('span', { class: 'row-title' }, 'interest_amount' in t ? '배당·이자' : '배당금'),
-        h('span', { class: 'row-sub' }, sub),
+        h('span', { class: 'row-sub' }, ...(Array.isArray(sub) ? sub : [sub])),
       ),
-      h('span', { class: 'row-end' }, h('span', { class: 'row-end-main num' }, formatWon((dividend || 0) + (interest || 0)))),
+      h('span', { class: 'row-end' }, h('span', { class: 'row-end-main num' }, incomeNode((dividend || 0) + (interest || 0)))),
       h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
     ),
   );
@@ -497,8 +502,8 @@ function totalReturnTile(t, period, scope) {
     parts.replaceChildren(
       ...[
         line('실현손익', pnlNode(num(row.realized_pnl))),
-        line('배당금', formatWon(num(row.dividend_amount))),
-        'interest_amount' in row ? line('이자', formatWon(num(row.interest_amount))) : null,
+        line('배당금', incomeNode(num(row.dividend_amount))),
+        'interest_amount' in row ? line('이자', incomeNode(num(row.interest_amount))) : null,
       ].filter(Boolean),
     );
   }
@@ -579,18 +584,18 @@ function summaryCard(t, listHash, period, scope) {
       tile('매도 금액', h('span', { class: 'num' }, formatWon(num(t.sell_amount)))),
       tile(`거래 (매수 ${isNum(buyCount) ? groupDigits(buyCount) : NONE} · 매도 ${isNum(sellCount) ? groupDigits(sellCount) : NONE})`, tradeValue),
       tile('종목', formatCount(num(t.instruments), '개')),
-      // 배당금(F24): 실현손익과 따로. 손익이 아니므로 색 없이 보인다. 옛 서버(값 없음)면 칸이 없다.
+      // 배당금(F24): 실현손익과 따로. 받은 돈이므로 손익과 같은 색(0.23.4 제보 49). 옛 서버(값 없음)면 칸이 없다.
       isNum(t.dividend_amount)
         ? tile(
             isNum(num(t.dividends)) ? `배당금 (${groupDigits(t.dividends)}건)` : '배당금',
-            h('a', { class: 'sum-link num', href: dividendsLink(period, 'dividend') }, formatWon(t.dividend_amount), h('span', { 'aria-hidden': 'true' }, ' ›')),
+            h('a', { class: 'sum-link num', href: dividendsLink(period, 'dividend') }, incomeNode(t.dividend_amount), h('span', { 'aria-hidden': 'true' }, ' ›')),
           )
         : null,
       // 이자(F34): 값이 있을 때만 배당금 옆에. 누르면 같은 기간의 이자만.
       isNum(t.interest_amount)
         ? tile(
             isNum(num(t.interest)) ? `이자 (${groupDigits(t.interest)}건)` : '이자',
-            h('a', { class: 'sum-link num', href: dividendsLink(period, 'interest') }, formatWon(t.interest_amount), h('span', { 'aria-hidden': 'true' }, ' ›')),
+            h('a', { class: 'sum-link num', href: dividendsLink(period, 'interest') }, incomeNode(t.interest_amount), h('span', { 'aria-hidden': 'true' }, ' ›')),
           )
         : null,
       journalTile(),
