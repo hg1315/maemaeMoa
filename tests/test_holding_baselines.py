@@ -138,6 +138,8 @@ class BaselineApiTests(BaselineCase):
             ({**good, "quantity": "3"}, "quantity"),
             ({**good, "avg_price": -1}, "avg_price"),
             ({**good, "avg_price": 1.234}, "avg_price"),
+            ({**good, "avg_price": 1e30}, "avg_price"),
+            ({**good, "avg_price": 10**40}, "avg_price"),
             ({**good, "avg_price": 0}, "avg_price"),
             ({**good, "avg_price": None}, "avg_price"),
             ({**good, "note": "x"}, None),

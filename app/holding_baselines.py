@@ -78,10 +78,10 @@ def parse_body(payload: Any) -> dict[str, Any]:
         exact = Decimal(repr(avg_price))
     except InvalidOperation:
         raise ledger.FieldError("평균 단가를 0 이상의 숫자로 입력해 주세요.", "avg_price") from None
-    if exact != exact.quantize(Decimal("0.01")):
-        raise ledger.FieldError("평균 단가는 소수 둘째 자리까지 입력할 수 있습니다.", "avg_price")
     if exact >= _LIMIT or quantity * exact >= _LIMIT:
         raise ledger.FieldError("평균 단가가 너무 큽니다.", "avg_price")
+    if exact != exact.quantize(Decimal("0.01")):
+        raise ledger.FieldError("평균 단가는 소수 둘째 자리까지 입력할 수 있습니다.", "avg_price")
     if quantity > 0 and exact == 0:
         raise ledger.FieldError("보유 수량이 있으면 평균 단가를 입력해 주세요.", "avg_price")
     value = int(exact) if exact == exact.to_integral_value() else float(exact)
