@@ -3055,12 +3055,27 @@ details[open] > .filters-summary::after {
   text-align: center;
 }
 
-.is-sun {
+/* 날짜 색(앱 제보 62): 일요일·공휴일 빨강, 토요일 파랑. 요일 머리·날짜 숫자·날짜 상세 제목이 같은 클래스(holidays.js dayToneClass)를 쓴다.
+   손익 숫자의 빨강·파랑과 같은 토큰이다. */
+.is-sun,
+.is-holiday {
   color: var(--up);
 }
 
 .is-sat {
   color: var(--down);
+}
+
+/* 오늘 동그라미 안에서는 동그라미를 그 색으로 칠하고 숫자는 바탕색으로(읽기 쉽게). */
+.cal-day.is-today .cal-num.is-sun,
+.cal-day.is-today .cal-num.is-holiday {
+  background: var(--up);
+  color: var(--surface);
+}
+
+.cal-day.is-today .cal-num.is-sat {
+  background: var(--down);
+  color: var(--surface);
 }
 
 .cal-day {
@@ -3193,6 +3208,13 @@ details[open] > .filters-summary::after {
   font-size: var(--fs-lg);
   font-weight: 700;
   text-align: center;
+}
+
+/* 날짜 상세 제목 아래 공휴일 이름(앱 제보 62). */
+.day-holiday {
+  display: block;
+  font-size: var(--fs-xs);
+  font-weight: 400;
 }
 
 .day-block {

@@ -36,6 +36,7 @@ import { emptyPeriod, openMonthPicker, overviewMetrics, overviewMissing } from '
 import { dataTable } from './table.js';
 import { api } from './api.js';
 import { journalCard, openJournalDialog } from './journal.js';
+import { dayToneClass, holidayName } from './holidays.js';
 import {
   MAX_YEAR,
   MIN_YEAR,
@@ -757,9 +758,10 @@ export async function renderDates(container, route, ctx) {
           class: date === today ? 'cal-day is-today' : 'cal-day',
           'aria-pressed': 'false',
           'aria-label': dayLabel(date, ['기록 확인 중']),
+          title: holidayName(date) || undefined,
           onclick: () => select(date),
         },
-        h('span', { class: 'cal-num' }, d),
+        h('span', { class: ['cal-num', dayToneClass(date)].filter(Boolean).join(' ') }, d),
         line1,
         line2,
       );
@@ -773,6 +775,8 @@ export async function renderDates(container, route, ctx) {
 
   function dayLabel(date, extra) {
     const parts = [formatDateLong(date)];
+    const holiday = holidayName(date);
+    if (holiday) parts.push(holiday);
     if (date === today) parts.push('오늘');
     return [...parts, ...extra].join(', ');
   }
@@ -1071,7 +1075,9 @@ export async function renderDates(container, route, ctx) {
     // 일 화면에 실제로 보여 준 확정된 날을 그 달에서 마지막으로 보던 날로 남긴다(직접 고른 날, 자동으로 정한
     // 최근 기록일·대체일, 날짜 링크). 처음 연 기본 '오늘'과 조회 중·실패로 아직 정하지 못한 상태는 남기지 않는다.
     if (unit === 'day' && !selectedIsDefault && !restoreState) rememberDate(selected);
-    dayTitle.textContent = formatDateLong(selected);
+    const holiday = holidayName(selected);
+    dayTitle.className = ['day-title', dayToneClass(selected)].filter(Boolean).join(' ');
+    dayTitle.replaceChildren(formatDateLong(selected), ...(holiday ? [' ', h('span', { class: 'day-holiday' }, holiday)] : []));
     renderTrades();
     renderJournalDay();
     await renderPhotos();
