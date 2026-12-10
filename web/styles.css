@@ -7081,7 +7081,10 @@ a.chip-remove {
   font-weight: 700;
 }
 /* 원가 수정(0.24.5, 앱 제보 66): 원가 줄 전체에서 공통 맞추기 시트를 연다. */
-.baseline-cost-row { position: relative; min-height: 44px; align-items: center; }
+.holding-metric { align-items: baseline; }
+.holding-metric > dd { display: flex; align-items: baseline; min-height: 44px; }
+.holding-metric .baseline-cost-open { align-items: baseline; }
+.baseline-cost-row { position: relative; min-height: 44px; }
 .baseline-cost-open {
   display: inline-flex;
   align-items: center;
@@ -7097,6 +7100,18 @@ a.chip-remove {
 .baseline-cost-open::after { content: ''; position: absolute; inset: 0; }
 .baseline-cost-edit { color: var(--accent); font-size: var(--fs-sm); }
 .baseline-sheet [hidden] { display: none; }
+
+/* 종목 없는 거래 안내(앱 제보 69): 문구·날짜 전체가 거래 내역으로 가는 한 링크. */
+.excluded-trades-note {
+  display: grid;
+  align-content: center;
+  gap: var(--s1);
+  min-height: 44px;
+  color: var(--text-2);
+  text-underline-offset: 3px;
+}
+.excluded-trades-dates { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); }
+.excluded-trade-date { white-space: nowrap; }
 
 /* 홈 보유 매수금액(0.24.4, 앱 제보 65): 토스 자산 요약처럼 라벨 왼쪽·금액 오른쪽 줄, 아래 합계 한 줄 */
 .hold-cost {

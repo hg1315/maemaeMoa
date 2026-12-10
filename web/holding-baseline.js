@@ -267,7 +267,7 @@ export function openHoldingBaseline(item, { mode = 'avg_price', onChanged } = {}
 }
 
 export function baselineCostRow(item, { onChanged, className = 'kv', label = '원가' } = {}) {
-  return h('div', { class: `${className} baseline-cost-row` }, h('dt', { class: 'kv-label' }, label),
+  return h('div', { class: `${className} holding-metric baseline-cost-row` }, h('dt', { class: 'kv-label' }, label),
     h('dd', { class: 'num' }, h('button', {
       type: 'button', class: 'baseline-cost-open', 'aria-label': `${item.name} 원가 수정`,
       onclick: () => openHoldingBaseline(item, { mode: 'cost', onChanged }),

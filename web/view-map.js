@@ -11,6 +11,7 @@ import { dataTable } from './table.js';
 import { inflateSmall, squarify } from './treemap.js';
 import { dividendTotalsByName, incomeNode } from './dividends.js';
 import { baselineCostRow, baselineRow } from './holding-baseline.js';
+import { excludedTradesNote } from './excluded-trades.js';
 
 const VIEWS = [
   ['map', '지도'],
@@ -264,7 +265,7 @@ function dividendOf(item, divTotals) {
 }
 
 function detailNode(item, divTotals, onChanged) {
-  const row = (term, value) => h('div', { class: 'sum-row' }, h('dt', null, term), h('dd', { class: 'num' }, value));
+  const row = (term, value) => h('div', { class: 'sum-row holding-metric' }, h('dt', null, term), h('dd', { class: 'num' }, value));
   const dividend = dividendOf(item, divTotals);
   const nodes = [
     h('p', { class: 'map-detail-title' }, h('strong', null, item.name), h('span', { class: 'map-detail-group' }, item.group)),
@@ -447,7 +448,7 @@ export async function renderMap(container, route) {
   const unsupported = category !== 'all' && all.length > 0 && !known;
   const items = category === 'all' || !known ? all : all.filter((item) => categoryOf(item) === category);
   const excluded = data.excluded && isNum(data.excluded.no_instrument) ? data.excluded.no_instrument : 0;
-  const excludedNote = excluded > 0 ? h('p', { class: 'hint' }, `종목이 없는 거래 ${groupDigits(excluded)}건은 지도에 넣지 않았습니다.`) : null;
+  const excludedNote = excludedTradesNote(excluded, { context: 'map', from: range.from, to: range.to, scope });
   if (unsupported) {
     categoryNotice.textContent = CATEGORY_UNSUPPORTED;
     categoryNotice.hidden = false;

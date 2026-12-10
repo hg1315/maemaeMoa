@@ -68,6 +68,7 @@ const holding = { name: '가상종목', quantity: 3, cost: 100, avg_price: 33 };
 // 홈·지도 원가 줄은 같은 시트를 원가 모드로 연다. 기존 맞추기 단추는 평균 단가 모드다.
 for (const className of ['kv', 'sum-row']) {
   const row = baselineCostRow(holding, { className });
+  assert.ok(row.props.class.split(' ').includes('holding-metric'), '보유·지도 원가 줄은 공통 기준선 정렬');
   await find(row, (node) => node.tag === 'button').emit('click');
   assert.equal(field('cost').hidden, false);
   assert.equal(field('avg_price').hidden, true);

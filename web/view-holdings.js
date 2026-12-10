@@ -7,6 +7,7 @@ import { baselineCostRow, baselineRow } from './holding-baseline.js';
 import { formatShares, formatWon, groupDigits, isNum } from './format.js';
 import { formatDateWeekday, isValidYmd } from './dates.js';
 import { instrumentHash } from './view-instruments.js';
+import { excludedTradesNote } from './excluded-trades.js';
 
 const ISSUE_TEXT = {
   missing_quantity: '수량이 적히지 않은 거래가 있어 그 거래는 계산에서 뺐습니다.',
@@ -55,7 +56,7 @@ function holdingCard(item, onChanged) {
         ? formatDateWeekday(item.first_date)
         : `${item.first_date} ~ ${item.last_date}`
       : '';
-  const row = (label, value) => h('div', { class: 'kv' }, h('dt', { class: 'kv-label' }, label), h('dd', { class: 'num' }, value));
+  const row = (label, value) => h('div', { class: 'kv holding-metric' }, h('dt', { class: 'kv-label' }, label), h('dd', { class: 'num' }, value));
   return h(
     'li',
     { class: 'hold' },
@@ -139,7 +140,7 @@ export async function renderHoldings({ body, rangeText, scope, ctx, scopeHash, e
     );
   }
   if (excluded > 0) {
-    nodes.push(h('p', { class: 'hint' }, `종목이 적히지 않은 거래 ${groupDigits(excluded)}건은 보유 계산에서 뺐습니다.`));
+    nodes.push(excludedTradesNote(excluded, { scope }));
   }
   if (items.some((i) => i.complete === false)) {
     nodes.push(h('p', { class: 'hint' }, '계산이 완전하지 않은 종목은 까닭을 함께 적었습니다. 빠진 거래를 입력하면 다시 계산됩니다.'));
