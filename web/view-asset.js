@@ -22,13 +22,23 @@ import { instrumentActionLabel, openInstrumentSheet } from './asset-instruments.
 import { infoButton, openInfoSheet } from './asset-info.js';
 import { openAssetTrade, photoTradeDefaults } from './asset-trades.js';
 
-const ZOOM_CLASSES = ['z1', 'z2', 'z3', 'z4', 'z5'];
-const ZOOM_LABELS = ['화면 맞춤', '1.5배', '2배', '3배', '4배'];
+const ZOOM_STEPS = [1.5, 2, 3, 4];
+
+/** 가로·세로가 모두 조작 줄을 뺀 사진 영역 안에 들어오는 contain 크기. */
+export function fitViewerSize(width, height, availableWidth, availableHeight) {
+  if (![width, height, availableWidth, availableHeight].every((n) => Number.isFinite(n) && n > 0)) return null;
+  const ratio = Math.min(availableWidth / width, availableHeight / height);
+  return { width: width * ratio, height: height * ratio };
+}
 
 /** 원본을 전체 화면으로 크게 본다. 확대하면 창 안에서 밀어서 본다. */
 export function openViewer(asset, { onEditInstruments, onEditInfo, getAsset = () => asset } = {}) {
-  let level = 0;
-  const img = h('img', { class: 'viewer-img z1', src: originalUrl(asset), alt: `${assetName(asset)} 원본` });
+  let zoom = 1;
+  let atFit = true;
+  let fitScale = 1;
+  let fitted = null;
+  let observer;
+  const img = h('img', { class: 'viewer-img z1', src: originalUrl(asset), alt: `${assetName(asset)} 원본`, draggable: 'false' });
   const stage = h('div', { class: 'viewer-stage' }, img);
   const label = h('span', { class: 'viewer-level', 'aria-live': 'polite' });
   const outBtn = h('button', { type: 'button', class: 'btn btn-icon', 'aria-label': '축소' }, '−');
@@ -51,21 +61,53 @@ export function openViewer(asset, { onEditInstruments, onEditInfo, getAsset = ()
     stage,
   );
 
-  function setLevel(next) {
-    const clamped = Math.max(0, Math.min(ZOOM_CLASSES.length - 1, next));
-    // 보고 있던 가운데 지점이 확대 뒤에도 가운데에 오게 한다.
-    const cx = stage.scrollWidth ? (stage.scrollLeft + stage.clientWidth / 2) / stage.scrollWidth : 0.5;
-    const cy = stage.scrollHeight ? (stage.scrollTop + stage.clientHeight / 2) / stage.scrollHeight : 0;
-    level = clamped;
-    img.className = `viewer-img ${ZOOM_CLASSES[level]}`;
-    label.textContent = ZOOM_LABELS[level];
-    outBtn.disabled = level === 0;
-    inBtn.disabled = level === ZOOM_CLASSES.length - 1;
-    stage.scrollLeft = cx * stage.scrollWidth - stage.clientWidth / 2;
-    stage.scrollTop = cy * stage.scrollHeight - stage.clientHeight / 2;
+  function setZoom(next, point) {
+    const bounds = stage.getBoundingClientRect();
+    const focus = point || { x: bounds.left + stage.clientWidth / 2, y: bounds.top + stage.clientHeight / 2 };
+    const before = img.getBoundingClientRect();
+    const x = before.width ? (focus.x - before.left) / before.width : 0.5;
+    const y = before.height ? (focus.y - before.top) / before.height : 0.5;
+    zoom = Math.max(fitScale, Math.min(4, next));
+    atFit = zoom === fitScale;
+    img.className = atFit ? 'viewer-img z1' : 'viewer-img is-zoomed';
+    label.textContent = atFit ? '화면 맞춤' : `${Number(zoom.toFixed(2))}배`;
+    outBtn.disabled = atFit;
+    inBtn.disabled = zoom === 4;
+    if (!fitted) return;
+    // 크기는 HTML width·height 속성으로 지정한다. CSP에서 금지한 인라인 style은 쓰지 않는다.
+    // 기존 배율(화면 가로 폭 기준)은 유지한다. 세로로 긴 사진의 맞춤은 1배보다 작을 수 있다.
+    img.width = Math.max(1, Math.floor(fitted.width * zoom / fitScale));
+    img.height = Math.max(1, Math.floor(fitted.height * zoom / fitScale));
+    const after = img.getBoundingClientRect();
+    stage.scrollLeft += after.left + x * after.width - focus.x;
+    stage.scrollTop += after.top + y * after.height - focus.y;
+    if (atFit) { stage.scrollLeft = 0; stage.scrollTop = 0; }
   }
 
-  const close = openModal(dialog);
+  function refit() {
+    const wasFit = atFit;
+    fitted = fitViewerSize(img.naturalWidth || asset.width, img.naturalHeight || asset.height, stage.clientWidth, stage.clientHeight);
+    if (fitted) fitScale = fitted.width / stage.clientWidth;
+    setZoom(wasFit ? fitScale : zoom);
+  }
+  const onResize = () => {
+    if (atFit) refit();
+    else {
+      // 확대 중에는 보던 크기를 유지하되, 나중에 돌아갈 맞춤의 하한은 새 창 크기에 맞춘다.
+      fitted = fitViewerSize(img.naturalWidth || asset.width, img.naturalHeight || asset.height, stage.clientWidth, stage.clientHeight);
+      if (fitted) fitScale = fitted.width / stage.clientWidth;
+    }
+  };
+  const close = openModal(dialog, { onClose: () => {
+    if (observer) observer.disconnect();
+    window.removeEventListener('resize', onResize);
+  } });
+  img.addEventListener('load', refit);
+  window.addEventListener('resize', onResize);
+  if (typeof ResizeObserver === 'function') {
+    observer = new ResizeObserver(onResize);
+    observer.observe(stage);
+  }
   closeBtn.addEventListener('click', () => close());
   instrumentBtn.addEventListener('focus', () => { instrumentBtn.textContent = instrumentActionLabel(getAsset()); });
   instrumentBtn.addEventListener('click', () => {
@@ -75,10 +117,61 @@ export function openViewer(asset, { onEditInstruments, onEditInfo, getAsset = ()
       instrumentBtn.textContent = instrumentActionLabel(updated);
     } });
   });
-  outBtn.addEventListener('click', () => setLevel(level - 1));
-  inBtn.addEventListener('click', () => setLevel(level + 1));
-  img.addEventListener('click', () => setLevel(level === 0 ? 2 : 0));
-  setLevel(0);
+  outBtn.addEventListener('click', () => setZoom([...ZOOM_STEPS].reverse().find((n) => n < zoom - 0.001 && n > fitScale) || fitScale));
+  inBtn.addEventListener('click', () => setZoom(ZOOM_STEPS.find((n) => n > zoom + 0.001) || 4));
+  let lastTap = null;
+  let ignoreDoubleClickUntil = 0;
+  stage.addEventListener('dblclick', (event) => {
+    event.preventDefault();
+    if (performance.now() < ignoreDoubleClickUntil) return;
+    setZoom(atFit ? 2 : fitScale, { x: event.clientX, y: event.clientY });
+  });
+  const pointers = new Map();
+  let pinch = null;
+  let pinched = false;
+  const pair = () => {
+    const [a, b] = [...pointers.values()];
+    return { distance: Math.hypot(a.x - b.x, a.y - b.y), point: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+  };
+  stage.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.preventDefault();
+    if (!pointers.size) pinched = false;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY, at: performance.now(), moved: false });
+    stage.setPointerCapture(event.pointerId);
+    if (pointers.size === 2) { pinch = { ...pair(), zoom }; pinched = true; lastTap = null; }
+  });
+  stage.addEventListener('pointermove', (event) => {
+    const old = pointers.get(event.pointerId);
+    if (!old) return;
+    const current = { ...old, x: event.clientX, y: event.clientY };
+    current.moved ||= Math.hypot(current.x - old.startX, current.y - old.startY) > 12;
+    pointers.set(event.pointerId, current);
+    if (pointers.size === 2 && pinch && pinch.distance > 0) {
+      const now = pair();
+      setZoom(pinch.zoom * now.distance / pinch.distance, now.point);
+    } else if (pointers.size === 1 && !atFit) {
+      stage.scrollLeft -= current.x - old.x;
+      stage.scrollTop -= current.y - old.y;
+    }
+  });
+  const release = (event) => {
+    const point = pointers.get(event.pointerId);
+    pointers.delete(event.pointerId);
+    if (pointers.size < 2) pinch = null;
+    if (!point || event.type === 'pointercancel') { lastTap = null; return; }
+    if (event.pointerType !== 'touch') return;
+    ignoreDoubleClickUntil = performance.now() + 500;
+    if (pinched || point.moved || performance.now() - point.at > 350) { lastTap = null; return; }
+    const now = { x: event.clientX, y: event.clientY, at: performance.now() };
+    if (lastTap && now.at - lastTap.at < 350 && Math.hypot(now.x - lastTap.x, now.y - lastTap.y) < 24) {
+      setZoom(atFit ? 2 : fitScale, now);
+      lastTap = null;
+    } else lastTap = now;
+  };
+  stage.addEventListener('pointerup', release);
+  stage.addEventListener('pointercancel', release);
+  refit();
   closeBtn.focus();
 }
 

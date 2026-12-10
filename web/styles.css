@@ -1406,7 +1406,7 @@ textarea.input {
   height: 100dvh;
   max-height: none;
   margin: 0;
-  padding: 0;
+  padding: 0 0 env(safe-area-inset-bottom);
   border: 0;
   background: #0b0d10;
   color: #ffffff;
@@ -1655,41 +1655,25 @@ textarea.input {
 }
 
 .viewer-stage {
-  flex: 1 1 auto;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding-bottom: env(safe-area-inset-bottom);
+  touch-action: none;
 }
 
 .viewer-img {
   display: block;
+  flex: none;
   max-width: none;
-  height: auto;
-  margin: 0 auto;
+  object-fit: contain;
+  margin: auto;
   cursor: zoom-in;
 }
 
-.viewer-img.z1 {
-  width: 100%;
-}
-
-.viewer-img.z2 {
-  width: 150%;
-}
-
-.viewer-img.z3 {
-  width: 200%;
-  cursor: zoom-out;
-}
-
-.viewer-img.z4 {
-  width: 300%;
-  cursor: zoom-out;
-}
-
-.viewer-img.z5 {
-  width: 400%;
+.viewer-img.is-zoomed {
   cursor: zoom-out;
 }
 
@@ -1794,7 +1778,7 @@ html[data-android-shell='1'] .side-brand {
     max(var(--gutter), env(safe-area-inset-left));
 }
 
-/* 떠 있는 하단 탭: 홈·달력·+·종목 네 칸을 같은 너비로(0.23.6, 앱 제보 51에서 캡처 칸을 뺐다) */
+/* 떠 있는 하단 탭(0.24.9): 홈·달력·종목은 균등 간격, 생성 버튼은 오른쪽 끝. */
 .tabbar {
   position: fixed;
   z-index: 30;
@@ -1802,7 +1786,7 @@ html[data-android-shell='1'] .side-brand {
   bottom: calc(var(--s3) + env(safe-area-inset-bottom));
   left: max(var(--s3), env(safe-area-inset-left));
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
   align-items: center;
   max-width: 480px;
   height: var(--tabbar-h);
@@ -1840,7 +1824,7 @@ html[data-android-shell='1'] .side-brand {
   position: relative;
   display: grid;
   place-items: center;
-  justify-self: center;
+  justify-self: end;
   width: 52px;
   height: 52px;
   border-radius: var(--r-pill);
@@ -5495,7 +5479,6 @@ html[data-nav="back"]::view-transition-new(root) {
   }
 
   .tab-plus {
-    order: 10;
     display: flex;
     gap: var(--s2);
     width: auto;
