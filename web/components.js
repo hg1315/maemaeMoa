@@ -1416,7 +1416,6 @@ export function attachSwipe(el, { resolve }) {
     if (reducedMotion()) {
       unplace(target);
       cur.go(dir);
-      vibrate(12);
       return;
     }
     busy = true;
@@ -1438,7 +1437,6 @@ export function attachSwipe(el, { resolve }) {
     }
     if (target.parentElement) target.parentElement.classList.add('is-swipe-clip');
     cur.go(dir);
-    vibrate(12);
     if (out) out.cancel();
     const next = resolve();
     const incoming = next && next.target ? next.target : target;

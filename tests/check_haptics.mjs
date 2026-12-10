@@ -120,7 +120,7 @@ toast('저장 실패', { tone: 'error' });
 assert.equal(calls.length, 0);
 setHaptics(true);
 
-// 달력 밀기는 실제 전환 때만 한 번. 세로 스크롤·취소·짧은 밀기는 무음이다.
+// 달력 밀기는 정상 전환·취소 모두 무음이다. 밀기 뒤 클릭 차단과 일반 탭 진동은 유지한다.
 window.innerWidth = 360;
 for (const reduced of [true, false]) {
   window.matchMedia = () => ({ matches: reduced });
@@ -154,18 +154,21 @@ for (const reduced of [true, false]) {
   handlers.pointercancel(pointer(100, 200, 400));
   await settle();
   assert.equal(calls.length, 0, '취소된 밀기에는 진동하지 않는다');
-  handlers.pointerdown(pointer(200, 200, 0));
-  handlers.pointermove(pointer(100, 200, 200));
-  handlers.pointerup(pointer(100, 200, 400));
-  await settle();
-  assert.equal(moved, 1);
-  assert.equal(dispatchClick(handlers.click, { isTrusted: false }).defaultPrevented, false, '기간 전환의 프로그램 클릭은 유지한다');
-  assert.equal(dispatchClick(handlers.click).defaultPrevented, true, '정상 전환 뒤 생성된 클릭을 차단한다');
-  assert.deepEqual(calls.splice(0), [12]);
-  handlers.pointerdown(pointer(200, 200, 500));
-  handlers.pointerup(pointer(200, 200, 550));
-  assert.equal(dispatchClick(handlers.click).defaultPrevented, false, '다음 일반 탭은 막지 않는다');
-  assert.deepEqual(calls.splice(0), [12], '일반 탭의 진동은 한 번 유지한다');
+  for (const endX of [100, 300]) {
+    handlers.pointerdown(pointer(200, 200, 0));
+    handlers.pointermove(pointer(endX, 200, 200));
+    handlers.pointerup(pointer(endX, 200, 400));
+    await settle();
+    assert.equal(calls.length, 0, '이전·다음 기간으로 정상 전환하는 밀기에도 진동하지 않는다');
+    assert.equal(dispatchClick(handlers.click, { isTrusted: false }).defaultPrevented, false, '기간 전환의 프로그램 클릭은 유지한다');
+    assert.equal(dispatchClick(handlers.click).defaultPrevented, true, '정상 전환 뒤 생성된 클릭을 차단한다');
+    assert.equal(calls.length, 0, '밀기 뒤 프로그램 클릭·차단된 클릭에도 진동하지 않는다');
+    handlers.pointerdown(pointer(200, 200, 500));
+    handlers.pointerup(pointer(200, 200, 550));
+    assert.equal(dispatchClick(handlers.click).defaultPrevented, false, '다음 일반 탭은 막지 않는다');
+    assert.deepEqual(calls.splice(0), [12], '일반 탭의 진동은 한 번 유지한다');
+  }
+  assert.equal(moved, 2, '진동 없이도 이전·다음 기간 전환은 유지한다');
 }
 
 dispatchClick((clickEvent) => clickEvent.preventDefault());
