@@ -148,6 +148,10 @@ export function periodBoard({ kind, prevLabel, nextLabel, onPrev, onNext, onPick
 
   return {
     el,
+    // 가로 밀기(앱 제보 60)가 움직이는 격자와 같은 일을 하는 ‹ › 단추.
+    grid,
+    prev,
+    next,
     /** 표시 범위를 바꾼다. items: [{value, name, label, now}] */
     setRange({ text, groupLabel, items: nextItems, blanks = 0, prevDisabled = false, nextDisabled = false }) {
       title.textContent = text;

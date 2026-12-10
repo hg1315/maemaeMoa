@@ -258,5 +258,19 @@ assert.equal(parseBaselinePrice('12.34'), 12.34);
 assert.equal(parseBaselinePrice(' '), null);
 assert.ok(Number.isNaN(parseBaselinePrice('1.234')));
 assert.ok(Number.isNaN(parseBaselinePrice('-1')));
+// 가로 밀기(앱 제보 60): 왼쪽으로 밀면 다음, 짧게 밀면 제자리, 빠르게 튕기면 넘기고, 못 가는 쪽은 제자리·1/3만 따라감.
+const { swipeOutcome, swipeDrag } = await import('../web/components.js');
+assert.equal(swipeOutcome(-80, 400, 360), 1);
+assert.equal(swipeOutcome(80, 400, 360), -1);
+assert.equal(swipeOutcome(-40, 400, 360), 0);
+assert.equal(swipeOutcome(-70, 400, 400), 0, '너비 18%(72px)에 못 미침');
+assert.equal(swipeOutcome(-30, 40, 360), 1, '짧아도 빠르면 넘김');
+assert.equal(swipeOutcome(-20, 10, 360), 0, '24px 미만은 빨라도 제자리');
+assert.equal(swipeOutcome(-120, 400, 360, { canNext: false }), 0);
+assert.equal(swipeOutcome(120, 400, 360, { canPrev: false }), 0);
+assert.equal(swipeOutcome(120, 400, 360, { canNext: false }), -1);
+assert.equal(swipeDrag(-60, { canNext: false }), -20);
+assert.equal(swipeDrag(-60, {}), -60);
+assert.equal(swipeDrag(60, { canPrev: false }), 20);
 
 console.log('OK');

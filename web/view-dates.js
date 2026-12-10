@@ -3,6 +3,7 @@
 // - 일: 월 달력과 고른 날의 거래(위)·시장 일지(F39)·캡처(아래). 월: 한 해 12개월(3×4). 년: 10해(3×4, 마지막 두 칸은 비움). 기록이 있는 첫 해부터 10해씩이고 그 앞으로는 가지 않는다(앱 제보 33).
 // - 일 칸: 그날 실현손익 줄임값과 거래 수. 거래 없이 사진만 있는 날은 작은 점(접근성 이름에 '사진 N장').
 // - 칸의 초록은 사진(기록일) 또는 거래(거래일)가 한 건 이상 있는 기간이다.
+// - 가로 밀기(0.24.1, 앱 제보 60): 일·월·년 판을 옆으로 밀면 ‹ ›와 같이 이전·다음 달·해·10년. 단계는 위 단추로만 바꾼다.
 // - 예전 주소의 view=photos·basis=upload는 무시하고 같은 날짜·단계로 연다(주소에서 지운다).
 // - 아래 종합은 실제로 고른 날·달·해다(격자에 보이는 범위가 아니다). 값은 서버 응답 그대로다.
 // - 단계를 바꾸면 판이 선택 칸으로 줄어들거나(일→월→년) 고른 칸에서 판으로 커진다(년→월→일).
@@ -29,7 +30,7 @@ import {
   ymd,
 } from './dates.js';
 import { pnlNode, tradePager } from './trades.js';
-import { recordButton, recordHint } from './components.js';
+import { attachSwipe, recordButton, recordHint, swipeHint } from './components.js';
 import { missingNotes, tradesHash } from './view-trades.js';
 import { emptyPeriod, openMonthPicker, overviewMetrics, overviewMissing } from './calendar-overview.js';
 import { dataTable } from './table.js';
@@ -240,59 +241,25 @@ export async function renderDates(container, route, ctx) {
   );
   container.replaceChildren(root);
 
-  // ----- 좌우 밀기: 왼쪽으로 일→월→년→누적, 오른쪽으로 누적→년→월→일 -----
-  const SWIPE_MIN = 50;
-  const SWIPE_RATIO = 1.5;
-  const EDGE = 24;
-  let swipe = null;
-  let swipedAt = 0;
-  stage.el.addEventListener('pointerdown', (event) => {
-    swipedAt = 0; // 새 누름이 시작되면 이전 밀기의 칸 누름 막기를 푼다
-    if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
-    // 첫 손가락(isPrimary)이 아니면 두 손가락 이상이다. 그 동작은 버린다.
-    // 첫 손가락이면 이전 동작의 손 뗌을 놓쳤어도 새로 시작한다.
-    if (!event.isPrimary) {
-      if (swipe) swipe.dead = true;
-      return;
-    }
-    const nearEdge = event.clientX < EDGE || event.clientX > window.innerWidth - EDGE;
-    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, dead: nearEdge };
-  });
-  stage.el.addEventListener('pointerup', (event) => {
-    const s = swipe;
-    if (!s || s.id !== event.pointerId) return;
-    swipe = null;
-    if (s.dead) return;
-    const dx = event.clientX - s.x;
-    const dy = event.clientY - s.y;
-    if (Math.abs(dx) < SWIPE_MIN || Math.abs(dx) < Math.abs(dy) * SWIPE_RATIO) return;
-    swipedAt = Date.now();
-    if (stage.el.querySelector(':scope > [inert]')) return;
-    const index = LEVELS.indexOf(unit) + (dx < 0 ? 1 : -1);
-    if (index >= 0 && index < LEVELS.length) setUnit(LEVELS[index]);
-  });
-  stage.el.addEventListener('pointercancel', () => { swipe = null; });
-  // 가로로 판정된 밀기는 브라우저의 스크롤·관성 동작이 시작되지 않게 막는다.
-  // 그대로 두면 빠른 밀기 뒤 다음 탭이 관성을 멈추는 데 쓰여 click이 생기지 않는다.
-  stage.el.addEventListener('touchmove', (event) => {
-    const s = swipe;
-    if (!s || s.dead || event.touches.length !== 1 || !event.cancelable) return;
-    if (!s.horizontal) {
-      const t = event.touches[0];
-      const dx = Math.abs(t.clientX - s.x);
-      const dy = Math.abs(t.clientY - s.y);
-      if (dx < 10 || dx < dy * SWIPE_RATIO) return;
-      s.horizontal = true;
-    }
-    event.preventDefault();
-  }, { passive: false });
-  stage.el.addEventListener('click', (event) => {
-    if (!swipedAt || Date.now() - swipedAt > 600) return;
-    swipedAt = 0;
-    event.preventDefault();
-    event.stopPropagation();
-  }, true);
-
+  // ----- 가로 밀기(앱 제보 60): 지금 판의 이전·다음 기간. ‹ › 단추와 똑같이 움직인다(단계는 위 일·월·년·누적 단추로 바꾼다) -----
+  const swipeBoard = () => {
+    if (stage.el.querySelector(':scope > [inert]')) return null; // 확대·축소 중
+    const nav = unit === 'day'
+      ? { target: grid, prev: prevMonthBtn, next: nextMonthBtn }
+      : unit === 'month'
+        ? monthBoard
+        : unit === 'year'
+          ? yearBoard
+          : null;
+    if (!nav) return null;
+    return {
+      target: nav.grid || nav.target,
+      canPrev: !nav.prev.disabled,
+      canNext: !nav.next.disabled,
+      go: (dir) => (dir < 0 ? nav.prev : nav.next).click(),
+    };
+  };
+  attachSwipe(stage.el, { resolve: swipeBoard });
   // ----- 주소 -----
   function syncRoute() {
     const query = new URLSearchParams();
@@ -317,6 +284,7 @@ export async function renderDates(container, route, ctx) {
     monthSum.hidden = unit !== 'day';
     day.hidden = unit !== 'day';
     periodSum.hidden = unit === 'day' || unit === 'all';
+    if (unit !== 'all') swipeHint('옆으로 밀어서 이전·다음으로 넘길 수 있어요');
   }
 
   // ----- 단계 바꾸기(확대·축소) -----

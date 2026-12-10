@@ -1,3 +1,5 @@
+// ※ 0.24.1(앱 제보 60)부터 판 가로 밀기는 단계(일→월→년)가 아니라 이전·다음 기간(달·해·10년)으로 바뀌었다.
+//   아래 단계 밀기 점검은 예전 F15 동작 기록으로 남기며 지금 main에서는 맞지 않는다(새 동작은 docs/api-contract.md 0.24.1 절).
 // F15 독립 UI 점검: 지시서 docs/tasks/F15-calendar-swipe.md의 사양 1~7과 계약 F12의 공개 이름만 기준으로 한다.
 // 구현 내부(클래스·변수·전용 CSS)를 참조하지 않는다. 터치 포인터(pointerType touch)는 CDP 터치 입력으로 흉내 낸다.
 // 실행(헤드리스 슬롯 배정 후에만): node tests/check_calendar_swipe.mjs   (MOA_TEST_ROOT=후보 트리, MOA_TEST_PYTHON=python)

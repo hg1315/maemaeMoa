@@ -3988,6 +3988,13 @@ body.is-selecting .tabbar {
   will-change: transform, opacity;
 }
 
+/* 가로 밀기(앱 제보 60): 손가락을 따라 판이 움직이고, 움직이는 동안은 카드 밖으로 넘치지 않게 자른다. */
+.is-swiping {
+  transform: translateX(var(--swipe-x, 0));
+}
+.is-swipe-clip {
+  overflow: hidden;
+}
 .zoom-title {
   min-width: 0;
   overflow-wrap: anywhere;

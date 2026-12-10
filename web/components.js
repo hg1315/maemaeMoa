@@ -1295,3 +1295,180 @@ export function makePressable(el, onPress) {
 export function pressChevron(onPress, label) {
   return h('button', { type: 'button', class: 'press-chevron', 'aria-label': label, onclick: () => onPress() }, h('span', { 'aria-hidden': 'true' }, '›'));
 }
+
+// ---------- 가로 밀기로 이전·다음 기간(앱 제보 60) ----------
+
+const SWIPE_EDGE = 24; // 화면 가장자리에서 시작한 밀기는 휴대폰의 뒤로 가기 몫이다
+const SWIPE_LOCK = 10; // 이만큼 움직여야 가로·세로를 정한다
+const SWIPE_RATIO = 1.5; // 가로가 세로의 1.5배를 넘어야 가로 밀기
+const SWIPE_EASE = 'cubic-bezier(0.2, 0, 0, 1)';
+
+/**
+ * 손을 뗐을 때 갈 방향: -1 이전, 1 다음, 0 제자리. 왼쪽으로 밀면(dx < 0) 다음.
+ * 판 너비의 18%(최소 48px)를 넘기거나, 24px 이상을 빠르게(0.5px/ms) 밀면 넘긴다. 못 가는 쪽이면 0.
+ */
+export function swipeOutcome(dx, ms, width, { canPrev = true, canNext = true } = {}) {
+  const dist = Math.abs(dx);
+  const far = dist >= Math.max(48, (width || 0) * 0.18);
+  const fast = dist >= 24 && ms > 0 && dist / ms >= 0.5;
+  if (!far && !fast) return 0;
+  const dir = dx < 0 ? 1 : -1;
+  return (dir < 0 ? canPrev : canNext) ? dir : 0;
+}
+
+/** 손가락을 따라갈 거리. 못 가는 쪽으로는 1/3만 따라가 끝이라는 느낌을 준다. */
+export function swipeDrag(dx, { canPrev = true, canNext = true } = {}) {
+  const allowed = dx < 0 ? canNext : canPrev;
+  return allowed ? dx : dx / 3;
+}
+
+/**
+ * el 위의 가로 밀기(터치·펜)로 이전·다음으로 간다. 세로 스크롤은 그대로(el에 touch-action: pan-y), 칸 누름도 그대로다.
+ * resolve(): 지금 움직일 판 { target, canPrev, canNext, go(dir) } 또는 null(밀기 없음).
+ * 손가락을 따라 target이 움직이고, 놓으면 넘기며 미끄러지거나 제자리로 돌아온다. 움직임 줄이기면 바로 넘긴다.
+ */
+export function attachSwipe(el, { resolve }) {
+  let s = null;
+  let swipedAt = 0;
+  let busy = false;
+
+  const place = (target, x) => {
+    target.style.setProperty('--swipe-x', `${x}px`);
+    target.classList.add('is-swiping');
+    if (target.parentElement) target.parentElement.classList.add('is-swipe-clip');
+  };
+  const unplace = (target) => {
+    target.classList.remove('is-swiping');
+    target.style.removeProperty('--swipe-x');
+    if (target.parentElement) target.parentElement.classList.remove('is-swipe-clip');
+  };
+  const animate = (target, frames, opts) => {
+    if (typeof target.animate !== 'function') return Promise.resolve(null);
+    const anim = target.animate(frames, opts);
+    return anim.finished.then(() => anim, () => anim);
+  };
+
+  async function settle(cur, x, dir) {
+    const { target } = cur;
+    if (!dir) {
+      unplace(target);
+      if (reducedMotion() || !x) return;
+      busy = true;
+      await animate(target, [{ transform: `translateX(${x}px)` }, { transform: 'none' }], { duration: 180, easing: SWIPE_EASE });
+      busy = false;
+      return;
+    }
+    if (reducedMotion()) {
+      unplace(target);
+      cur.go(dir);
+      return;
+    }
+    busy = true;
+    const width = target.getBoundingClientRect().width || el.clientWidth || 300;
+    if (target.parentElement) target.parentElement.classList.add('is-swipe-clip');
+    const out = await animate(
+      target,
+      [{ transform: `translateX(${x}px)`, opacity: 1 }, { transform: `translateX(${-dir * width}px)`, opacity: 0 }],
+      { duration: 160, easing: 'ease-in', fill: 'forwards' },
+    );
+    unplace(target);
+    if (target.parentElement) target.parentElement.classList.add('is-swipe-clip');
+    cur.go(dir);
+    if (out) out.cancel();
+    const next = resolve();
+    const incoming = next && next.target ? next.target : target;
+    if (incoming.parentElement) incoming.parentElement.classList.add('is-swipe-clip');
+    await animate(
+      incoming,
+      [{ transform: `translateX(${dir * width * 0.35}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
+      { duration: 220, easing: SWIPE_EASE },
+    );
+    if (target.parentElement) target.parentElement.classList.remove('is-swipe-clip');
+    if (incoming.parentElement) incoming.parentElement.classList.remove('is-swipe-clip');
+    busy = false;
+  }
+
+  el.addEventListener('pointerdown', (event) => {
+    swipedAt = 0;
+    if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
+    // 두 번째 손가락이면 지금 밀기를 버린다(확대·두 손가락 동작).
+    if (!event.isPrimary) {
+      if (s) {
+        if (s.x && s.cur) unplace(s.cur.target);
+        s = null;
+      }
+      return;
+    }
+    const nearEdge = event.clientX < SWIPE_EDGE || event.clientX > window.innerWidth - SWIPE_EDGE;
+    const cur = busy || nearEdge ? null : resolve();
+    s = cur && cur.target ? { id: event.pointerId, x0: event.clientX, y0: event.clientY, t0: event.timeStamp, cur, horizontal: false, x: 0 } : null;
+  });
+  el.addEventListener('pointermove', (event) => {
+    if (!s || s.id !== event.pointerId) return;
+    const dx = event.clientX - s.x0;
+    const dy = event.clientY - s.y0;
+    if (!s.horizontal) {
+      if (Math.abs(dx) < SWIPE_LOCK && Math.abs(dy) < SWIPE_LOCK) return;
+      if (Math.abs(dx) < Math.abs(dy) * SWIPE_RATIO) {
+        s = null; // 세로 스크롤
+        return;
+      }
+      s.horizontal = true;
+    }
+    if (reducedMotion()) return;
+    s.x = swipeDrag(dx, s.cur);
+    place(s.cur.target, s.x);
+  });
+  el.addEventListener('pointerup', (event) => {
+    if (!s || s.id !== event.pointerId) return;
+    const cur = s;
+    s = null;
+    if (!cur.horizontal) return;
+    swipedAt = Date.now();
+    const width = cur.cur.target.getBoundingClientRect().width || el.clientWidth;
+    const dir = swipeOutcome(event.clientX - cur.x0, event.timeStamp - cur.t0, width, cur.cur);
+    settle(cur.cur, cur.x, dir);
+  });
+  el.addEventListener('pointercancel', (event) => {
+    if (!s || s.id !== event.pointerId) return;
+    const cur = s;
+    s = null;
+    if (cur.horizontal) settle(cur.cur, cur.x, 0);
+  });
+  // 가로로 정한 밀기는 브라우저의 관성 스크롤이 시작되지 않게 막는다(빠른 밀기 뒤 첫 탭이 사라지지 않게, F15).
+  el.addEventListener(
+    'touchmove',
+    (event) => {
+      if (s && s.horizontal && event.touches.length === 1 && event.cancelable) event.preventDefault();
+    },
+    { passive: false },
+  );
+  // 민 손가락을 뗄 때 생기는 click은 칸 누름이 아니다.
+  el.addEventListener(
+    'click',
+    (event) => {
+      // go()가 ‹ › 단추를 누르는 프로그램 click(isTrusted=false)은 막지 않는다.
+      if (!event.isTrusted || !swipedAt || Date.now() - swipedAt > 600) return;
+      swipedAt = 0;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+}
+
+const SWIPE_HINT_KEY = 'moa-swipe-hint';
+let swipeHintShown = false;
+
+/** 처음 한 번만 짧은 알림(토스트)으로 밀어서 넘길 수 있다고 알린다. 손가락 기기에서만, 본 것은 이 기기에 기억한다. */
+export function swipeHint(message = '옆으로 밀어서 넘길 수 있어요') {
+  if (swipeHintShown || !hasCoarsePointer()) return;
+  swipeHintShown = true;
+  try {
+    if (localStorage.getItem(SWIPE_HINT_KEY) === '1') return;
+    localStorage.setItem(SWIPE_HINT_KEY, '1');
+  } catch {
+    // 저장소를 못 쓰면 이번 화면 동안만 기억한다.
+  }
+  toast(message);
+}
