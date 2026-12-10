@@ -47,6 +47,11 @@ import com.maemaemoa.app.core.StatusLine
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * 본 화면: 연결한 서버의 웹앱을 그대로 띄운다. 띄우기 전에 기기 토큰으로 웹 세션을 받아 로그인된 상태로 만든다.
@@ -54,6 +59,10 @@ import java.util.concurrent.Executors
  */
 class MainActivity : ComponentActivity() {
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    // 일시키기는 재연결·서버 이동과 분리하고, 실행 중 작업 뒤에 새 요청을 쌓지 않는다.
+    private val wakeExecutor = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, SynchronousQueue())
+    private var wakeFuture: Future<*>? = null
+    private var wakeCall: MoaApi.WakeCall? = null
     private lateinit var connection: Connection
     private lateinit var web: WebView
     private lateinit var errorPanel: View
@@ -169,7 +178,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestWake() {
-        if (waking) return
+        if (waking || wakeExecutor.activeCount > 0) return
         if (AppSettings(this).disconnected || ConnectionStore(this).load() == null) {
             findViewById<View>(R.id.wake_container).visibility = View.GONE
             return
@@ -189,24 +198,43 @@ class MainActivity : ComponentActivity() {
             interpolator = LinearInterpolator()
         })
         // 응답을 기다려도 최대 10초에 복귀하고, 늦게 도착한 결과는 요청 번호로 구분해 무시한다.
-        wakeHandler.postDelayed({ finishWake(generation, Result.failure(IOException())) }, 10_000)
+        wakeHandler.postDelayed({
+            cancelWake()
+            finishWake(generation, Result.failure(IOException()))
+        }, 10_000)
         runCatching {
             getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(20, VibrationEffect.DEFAULT_AMPLITUDE))
         }
         val current = connection
-        executor.execute {
-            val outcome = runCatching { MoaApi(current.origin, current.token).wake() }
-            runOnUiThread {
-                if (isFinishing || isDestroyed || !waking || generation != wakeGeneration) return@runOnUiThread
-                val remaining = (3_000 - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0)
-                wakeHandler.postDelayed({ finishWake(generation, outcome) }, remaining)
+        val call = MoaApi(current.origin, current.token).wakeCall()
+        wakeCall = call
+        try {
+            wakeFuture = wakeExecutor.submit {
+                val outcome = runCatching { call.execute() }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || !waking || generation != wakeGeneration) return@runOnUiThread
+                    val remaining = (3_000 - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0)
+                    wakeHandler.postDelayed({ finishWake(generation, outcome) }, remaining)
+                }
             }
+        } catch (_: RejectedExecutionException) {
+            cancelWake()
+            wakeHandler.postDelayed({ finishWake(generation, Result.failure(IOException())) }, 3_000)
         }
+    }
+
+    private fun cancelWake() {
+        wakeFuture?.cancel(true)
+        wakeFuture = null
+        wakeCall?.cancel()
+        wakeCall = null
     }
 
     private fun finishWake(generation: Int, outcome: Result<Boolean>) {
         if (isFinishing || isDestroyed || !waking || generation != wakeGeneration) return
         waking = false
+        wakeFuture = null
+        wakeCall = null
         wakeHandler.removeCallbacksAndMessages(null)
         wakeWorking.clearAnimation()
         wakeWorking.visibility = View.GONE
@@ -223,6 +251,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         waking = false
+        cancelWake()
+        wakeExecutor.shutdownNow()
         wakeHandler.removeCallbacksAndMessages(null)
         if (::wakeWorking.isInitialized) wakeWorking.clearAnimation()
         executor.shutdownNow()

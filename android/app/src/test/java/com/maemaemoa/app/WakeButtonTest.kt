@@ -18,10 +18,16 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowToast
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Future
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /** 계약 0.25.0 / Android 0.21.0: 기기 토큰 요청·결과 안내·연결 상태·터치 영역. */
 class WakeButtonTest : RoboTestBase() {
+    private fun runningWake(main: MainActivity): Future<*> = MainActivity::class.java.getDeclaredField("wakeFuture").let {
+        it.isAccessible = true
+        it.get(main) as Future<*>
+    }
     private fun open(server: FakeMoaServer): MainActivity {
         connect(server.origin)
         val main = Robolectric.buildActivity(MainActivity::class.java).setup().get()
@@ -184,11 +190,85 @@ class WakeButtonTest : RoboTestBase() {
         try {
             button.performClick()
             idleUntil("요청 도착") { server.paths().contains("POST /api/issues/wake") }
+            val future = runningWake(main)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
+            assertTrue("화면 복귀와 함께 네트워크 Future도 취소한다", future.isCancelled)
             assertTrue(button.isEnabled)
             assertEquals("일시키기", button.text.toString())
             assertEquals(View.GONE, main.findViewById<View>(R.id.wake_working).visibility)
             assertEquals("요청하지 못했습니다. 연결을 확인해 주세요", ShadowToast.getTextOfLatestToast())
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun wakeRequestDoesNotDelayServerMove() {
+        val release = CountDownLatch(1)
+        val previous = server { request ->
+            if (request.path == "/api/issues/wake") {
+                release.await(5, TimeUnit.SECONDS)
+                FakeMoaServer.Response(200, """{"accepted":true}""")
+            } else FakeMoaServer.happy(request)
+        }
+        val main = open(previous)
+        val next = server()
+        try {
+            main.findViewById<Button>(R.id.request_wake).performClick()
+            idleUntil("확인 요청 도착") { previous.paths().contains("POST /api/issues/wake") }
+            main.switchServer(next.origin)
+            idleUntil("확인 요청 응답 전 서버 이동", timeoutMillis = 3_000) {
+                ConnectionStore(app).load()?.origin == next.origin
+            }
+            assertEquals(1L, release.count)
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun busyWakeWorkerDoesNotQueueAnotherRequest() {
+        val server = server()
+        val main = open(server)
+        val worker = MainActivity::class.java.getDeclaredField("wakeExecutor").let {
+            it.isAccessible = true
+            it.get(main) as ThreadPoolExecutor
+        }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            worker.submit {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+            assertTrue(entered.await(1, TimeUnit.SECONDS))
+            repeat(5) { main.findViewById<Button>(R.id.request_wake).performClick() }
+            assertTrue(worker.queue.isEmpty())
+            assertFalse(server.paths().contains("POST /api/issues/wake"))
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun destroyingScreenCancelsPendingWakeFuture() {
+        val release = CountDownLatch(1)
+        val server = server { request ->
+            if (request.path == "/api/issues/wake") {
+                release.await(5, TimeUnit.SECONDS)
+                FakeMoaServer.Response(200, """{"accepted":true}""")
+            } else FakeMoaServer.happy(request)
+        }
+        connect(server.origin)
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val main = controller.get()
+        try {
+            idleUntil("웹앱 열기") { shadowOf(main.findViewById<WebView>(R.id.web)).lastLoadedUrl != null }
+            main.findViewById<Button>(R.id.request_wake).performClick()
+            idleUntil("요청 도착") { server.paths().contains("POST /api/issues/wake") }
+            val future = runningWake(main)
+            controller.pause().stop().destroy()
+            assertTrue(future.isCancelled)
         } finally {
             release.countDown()
         }

@@ -2,9 +2,11 @@ package com.maemaemoa.app.core
 
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 서버가 오류로 답했을 때. detail은 서버의 한국어 문장(화면에 그대로 보여 줄 수 있다).
@@ -44,9 +46,43 @@ class MoaApi(
     fun me(): Map<String, Any?> = MiniJson.parseObject(request("GET", "/api/devices/me").body)
 
     /** 제보 확인을 요청한다. 본문·제보 내용은 보내지 않는다. */
-    fun wake(): Boolean {
-        val json = MiniJson.parseObject(request("POST", "/api/issues/wake", timeoutMillis = 10_000).body)
-        return json["accepted"] as? Boolean ?: throw ApiException(500, "서버 응답을 읽지 못했습니다.")
+    fun wake(): Boolean = wakeCall().execute()
+
+    fun wakeCall(): WakeCall = WakeCall(open("POST", "/api/issues/wake", auth = true))
+
+    /** 기기 토큰 요청 하나. 취소 뒤에는 전송을 시작하거나 결과를 반환하지 않는다. */
+    inner class WakeCall internal constructor(private val connection: HttpURLConnection) {
+        private val cancelled = AtomicBoolean(false)
+
+        init {
+            connection.connectTimeout = 8_000
+            connection.readTimeout = 8_000
+        }
+
+        fun execute(): Boolean = observed {
+            try {
+                checkCancelled()
+                val response = read(connection)
+                checkCancelled()
+                val json = MiniJson.parseObject(response.body)
+                json["accepted"] as? Boolean ?: throw ApiException(500, "서버 응답을 읽지 못했습니다.")
+            } finally {
+                connection.disconnect()
+            }
+        }
+
+        fun cancel() {
+            if (!cancelled.compareAndSet(false, true)) return
+            // disconnect가 소켓 읽기 종료를 기다려도 화면 스레드를 붙잡지 않는다.
+            Thread({ runCatching { connection.disconnect() } }, "moa-wake-cancel").apply {
+                isDaemon = true
+                start()
+            }
+        }
+
+        private fun checkCancelled() {
+            if (cancelled.get() || Thread.currentThread().isInterrupted) throw InterruptedIOException("요청이 취소되었습니다.")
+        }
     }
 
     /** 웹 화면용 세션을 받아 Set-Cookie 값을 돌려준다(WebView의 쿠키 저장소에 그대로 넣는다). */
@@ -141,16 +177,11 @@ class MoaApi(
         throw error
     }
 
-    private fun request(method: String, path: String, body: String? = null, auth: Boolean = true, cookie: String? = null,
-                        timeoutMillis: Int? = null): Response =
-        observed { requestOnce(method, path, body, auth, cookie, timeoutMillis) }
+    private fun request(method: String, path: String, body: String? = null, auth: Boolean = true, cookie: String? = null): Response =
+        observed { requestOnce(method, path, body, auth, cookie) }
 
-    private fun requestOnce(method: String, path: String, body: String?, auth: Boolean, cookie: String?, timeoutMillis: Int?): Response {
+    private fun requestOnce(method: String, path: String, body: String?, auth: Boolean, cookie: String?): Response {
         val connection = open(method, path, auth)
-        if (timeoutMillis != null) {
-            connection.connectTimeout = timeoutMillis
-            connection.readTimeout = timeoutMillis
-        }
         if (cookie != null) connection.setRequestProperty("Cookie", cookie)
         try {
             if (body != null) {
