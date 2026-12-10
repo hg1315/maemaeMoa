@@ -353,7 +353,7 @@ function holdingCostCard(scope, holdingsHref) {
         h(
           'p',
           { class: 'hint' },
-          '지금 보유한 종목의 원가(수량×평균 단가)입니다. 사고팔면 바로 바뀝니다.',
+          '지금 보유한 종목의 원가입니다. 증권사 기준 맞춤을 반영하며 사고팔면 바로 바뀝니다.',
           unknown > 0 ? ` 원가를 모르는 종목 ${groupDigits(unknown)}개는 빠졌습니다.` : '',
         ),
       );

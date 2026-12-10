@@ -3,7 +3,7 @@
 
 import { h } from './dom.js';
 import { getHoldings } from './state.js';
-import { baselineRow } from './holding-baseline.js';
+import { baselineCostRow, baselineRow } from './holding-baseline.js';
 import { formatShares, formatWon, groupDigits, isNum } from './format.js';
 import { formatDateWeekday, isValidYmd } from './dates.js';
 import { instrumentHash } from './view-instruments.js';
@@ -65,7 +65,7 @@ function holdingCard(item, onChanged) {
       { class: 'hold-kv' },
       row('수량', formatShares(qty)),
       row('평균 단가', formatWon(num(item.avg_price))),
-      row('원가', formatWon(num(item.cost))),
+      baselineCostRow(item, { onChanged }),
     ),
     h('p', { class: 'hint' }, `기록: 매수 ${formatShares(num(item.buy_quantity))} · 매도 ${formatShares(num(item.sell_quantity))}`),
     dates ? h('p', { class: 'hint hold-dates num' }, dates) : null,

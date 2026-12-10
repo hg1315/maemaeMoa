@@ -36,6 +36,10 @@ def upgrade(connection: sqlite3.Connection, version: int) -> None:
         _monthly_profit(connection)
     if version < 8:
         _holding_baselines(connection)
+    if version < 9:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(holding_baselines)")}
+        if "cost" not in columns:
+            connection.execute("ALTER TABLE holding_baselines ADD COLUMN cost INTEGER")
 
 
 def _holding_baselines(connection: sqlite3.Connection) -> None:

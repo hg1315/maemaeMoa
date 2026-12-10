@@ -1,9 +1,9 @@
 """증권사 기준으로 맞추기(계약 0.24.0, 앱 제보 58): 종목별 보유 기준점.
 
-증권사 앱이 보여 주는 보유 수량·평균 단가를 그날의 기준점으로 적어 둔다. 보유 추정(ledger_stats.positions)은
+증권사 앱이 보여 주는 수량과 평균 단가 또는 원가를 그날의 기준점으로 적어 둔다. 보유 추정(ledger_stats.positions)은
 그날 거래까지 반영한 뒤 이 값으로 덮고 이후 거래를 이어 계산한다. 거래 행은 바꾸지 않는다.
 
-- 표는 database.SCHEMA(8판)가 만든다. 종목 열쇠·날짜마다 하나이고 PUT은 통째로 쓴다(없으면 만든다).
+- 표는 database.SCHEMA(9판)가 만든다. 원가 입력은 정수 합계를 보존하고, 기존 행은 평균 단가를 쓴다.
 - 검증 오류(422) 본문은 거래와 같이 {"detail", "field"}(ledger.FieldError).
 """
 
@@ -21,14 +21,14 @@ from starlette.responses import JSONResponse
 
 from . import ledger, metadata
 from .errors import ApiError
-from .ledger_stats import _exact_avg, round_won
+from .ledger_stats import baseline_cost, round_won
 from .metadata import _given, name_key, normalize_name
 
 if TYPE_CHECKING:
     from .runtime import Runtime
 
 PATH = "/api/holdings/baselines"
-FIELDS = ("instrument", "date", "quantity", "avg_price")
+FIELDS = ("instrument", "date", "quantity", "avg_price", "cost")
 NOT_FOUND = "보유 기준점을 찾을 수 없습니다."
 _LIMIT = ledger.NUMBER_LIMIT
 
@@ -55,7 +55,8 @@ def parse_day(value: Any) -> str:
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    # 큰 정수를 float로 바꾸면 math.isfinite 자체가 OverflowError를 낸다.
+    return not isinstance(value, bool) and (isinstance(value, int) or isinstance(value, float) and math.isfinite(value))
 
 
 def parse_body(payload: Any) -> dict[str, Any]:
@@ -70,7 +71,21 @@ def parse_body(payload: Any) -> dict[str, Any]:
         raise ledger.FieldError("보유 수량을 0 이상의 정수로 입력해 주세요.", "quantity")
     quantity = int(quantity)
     if quantity >= _LIMIT:
-        raise ledger.FieldError("보유 수량이 너무 큽니다.", "quantity")
+        raise ApiError(400, "보유 수량이 너무 큽니다.")
+    if ("avg_price" in payload) == ("cost" in payload):
+        raise ledger.FieldError("평균 단가 또는 원가 중 하나만 입력해 주세요.", None)
+    if "cost" in payload:
+        cost = payload["cost"]
+        if not _is_number(cost) or cost < 0 or cost != int(cost):
+            raise ledger.FieldError("원가를 0 이상의 정수로 입력해 주세요.", "cost")
+        if cost >= _LIMIT:
+            raise ApiError(400, "원가가 너무 큽니다.")
+        if quantity > 0 and cost == 0:
+            raise ledger.FieldError("보유 수량이 있으면 원가를 입력해 주세요.", "cost")
+        if quantity == 0 and cost != 0:
+            raise ledger.FieldError("보유 수량이 0이면 원가도 0으로 입력해 주세요.", "cost")
+        return {"instrument": instrument, "date": day, "quantity": quantity,
+                "avg_price": int(cost) / quantity if quantity else 0, "cost": int(cost)}
     avg_price = payload.get("avg_price")
     if not _is_number(avg_price) or avg_price < 0:
         raise ledger.FieldError("평균 단가를 0 이상의 숫자로 입력해 주세요.", "avg_price")
@@ -79,13 +94,13 @@ def parse_body(payload: Any) -> dict[str, Any]:
     except InvalidOperation:
         raise ledger.FieldError("평균 단가를 0 이상의 숫자로 입력해 주세요.", "avg_price") from None
     if exact >= _LIMIT or quantity * exact >= _LIMIT:
-        raise ledger.FieldError("평균 단가가 너무 큽니다.", "avg_price")
+        raise ApiError(400, "평균 단가가 너무 큽니다.")
     if exact != exact.quantize(Decimal("0.01")):
         raise ledger.FieldError("평균 단가는 소수 둘째 자리까지 입력할 수 있습니다.", "avg_price")
     if quantity > 0 and exact == 0:
         raise ledger.FieldError("보유 수량이 있으면 평균 단가를 입력해 주세요.", "avg_price")
     value = int(exact) if exact == exact.to_integral_value() else float(exact)
-    return {"instrument": instrument, "date": day, "quantity": quantity, "avg_price": value}
+    return {"instrument": instrument, "date": day, "quantity": quantity, "avg_price": value, "cost": None}
 
 
 # ── 저장과 조회 ─────────────────────────────────────────────────────
@@ -96,12 +111,13 @@ def _number(value: Any) -> int | float:
 
 
 def _item(row: sqlite3.Row) -> dict[str, Any]:
-    cost = row["quantity"] * _exact_avg(row["avg_price"])
+    cost = baseline_cost(row)
+    avg_price = float(cost / row["quantity"]) if row["cost"] is not None and row["quantity"] else row["avg_price"]
     return {
         "instrument": row["display"],
         "date": row["date"],
         "quantity": row["quantity"],
-        "avg_price": _number(row["avg_price"]),
+        "avg_price": _number(avg_price),
         "cost": round_won(cost),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -109,7 +125,7 @@ def _item(row: sqlite3.Row) -> dict[str, Any]:
 
 
 _SELECT = (
-    "SELECT b.instrument_key, b.date, b.quantity, b.avg_price, b.created_at, b.updated_at, "
+    "SELECT b.instrument_key, b.date, b.quantity, b.avg_price, b.cost, b.created_at, b.updated_at, "
     "COALESCE(i.name, b.instrument) AS display FROM holding_baselines b "
     "LEFT JOIN instruments i ON i.name_key = b.instrument_key"
 )
@@ -134,11 +150,12 @@ def put_baseline(connection: sqlite3.Connection, values: dict[str, Any]) -> dict
     display, key = ledger._resolve_instrument(connection, values["instrument"], None)
     now = ledger._now()
     connection.execute(
-        "INSERT INTO holding_baselines (instrument_key, instrument, date, quantity, avg_price, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(instrument_key, date) DO UPDATE SET "
+        "INSERT INTO holding_baselines (instrument_key, instrument, date, quantity, avg_price, cost, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(instrument_key, date) DO UPDATE SET "
         "instrument = excluded.instrument, quantity = excluded.quantity, avg_price = excluded.avg_price, "
+        "cost = excluded.cost, "
         "updated_at = excluded.updated_at",
-        (key, display, values["date"], values["quantity"], values["avg_price"], now, now),
+        (key, display, values["date"], values["quantity"], values["avg_price"], values["cost"], now, now),
     )
     item = get_baseline(connection, key, values["date"])
     assert item is not None

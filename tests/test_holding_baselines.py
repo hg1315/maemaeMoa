@@ -1,4 +1,4 @@
-"""증권사 기준으로 맞추기(보유 기준점) 계약 테스트. 기준: docs/api-contract.md "0.24.0 증권사 기준으로 맞추기".
+"""증권사 기준으로 맞추기 계약 테스트. 기준: docs/api-contract.md 0.24.0·0.24.5.
 
 숫자는 지어낸 작은 값이다. 기대값은 이동평균법으로 손 계산했다.
 """
@@ -16,6 +16,13 @@ BASELINE_KEYS = {"instrument", "date", "quantity", "avg_price", "cost", "created
 
 
 class BaselineCase(HoldingsCase):
+    def put_cost(self, instrument, date, quantity, cost):
+        response = self.client.put(PATH, json={"instrument": instrument, "date": date,
+                                               "quantity": quantity, "cost": cost})
+        self.assertEqual(response.status_code, 200, response.text[:300])
+        self.assertEqual(set(response.json()), BASELINE_KEYS)
+        return response.json()
+
     def put_baseline(self, instrument, date, quantity, avg_price):
         response = self.client.put(PATH, json={"instrument": instrument, "date": date, "quantity": quantity,
                                                "avg_price": avg_price})
@@ -138,8 +145,6 @@ class BaselineApiTests(BaselineCase):
             ({**good, "quantity": "3"}, "quantity"),
             ({**good, "avg_price": -1}, "avg_price"),
             ({**good, "avg_price": 1.234}, "avg_price"),
-            ({**good, "avg_price": 1e30}, "avg_price"),
-            ({**good, "avg_price": 10**40}, "avg_price"),
             ({**good, "avg_price": 0}, "avg_price"),
             ({**good, "avg_price": None}, "avg_price"),
             ({**good, "note": "x"}, None),
@@ -176,8 +181,103 @@ class BaselineApiTests(BaselineCase):
         self.assertTrue(self.login().is_success)
         connection = sqlite3.connect(path)
         try:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 8)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 9)
         finally:
             connection.close()
         self.assertEqual(self.holding("기아")["cost"], 1000, "거래는 그대로")
         self.assertEqual(self.put_baseline("기아", "2026-01-06", 10, 90)["cost"], 900)
+
+
+class BaselineCostTests(BaselineCase):
+    def test_exact_cost_in_baselines_holdings_and_home_map_source(self):
+        saved = self.put_cost("가상종목", "2026-01-06", 3, 100)
+        self.assertEqual(saved["cost"], 100)
+        self.assertAlmostEqual(saved["avg_price"], 100 / 3)
+        self.assertEqual(self.get_json(PATH)["items"], [saved])
+        for scope in ("all", "confirmed"):
+            held = self.holding("가상종목", scope=scope)
+            self.assertEqual((held["quantity"], held["cost"], held["avg_price"]), (3, 100, 33))
+            # 홈 합계는 같은 지도 API의 cost를 더한다. 표시 평균 33 × 3으로 역산하면 99가 되어 틀린다.
+            mapped = self.get_json("/api/instruments/map", scope=scope)["items"]
+            self.assertEqual([(r["quantity"], r["cost"], r["avg_price"]) for r in mapped], [(3, 100, 33)])
+        self.assertEqual(self.holdings(as_of="2026-01-05")["items"], [])
+
+    def test_trades_continue_from_unrounded_cost(self):
+        self.put_cost("가상종목", "2026-01-06", 3, 100)
+        self.sell("2026-01-07", "가상종목", 1)
+        self.buy("2026-01-08", "가상종목", 1, amount=1)
+        held = self.holding("가상종목")
+        # 100 × 2/3 + 1 = 203/3 → 68, 평균 203/9 → 23. 중간 반올림하지 않는다.
+        self.assertEqual((held["quantity"], held["cost"], held["avg_price"]), (3, 68, 23))
+
+    def test_cost_half_won_average_and_zero_quantity(self):
+        self.put_cost("가상종목", "2026-01-06", 2, 1)
+        self.assertEqual((self.holding("가상종목")["cost"], self.holding("가상종목")["avg_price"]), (1, 1))
+        zero = self.put_cost("가상종목", "2026-01-07", 0, 0)
+        self.assertEqual((zero["quantity"], zero["cost"], zero["avg_price"]), (0, 0, 0))
+        self.assertEqual((self.holding("가상종목")["cost"], self.holding("가상종목")["avg_price"]), (0, None))
+
+    def test_switching_input_mode_and_delete(self):
+        self.buy("2026-01-05", "가상종목", 3, amount=60)
+        first = self.put_cost("가상종목", "2026-01-06", 3, 100)
+        price = self.put_baseline("가상종목", "2026-01-06", 3, 25.25)
+        self.assertEqual(price["created_at"], first["created_at"])
+        self.assertEqual((price["avg_price"], price["cost"]), (25.25, 76))
+        self.assertEqual(self.holding("가상종목")["cost"], 76)
+        self.put_cost("가상종목", "2026-01-06", 3, 101)
+        self.assertEqual(self.holding("가상종목")["cost"], 101)
+        self.assertEqual(self.client.delete(PATH, params={"instrument": "가상종목", "date": "2026-01-06"}).status_code, 200)
+        self.assertEqual(self.holding("가상종목")["cost"], 60)
+
+    def test_cost_validation(self):
+        good = {"instrument": "가상종목", "date": "2026-01-06", "quantity": 3, "cost": 100}
+        for extra, field in (({"cost": -1}, "cost"), ({"cost": 0}, "cost"), ({"cost": 1.5}, "cost"),
+                             ({"cost": True}, "cost"), ({"cost": "100"}, "cost"), ({"cost": None}, "cost"),
+                             ({"quantity": 0}, "cost"), ({"avg_price": 10}, None)):
+            with self.subTest(extra=extra):
+                response = self.client.put(PATH, json={**good, **extra})
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json()["field"], field)
+        del good["cost"]
+        response = self.client.put(PATH, json=good)
+        self.assertEqual(response.status_code, 422)
+        self.assertIsNone(response.json()["field"])
+        self.assertEqual(self.get_json(PATH)["items"], [])
+
+    def test_huge_numbers_return_400_and_do_not_overwrite(self):
+        saved = self.put_cost("가상종목", "2026-01-06", 3, 100)
+        for key in ("quantity", "avg_price", "cost"):
+            for value in (10**13, 1e30, 10**40, 10**400):
+                body = {"instrument": "가상종목", "date": "2026-01-06", "quantity": 3, "avg_price": 10}
+                if key == "cost":
+                    del body["avg_price"]
+                body[key] = value
+                with self.subTest(key=key, value=value):
+                    response = self.client.put(PATH, json=body)
+                    self.assert_error(response, 400)
+                    self.assertEqual(set(response.json()), {"detail"})
+        response = self.client.put(PATH, json={"instrument": "가상종목", "date": "2026-01-06",
+                                               "quantity": 3, "avg_price": 4 * 10**12})
+        self.assert_error(response, 400)
+        self.assertEqual(self.get_json(PATH)["items"], [saved])
+
+    def test_v8_migration_preserves_baseline_trades_and_account(self):
+        self.buy("2026-01-05", "가상종목", 3, amount=60)
+        before = self.put_baseline("가상종목", "2026-01-06", 4, 25.25)
+        trades = self.trades()
+        self.server.close()
+        path = self.data_dir / "moa.sqlite3"
+        with sqlite3.connect(path) as connection:
+            connection.execute("ALTER TABLE holding_baselines DROP COLUMN cost")
+            connection.execute("PRAGMA user_version = 8")
+        self.server = self.start_server(self.data_dir)
+        self.client = self.server.client
+        self.assertTrue(self.login().is_success)
+        with sqlite3.connect(path) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 9)
+            self.assertIsNone(connection.execute("SELECT cost FROM holding_baselines").fetchone()[0])
+        self.assertEqual(self.get_json(PATH)["items"], [before])
+        self.assertEqual(self.trades(), trades)
+        self.assertEqual(self.holding("가상종목")["cost"], 101)
+        self.put_cost("가상종목", "2026-01-06", 3, 100)
+        self.assertEqual(self.holding("가상종목")["cost"], 100)

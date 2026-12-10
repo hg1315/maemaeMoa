@@ -235,7 +235,7 @@ class _Position:
     def rebase(self, row: sqlite3.Row) -> None:
         """증권사 기준점(앱 제보 58): 그날까지의 계산을 버리고 수량·원가를 기준점 값으로 덮는다. 사유도 지운다."""
         self.quantity = row["quantity"]
-        self.cost = row["quantity"] * _exact_avg(row["avg_price"]) if row["quantity"] > 0 else Fraction(0)
+        self.cost = baseline_cost(row) if row["quantity"] > 0 else Fraction(0)
         self.issues.clear()
         self.adjusted_at = row["date"]
 
@@ -306,7 +306,7 @@ def positions(connection: sqlite3.Connection, as_of: str | None, scope: str) -> 
     # 증권사 기준점(계약 0.24.0): 범위와 상관없이 as_of까지의 것을 종목·날짜 순으로.
     pending: dict[str, list[sqlite3.Row]] = {}
     for base in connection.execute(
-        "SELECT b.instrument_key, b.date, b.quantity, b.avg_price, COALESCE(i.name, b.instrument) AS display "
+        "SELECT b.instrument_key, b.date, b.quantity, b.avg_price, b.cost, COALESCE(i.name, b.instrument) AS display "
         "FROM holding_baselines b LEFT JOIN instruments i ON i.name_key = b.instrument_key "
         "WHERE ? IS NULL OR b.date <= ? ORDER BY b.instrument_key, b.date DESC",
         (as_of, as_of),
@@ -342,6 +342,11 @@ def positions(connection: sqlite3.Connection, as_of: str | None, scope: str) -> 
 def _exact_avg(value: Any) -> Fraction:
     """저장된 평균 단가(정수 또는 소수 둘째 자리까지의 REAL)를 정확한 분수로."""
     return Fraction(Decimal(repr(value))) if isinstance(value, float) else Fraction(value)
+
+
+def baseline_cost(row: sqlite3.Row) -> Fraction:
+    """입력 원가가 있으면 그대로, 기존 평균 단가 기준점이면 반올림 전 곱을 쓴다."""
+    return Fraction(row["cost"]) if row["cost"] is not None else row["quantity"] * _exact_avg(row["avg_price"])
 
 
 def holdings(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict[str, Any]:

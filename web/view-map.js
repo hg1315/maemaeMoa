@@ -10,7 +10,7 @@ import { NONE, foldName, formatCompact, formatCount, formatPercent, formatPnl, f
 import { dataTable } from './table.js';
 import { inflateSmall, squarify } from './treemap.js';
 import { dividendTotalsByName, incomeNode } from './dividends.js';
-import { baselineRow } from './holding-baseline.js';
+import { baselineCostRow, baselineRow } from './holding-baseline.js';
 
 const VIEWS = [
   ['map', '지도'],
@@ -271,7 +271,7 @@ function detailNode(item, divTotals, onChanged) {
     h(
       'dl',
       { class: 'sum-rows map-detail-rows' },
-      row('보유 원가', formatWon(num(item.cost))),
+      baselineCostRow(item, { onChanged, className: 'sum-row', label: '보유 원가' }),
       row('보유 수량', formatShares(num(item.quantity))),
       row('평균 단가', formatWon(num(item.avg_price))),
       row('매수 금액', formatWon(num(item.buy_amount))),

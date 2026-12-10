@@ -247,7 +247,7 @@ assert.equal(inOwnControl(value, card), false);
 assert.equal(inOwnControl(card, card), false);
 assert.equal(inOwnControl(node('button', card), card), true);
 // 증권사 기준으로 맞추기(앱 제보 58): 수량은 0 이상 정수, 평균 단가는 소수 둘째 자리까지.
-const { parseBaselineQuantity, parseBaselinePrice } = await import('../web/holding-baseline.js');
+const { parseBaselineQuantity, parseBaselinePrice, parseBaselineCost, baselinePreview } = await import('../web/holding-baseline.js');
 assert.equal(parseBaselineQuantity(' 1,200 '), 1200);
 assert.equal(parseBaselineQuantity('0'), 0);
 assert.equal(parseBaselineQuantity(''), null);
@@ -258,6 +258,17 @@ assert.equal(parseBaselinePrice('12.34'), 12.34);
 assert.equal(parseBaselinePrice(' '), null);
 assert.ok(Number.isNaN(parseBaselinePrice('1.234')));
 assert.ok(Number.isNaN(parseBaselinePrice('-1')));
+// 원가(앱 제보 66)는 원 단위 정수만 입력한다.
+assert.equal(parseBaselineCost('1,234원'), 1234);
+assert.equal(parseBaselineCost('0'), 0);
+assert.equal(parseBaselineCost(''), null);
+for (const text of ['1.5', '-1', '글자', '1e3']) assert.ok(Number.isNaN(parseBaselineCost(text)));
+assert.deepEqual(baselinePreview(3, 100, 'cost'), { avgPrice: 33, inputPrice: 33.33 });
+assert.deepEqual(baselinePreview(2, 1, 'cost'), { avgPrice: 1, inputPrice: 0.5 });
+assert.deepEqual(baselinePreview(50, 0.29, 'avg_price'), { cost: 15 });
+assert.equal(baselinePreview(0, 0, 'cost'), null);
+assert.equal(baselinePreview(3, null, 'cost'), null);
+assert.equal(baselinePreview(1, 10 ** 13, 'cost'), null);
 // 가로 밀기(앱 제보 60): 왼쪽으로 밀면 다음, 짧게 밀면 제자리, 빠르게 튕기면 넘기고, 못 가는 쪽은 제자리·1/3만 따라감.
 const { swipeOutcome, swipeDrag } = await import('../web/components.js');
 assert.equal(swipeOutcome(-80, 400, 360), 1);
@@ -344,6 +355,11 @@ assert.equal(dayToneClass('2026-12-09'), null);
   assert.equal(categoryCostTotals([{ category: 'stock', quantity: 0, cost: 0 }]), null, '모두 정리된 종목이면 숨김');
   assert.equal(categoryCostTotals([{ quantity: 1, cost: 100 }]), null, '구분 없는 옛 서버 응답이면 숨김');
   assert.equal(categoryCostTotals(undefined), null);
+  const exact = categoryCostTotals([{ category: 'stock', quantity: 3, avg_price: 33, cost: 100 },
+    { category: 'etf', quantity: 3, avg_price: 34, cost: 101 }]);
+  assert.equal(exact.stock.cost, 100, '평균 단가 표시값 33 × 3으로 원가를 역산하지 않는다');
+  assert.equal(exact.etf.cost, 101);
+  assert.equal(exact.total.cost, 201, '홈 합계는 입력한 원가를 그대로 더한다');
 }
 // 확인 안내(앱 제보 65): 홈에서 거래 내역으로 옮긴 글.
 {

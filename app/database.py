@@ -233,19 +233,21 @@ CREATE TABLE IF NOT EXISTS monthly_profit (
 CREATE INDEX IF NOT EXISTS monthly_profit_by_asset ON monthly_profit (asset_id);
 
 -- 8판(계약 0.24.0, 앱 제보 58): 종목별 보유 기준점. 종목 열쇠·날짜마다 하나. 거래는 바꾸지 않는다.
+-- 9판(계약 0.24.5, 앱 제보 66): 직접 입력한 정수 원가(cost). 기존 평균 단가 입력은 NULL.
 CREATE TABLE IF NOT EXISTS holding_baselines (
     instrument_key TEXT NOT NULL,
     instrument TEXT NOT NULL,
     date TEXT NOT NULL,
     quantity INTEGER NOT NULL,
     avg_price REAL NOT NULL,
+    cost INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (instrument_key, date)
 ) WITHOUT ROWID;
 """
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 DATABASE_NAME = "moa.sqlite3"
 
 
