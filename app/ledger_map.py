@@ -77,6 +77,7 @@ def instrument_map(connection: sqlite3.Connection, params: Mapping[str, str]) ->
                 "cost": position["cost"] if position else None,
                 "avg_price": position["avg_price"] if position else None,
                 "complete": position["complete"] if position else None,
+                "adjusted_at": position["adjusted_at"] if position else None,
                 "last_date": row["last_date"] if row is not None else position["last_date"],
             }
         )

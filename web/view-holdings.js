@@ -3,6 +3,7 @@
 
 import { h } from './dom.js';
 import { getHoldings } from './state.js';
+import { baselineRow } from './holding-baseline.js';
 import { formatShares, formatWon, groupDigits, isNum } from './format.js';
 import { formatDateWeekday, isValidYmd } from './dates.js';
 import { instrumentHash } from './view-instruments.js';
@@ -24,7 +25,7 @@ function issuesOf(item) {
   return texts;
 }
 
-function holdingCard(item) {
+function holdingCard(item, onChanged) {
   const name = typeof item.name === 'string' ? item.name : '';
   const qty = num(item.quantity);
   const issues = issuesOf(item);
@@ -54,6 +55,7 @@ function holdingCard(item) {
     issues.length
       ? h('ul', { class: 'hold-issues', 'aria-label': '계산이 완전하지 않은 까닭' }, issues.map((t) => h('li', null, t)))
       : null,
+    baselineRow(item, { onChanged }),
   );
 }
 
@@ -70,6 +72,8 @@ export async function renderHoldings({ body, rangeText, scope, ctx, scopeHash, e
     return;
   }
   const items = (Array.isArray(data.items) ? data.items : []).filter((i) => i && typeof i.name === 'string' && i.name);
+  // 맞추기·맞춤 지우기 뒤에는 이 칸만 다시 그린다(bumpData가 캐시를 비운다).
+  const reload = () => renderHoldings({ body, rangeText, scope, ctx, scopeHash, emptyAll });
   const excluded = data.excluded && typeof data.excluded === 'object' ? num(data.excluded.no_instrument) || 0 : 0;
 
   const nodes = [
@@ -102,7 +106,7 @@ export async function renderHoldings({ body, rangeText, scope, ctx, scopeHash, e
         { class: 'card dash-section' },
         h('h2', { class: 'section-title' }, `보유 중 ${groupDigits(held.length)}종목`),
         held.length
-          ? h('ul', { class: 'hold-list' }, held.map(holdingCard))
+          ? h('ul', { class: 'hold-list' }, held.map((i) => holdingCard(i, reload)))
           : h('p', { class: 'hint' }, '기록상 지금 보유한 종목이 없습니다. 모두 정리됐습니다.'),
       ),
     );
@@ -113,7 +117,7 @@ export async function renderHoldings({ body, rangeText, scope, ctx, scopeHash, e
         'details',
         { class: 'card filters hold-closed' },
         h('summary', { class: 'filters-summary' }, `정리된 종목 ${groupDigits(closed.length)}개`),
-        h('ul', { class: 'hold-list' }, closed.map(holdingCard)),
+        h('ul', { class: 'hold-list' }, closed.map((i) => holdingCard(i, reload))),
       ),
     );
   }

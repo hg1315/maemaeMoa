@@ -2756,6 +2756,49 @@ details[open] > .filters-summary::after {
   font-weight: 700;
 }
 
+/* 증권사 기준으로 맞추기(앱 제보 58): 보유 카드·종목 지도 상세가 같이 쓴다 */
+.baseline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  margin-top: var(--s1);
+}
+.baseline-badge {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s2);
+  margin: 0;
+  padding: 4px var(--s2);
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+.baseline-clear {
+  min-height: 32px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.baseline-clear:disabled {
+  opacity: 0.5;
+}
+.baseline-sheet-name {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 700;
+}
+.hold .baseline-open {
+  background: var(--surface);
+}
 .hold-closed[open] .hold-list {
   margin-top: var(--s1);
 }

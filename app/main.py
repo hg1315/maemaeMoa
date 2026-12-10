@@ -24,7 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from . import collections_api, devices, github, images, issues, ledger, library
-from . import account, app_update, backup, market_journal, monthly_profit, pwa, server_move
+from . import account, app_update, backup, holding_baselines, market_journal, monthly_profit, pwa, server_move
 from .compression import CompressionMiddleware
 from .setup_code import is_same_machine
 from .config import IMAGE_CACHE_CONTROL, MAX_JSON_BYTES, SESSION_COOKIE, SESSION_SECONDS, WEB_DIR
@@ -456,6 +456,7 @@ def create_app(
     server_move.register(app, runtime)
     market_journal.register(app, runtime)
     monthly_profit.register(app, runtime)
+    holding_baselines.register(app, runtime)
 
     # ── 화면 파일 (web/이 없어도 API는 동작한다) ─────────────────────
 

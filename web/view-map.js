@@ -10,6 +10,7 @@ import { NONE, foldName, formatCompact, formatCount, formatPercent, formatPnl, f
 import { dataTable } from './table.js';
 import { inflateSmall, squarify } from './treemap.js';
 import { dividendTotalsByName, incomeNode } from './dividends.js';
+import { baselineRow } from './holding-baseline.js';
 
 const VIEWS = [
   ['map', '지도'],
@@ -262,7 +263,7 @@ function dividendOf(item, divTotals) {
   return isNum(value) ? value : null;
 }
 
-function detailNode(item, divTotals) {
+function detailNode(item, divTotals, onChanged) {
   const row = (term, value) => h('div', { class: 'sum-row' }, h('dt', null, term), h('dd', { class: 'num' }, value));
   const dividend = dividendOf(item, divTotals);
   const nodes = [
@@ -281,8 +282,9 @@ function detailNode(item, divTotals) {
     ),
   ];
   if (item.complete === false) nodes.push(h('p', { class: 'hint' }, '기록에 빠진 값(수량·금액·단가)이 있어 보유 추정이 정확하지 않습니다.'));
+  nodes.push(baselineRow(item, { onChanged }));
   nodes.push(h('a', { class: 'btn btn-small', href: oneHash(item.name) }, '종목 화면 열기'));
-  return nodes;
+  return nodes.filter(Boolean);
 }
 
 function legendNode(color, maxAbsPnl) {
@@ -496,7 +498,8 @@ export async function renderMap(container, route) {
   }
 
   function showDetail(item) {
-    detail.replaceChildren(...detailNode(item, divTotals));
+    // 맞춘 뒤에는 지도를 다시 그린다(원가 크기·평균 단가가 바뀐다).
+    detail.replaceChildren(...detailNode(item, divTotals, () => renderMap(container, route)));
   }
 
   function cellNode(item, c) {

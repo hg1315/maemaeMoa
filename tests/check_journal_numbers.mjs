@@ -246,5 +246,17 @@ assert.equal(inOwnControl(thumb, card), true);
 assert.equal(inOwnControl(value, card), false);
 assert.equal(inOwnControl(card, card), false);
 assert.equal(inOwnControl(node('button', card), card), true);
+// 증권사 기준으로 맞추기(앱 제보 58): 수량은 0 이상 정수, 평균 단가는 소수 둘째 자리까지.
+const { parseBaselineQuantity, parseBaselinePrice } = await import('../web/holding-baseline.js');
+assert.equal(parseBaselineQuantity(' 1,200 '), 1200);
+assert.equal(parseBaselineQuantity('0'), 0);
+assert.equal(parseBaselineQuantity(''), null);
+assert.ok(Number.isNaN(parseBaselineQuantity('1.5')));
+assert.ok(Number.isNaN(parseBaselineQuantity('-3')));
+assert.equal(parseBaselinePrice('35,210.5원'), 35210.5);
+assert.equal(parseBaselinePrice('12.34'), 12.34);
+assert.equal(parseBaselinePrice(' '), null);
+assert.ok(Number.isNaN(parseBaselinePrice('1.234')));
+assert.ok(Number.isNaN(parseBaselinePrice('-1')));
 
 console.log('OK');

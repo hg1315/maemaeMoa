@@ -184,6 +184,10 @@ export const api = {
   tradeStats: (query) => request('GET', '/api/trades/stats', { query }),
   tradeTags: () => request('GET', '/api/trades/tags'),
   holdings: (query) => request('GET', '/api/holdings', { query }),
+  // 증권사 기준으로 맞추기(0.24.0): 종목별 보유 기준점
+  listBaselines: (query) => request('GET', '/api/holdings/baselines', { query }),
+  putBaseline: (body) => request('PUT', '/api/holdings/baselines', { body }),
+  deleteBaseline: (instrument, date) => request('DELETE', '/api/holdings/baselines', { query: { instrument, date } }),
 
   // 계정. 현재 비밀번호가 틀리면 401이므로 로그인이 끊긴 것으로 보지 않는다(session: false).
   changePassword: (currentPassword, newPassword) =>

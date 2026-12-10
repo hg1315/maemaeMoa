@@ -34,6 +34,17 @@ def upgrade(connection: sqlite3.Connection, version: int) -> None:
         _market_journal(connection)
     if version < 7:
         _monthly_profit(connection)
+    if version < 8:
+        _holding_baselines(connection)
+
+
+def _holding_baselines(connection: sqlite3.Connection) -> None:
+    """8판(계약 0.24.0, 앱 제보 58): 종목별 보유 기준점 표. database.SCHEMA가 이미 만들었으면 아무것도 하지 않는다."""
+    from . import database
+
+    for statement in database._SCHEMA_STATEMENTS:
+        if "holding_baselines" in statement:
+            connection.execute(statement)
 
 
 def _monthly_profit(connection: sqlite3.Connection) -> None:

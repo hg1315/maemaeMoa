@@ -11,6 +11,7 @@ import math
 import sqlite3
 from collections.abc import Mapping
 from datetime import date
+from decimal import Decimal
 from fractions import Fraction
 from typing import Any
 
@@ -229,6 +230,14 @@ class _Position:
         self.first_date = first_date
         self.last_date = first_date
         self.issues: set[str] = set()
+        self.adjusted_at: str | None = None
+
+    def rebase(self, row: sqlite3.Row) -> None:
+        """증권사 기준점(앱 제보 58): 그날까지의 계산을 버리고 수량·원가를 기준점 값으로 덮는다. 사유도 지운다."""
+        self.quantity = row["quantity"]
+        self.cost = row["quantity"] * _exact_avg(row["avg_price"]) if row["quantity"] > 0 else Fraction(0)
+        self.issues.clear()
+        self.adjusted_at = row["date"]
 
     def apply(self, row: sqlite3.Row) -> None:
         self.last_date = row["date"]
@@ -279,6 +288,7 @@ class _Position:
             "last_date": self.last_date,
             "complete": not issues,
             "issues": issues,
+            "adjusted_at": self.adjusted_at,
         }
 
 
@@ -293,17 +303,45 @@ def positions(connection: sqlite3.Connection, as_of: str | None, scope: str) -> 
         values,
     ).fetchall()
 
+    # 증권사 기준점(계약 0.24.0): 범위와 상관없이 as_of까지의 것을 종목·날짜 순으로.
+    pending: dict[str, list[sqlite3.Row]] = {}
+    for base in connection.execute(
+        "SELECT b.instrument_key, b.date, b.quantity, b.avg_price, COALESCE(i.name, b.instrument) AS display "
+        "FROM holding_baselines b LEFT JOIN instruments i ON i.name_key = b.instrument_key "
+        "WHERE ? IS NULL OR b.date <= ? ORDER BY b.instrument_key, b.date DESC",
+        (as_of, as_of),
+    ):
+        pending.setdefault(base["instrument_key"], []).append(base)  # 끝이 가장 이른 날짜
+
     found: dict[str, _Position] = {}
     no_instrument = 0
+
+    def settle(key: str, before: str | None) -> None:
+        """before보다 이른 날짜(None이면 전부)의 기준점을 차례로 덮는다."""
+        queue = pending.get(key)
+        while queue and (before is None or queue[-1]["date"] < before):
+            base = queue.pop()
+            if key not in found:
+                found[key] = _Position(base["display"], base["date"])
+            found[key].rebase(base)
+
     for row in rows:
         key = row["instrument_key"]
         if key is None:
             no_instrument += 1
             continue
+        settle(key, row["date"])
         if key not in found:
             found[key] = _Position(row["display"], row["date"])
         found[key].apply(row)
+    for key in list(pending):
+        settle(key, None)
     return found, no_instrument
+
+
+def _exact_avg(value: Any) -> Fraction:
+    """저장된 평균 단가(정수 또는 소수 둘째 자리까지의 REAL)를 정확한 분수로."""
+    return Fraction(Decimal(repr(value))) if isinstance(value, float) else Fraction(value)
 
 
 def holdings(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict[str, Any]:

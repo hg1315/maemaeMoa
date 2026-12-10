@@ -13,15 +13,17 @@ from test_ledger import LedgerCase  # noqa: E402
 
 ITEM_KEYS = {
     "name", "quantity", "avg_price", "cost", "buy_quantity", "sell_quantity", "first_date", "last_date",
-    "complete", "issues",
+    "complete", "issues", "adjusted_at",
 }
 ISSUES = {"missing_quantity", "missing_price", "sell_exceeds_buy"}
 
 
-def item(name, quantity, avg_price, cost, buy_quantity, sell_quantity, first_date, last_date, issues=()):
+def item(name, quantity, avg_price, cost, buy_quantity, sell_quantity, first_date, last_date, issues=(),
+         adjusted_at=None):
     return {"name": name, "quantity": quantity, "avg_price": avg_price, "cost": cost,
             "buy_quantity": buy_quantity, "sell_quantity": sell_quantity, "first_date": first_date,
-            "last_date": last_date, "complete": not issues, "issues": sorted(issues)}
+            "last_date": last_date, "complete": not issues, "issues": sorted(issues),
+            "adjusted_at": adjusted_at}
 
 
 class HoldingsCase(LedgerCase):

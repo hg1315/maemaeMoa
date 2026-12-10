@@ -299,7 +299,7 @@ class MonthlyProfitCaptureReadTests(MonthlyCase):
         self.assertTrue(self.login().is_success)
         connection = sqlite3.connect(path)
         try:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 7)
+            self.assertGreaterEqual(connection.execute("PRAGMA user_version").fetchone()[0], 7)
             names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
         finally:
             connection.close()

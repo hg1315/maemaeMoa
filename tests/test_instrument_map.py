@@ -13,7 +13,7 @@ from test_ledger import LedgerCase  # noqa: E402
 
 ITEM_KEYS = {
     "name", "market", "type", "group", "trades", "buy_amount", "sell_amount", "realized_pnl", "return_rate",
-    "quantity", "cost", "avg_price", "complete", "last_date", "category",
+    "quantity", "cost", "avg_price", "complete", "last_date", "category", "adjusted_at",
 }
 GROUP_NAMES = {"KOSPI 주식", "KOSDAQ 주식", "ETF", "기타"}
 
@@ -74,7 +74,7 @@ class InstrumentMapTests(MapCase):
             {"name": "기아", "market": "KOSPI", "type": "stock", "group": "KOSPI 주식", "trades": 2,
              "buy_amount": 1000, "sell_amount": 500, "realized_pnl": 100, "return_rate": 0.25,
              "quantity": 6, "cost": 600, "avg_price": 100, "complete": True, "last_date": "2026-01-10",
-             "category": "stock"},
+             "category": "stock", "adjusted_at": None},
         )
         self.assertEqual(
             {k: items["KODEX 200"][k] for k in ("group", "trades", "buy_amount", "sell_amount", "realized_pnl",
