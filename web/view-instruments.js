@@ -310,7 +310,7 @@ async function renderOne(container, name) {
   // 거래 순서(F25): 거래 내역과 같은 기억 값(F22). 주소에는 싣지 않는다.
   let order = rememberedOrder() || 'desc';
   const query = { instrument: name, order: order === 'asc' ? 'asc' : undefined };
-  const allLink = h('a', { class: 'btn btn-small', href: tradesHash({ instrument: name, order }), hidden: true }, '거래 내역에서 보기');
+  const allLink = h('a', { class: 'btn btn-small card-head-link', href: tradesHash({ instrument: name, order }), hidden: true }, '거래 내역에서 보기');
   const orderBtn = h('button', { type: 'button', class: 'btn btn-small order-toggle', hidden: true });
   function syncOrderBtn() {
     const next = order === 'asc' ? 'desc' : 'asc';
@@ -372,7 +372,7 @@ async function renderOne(container, name) {
     },
   });
   divBlock.append(
-    h('div', { class: 'block-head' }, h('h2', { class: 'block-title' }, '배당금'), h('div', { class: 'block-actions' }, h('a', { class: 'btn btn-small', href: dividendsHash({ kind: 'dividend', view: 'list', instrument: name }) }, '배당금 목록'))),
+    h('div', { class: 'block-head' }, h('h2', { class: 'block-title' }, '배당금'), h('div', { class: 'block-actions' }, h('a', { class: 'btn btn-small card-head-link', href: dividendsHash({ kind: 'dividend', view: 'list', instrument: name }) }, '배당금 목록'))),
     divSum,
     divPager.el,
   );

@@ -341,7 +341,7 @@ function holdingCostCard(scope, holdingsHref) {
           'div',
           { class: 'hold-cost-head' },
           h('h2', { id: 'hold-cost-title', class: 'section-title' }, '보유 매수금액'),
-          h('a', { class: 'sum-link', href: holdingsHref }, '보유 추정', h('span', { 'aria-hidden': 'true' }, ' ›')),
+          h('a', { class: 'sum-link card-head-link', href: holdingsHref }, '보유 추정', h('span', { 'aria-hidden': 'true' }, ' ›')),
         ),
         h(
           'dl',

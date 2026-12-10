@@ -377,7 +377,7 @@ export async function renderReview(container, route, ctx) {
       h(
         'section',
         { class: 'card ana-panel review-panel', 'aria-label': '읽은 결과' },
-        h('div', { class: 'ana-head' }, h('div', { class: 'ana-head-text' }, state, h('a', { class: 'hint review-detail-link', href: `#/asset/${encodeURIComponent(asset.id)}` }, '캡처 자세히')), doneNote),
+        h('div', { class: 'ana-head' }, h('div', { class: 'ana-head-text' }, state, h('a', { class: 'hint review-detail-link card-head-link', href: `#/asset/${encodeURIComponent(asset.id)}` }, '캡처 자세히')), doneNote),
         facts,
         conflictBox,
         h(
