@@ -1262,3 +1262,48 @@ export function recordHint(rest = '에서 캡처를 올리거나 직접 입력�
     rest,
   );
 }
+
+// ---------- 눌러서 고치기(앱 제보 59): 목록 카드·행을 통째로 누르는 하나의 통로 ----------
+
+const OWN_CONTROLS = 'a[href], button, input, select, textarea, label, summary, [role="button"], [role="link"]';
+
+/** target이 root 안의 다른 누름 요소(썸네일 링크 등) 안에 있으면 true. 그 누름은 그 요소 몫이다. */
+export function inOwnControl(target, root) {
+  for (let node = target; node && node !== root; node = node.parentElement) {
+    if (typeof node.matches === 'function' && node.matches(OWN_CONTROLS)) return true;
+  }
+  return false;
+}
+
+/** 카드·행에서 여는 키: 카드 자신에 초점이 있을 때 Enter·Space(앱 제보 59). */
+export function isPressKey(event, root) {
+  return !!event && event.target === root && (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar');
+}
+
+/**
+ * el 전체를 누르면 onPress(앱 제보 59). role=button·tabindex=0·aria-label을 달고 Enter·Space로도 연다.
+ * 안의 링크·단추를 누른 것은 그 요소 동작만 하고, 글을 끌어 고른 뒤 뗀 것은 열지 않는다.
+ */
+export function makePressable(el, onPress, label) {
+  el.classList.add('is-pressable');
+  el.setAttribute('role', 'button');
+  el.setAttribute('tabindex', '0');
+  el.setAttribute('aria-label', label);
+  el.addEventListener('click', (event) => {
+    if (inOwnControl(event.target, el)) return;
+    const picked = typeof window.getSelection === 'function' ? String(window.getSelection() || '') : '';
+    if (picked) return;
+    onPress();
+  });
+  el.addEventListener('keydown', (event) => {
+    if (!isPressKey(event, el)) return;
+    event.preventDefault();
+    onPress();
+  });
+  return el;
+}
+
+/** 누를 수 있다는 오른쪽 › 표시. */
+export function pressChevron() {
+  return h('span', { class: 'press-chevron', 'aria-hidden': 'true' }, '›');
+}

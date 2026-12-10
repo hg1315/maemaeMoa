@@ -7,7 +7,7 @@
 import { h, uid } from './dom.js';
 import { api, uploadFile } from './api.js';
 import { bumpData } from './state.js';
-import { confirmDialog, focusSheetStart, openModal, toast } from './components.js';
+import { confirmDialog, focusSheetStart, makePressable, openModal, pressChevron, toast } from './components.js';
 import { assetHash, formatPnl, groupDigits, isNum, NONE, signClass, thumbUrl } from './format.js';
 import { formatDateLong, formatDateWeekday, isValidYmd, parseYmd, todayYmd, weekday } from './dates.js';
 
@@ -303,19 +303,21 @@ export function journalGlance(entry) {
   return { date, value };
 }
 
-/** 목록·달력의 카드. onEdit가 있으면 `고치기` 단추. */
+/** 목록·달력의 카드. onEdit가 있으면 카드(날짜 머리 포함) 전체를 누르면 고치기 시트가 열린다(앱 제보 59). */
 export function journalCard(entry, { onEdit, showDate = true, tag = 'li' } = {}) {
-  return h(
+  const card = h(
     tag,
     { class: 'mj-card', 'data-date': entry.date },
     h(
       'div',
       { class: 'mj-card-head' },
       showDate ? h('h3', { class: 'mj-date' }, isValidYmd(entry.date) ? formatDateWeekday(entry.date) : entry.date) : h('span'),
-      onEdit ? h('button', { type: 'button', class: 'btn btn-small', 'aria-label': `${formatDateLong(entry.date)} 시장 일지 고치기`, onclick: () => onEdit(entry) }, '고치기') : null,
+      onEdit ? pressChevron() : null,
     ),
     journalBody(entry),
   );
+  if (onEdit) makePressable(card, () => onEdit(entry), `${isValidYmd(entry.date) ? formatDateLong(entry.date) : entry.date} 시장 일지 고치기`);
+  return card;
 }
 
 // ---------- 입력·수정 시트 ----------

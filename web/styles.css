@@ -6920,8 +6920,39 @@ a.chip-remove {
   text-overflow: ellipsis;
   min-width: 0;
 }
-.mp-row-main .btn-small {
-  min-height: 44px;
+.mp-row-main .press-chevron {
+  margin-left: 4px;
+}
+
+/* 누르면 고치기가 열리는 일지 카드·월 행(앱 제보 59) */
+.is-pressable {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: background-color 90ms ease-out;
+}
+.is-pressable:active:not(:has(a:active, button:active)) {
+  background-color: var(--fill);
+}
+@media (hover: hover) {
+  .is-pressable:hover:not(:has(a:hover, button:hover)) {
+    background-color: var(--fill);
+  }
+}
+.is-pressable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.mj-day .mj-card.is-pressable {
+  margin: 0 -8px;
+  padding: 0 8px 8px;
+  border-radius: 12px;
+}
+.press-chevron {
+  flex: none;
+  color: var(--muted);
+  font-size: 1.4em;
+  line-height: 1;
 }/* 시장 일지 월별 보기(앱 제보 43) */
 .mj-month-head {
   display: grid;

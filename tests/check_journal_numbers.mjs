@@ -234,4 +234,21 @@ assert.equal(pickYear(desc, 'abc'), 2031);
 assert.equal(pickYear(orderedYears([{ month: '2030-05', amount: 0 }], 'asc'), null), 2030);
 assert.equal(pickYear([], null), null);
 assert.deepEqual(orderedYears([], 'desc'), []);
+// 눌러서 고치기(앱 제보 59): 카드 안 썸네일 링크·단추를 누른 것은 카드 몫이 아니고, 키는 카드 자신에서 Enter·Space만.
+const { inOwnControl, isPressKey } = await import('../web/components.js');
+const node = (sel, parent) => ({ parentElement: parent, matches: (s) => !!sel && s.split(',').some((x) => x.trim() === sel) });
+const card = node(null, null);
+const thumb = node('a[href]', card);
+const img = node(null, thumb);
+const value = node(null, node(null, card));
+assert.equal(inOwnControl(img, card), true);
+assert.equal(inOwnControl(thumb, card), true);
+assert.equal(inOwnControl(value, card), false);
+assert.equal(inOwnControl(card, card), false);
+assert.equal(inOwnControl(node('button', card), card), true);
+assert.equal(isPressKey({ key: 'Enter', target: card }, card), true);
+assert.equal(isPressKey({ key: ' ', target: card }, card), true);
+assert.equal(isPressKey({ key: 'Enter', target: thumb }, card), false);
+assert.equal(isPressKey({ key: 'a', target: card }, card), false);
+
 console.log('OK');
