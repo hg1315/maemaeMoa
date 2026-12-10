@@ -1275,35 +1275,23 @@ export function inOwnControl(target, root) {
   return false;
 }
 
-/** 카드·행에서 여는 키: 카드 자신에 초점이 있을 때 Enter·Space(앱 제보 59). */
-export function isPressKey(event, root) {
-  return !!event && event.target === root && (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar');
-}
-
 /**
- * el 전체를 누르면 onPress(앱 제보 59). role=button·tabindex=0·aria-label을 달고 Enter·Space로도 연다.
+ * el(카드·행) 아무 데나 누르면 onPress(앱 제보 59). 컨테이너는 역할·이름·탭 멈춤 없이 클릭만 받아
+ * 안의 내용·링크가 화면낭독기에 그대로 읽히고 li는 목록 항목으로 남는다. 키보드·낭독기 진입점은 pressChevron 단추.
  * 안의 링크·단추를 누른 것은 그 요소 동작만 하고, 글을 끌어 고른 뒤 뗀 것은 열지 않는다.
  */
-export function makePressable(el, onPress, label) {
+export function makePressable(el, onPress) {
   el.classList.add('is-pressable');
-  el.setAttribute('role', 'button');
-  el.setAttribute('tabindex', '0');
-  el.setAttribute('aria-label', label);
   el.addEventListener('click', (event) => {
     if (inOwnControl(event.target, el)) return;
     const picked = typeof window.getSelection === 'function' ? String(window.getSelection() || '') : '';
     if (picked) return;
     onPress();
   });
-  el.addEventListener('keydown', (event) => {
-    if (!isPressKey(event, el)) return;
-    event.preventDefault();
-    onPress();
-  });
   return el;
 }
 
-/** 누를 수 있다는 오른쪽 › 표시. */
-export function pressChevron() {
-  return h('span', { class: 'press-chevron', 'aria-hidden': 'true' }, '›');
+/** 오른쪽 작은 › 단추: 같은 onPress를 여는 진짜 단추(aria-label=고치기 문구). 카드 클릭은 이 단추 누름을 건너뛰므로 두 번 열리지 않는다. */
+export function pressChevron(onPress, label) {
+  return h('button', { type: 'button', class: 'press-chevron', 'aria-label': label, onclick: () => onPress() }, h('span', { 'aria-hidden': 'true' }, '›'));
 }

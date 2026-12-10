@@ -305,6 +305,7 @@ export function journalGlance(entry) {
 
 /** 목록·달력의 카드. onEdit가 있으면 카드(날짜 머리 포함) 전체를 누르면 고치기 시트가 열린다(앱 제보 59). */
 export function journalCard(entry, { onEdit, showDate = true, tag = 'li' } = {}) {
+  const open = onEdit ? () => onEdit(entry) : null;
   const card = h(
     tag,
     { class: 'mj-card', 'data-date': entry.date },
@@ -312,11 +313,11 @@ export function journalCard(entry, { onEdit, showDate = true, tag = 'li' } = {})
       'div',
       { class: 'mj-card-head' },
       showDate ? h('h3', { class: 'mj-date' }, isValidYmd(entry.date) ? formatDateWeekday(entry.date) : entry.date) : h('span'),
-      onEdit ? pressChevron() : null,
+      open ? pressChevron(open, `${isValidYmd(entry.date) ? formatDateLong(entry.date) : entry.date} 시장 일지 고치기`) : null,
     ),
     journalBody(entry),
   );
-  if (onEdit) makePressable(card, () => onEdit(entry), `${isValidYmd(entry.date) ? formatDateLong(entry.date) : entry.date} 시장 일지 고치기`);
+  if (open) makePressable(card, open);
   return card;
 }
 
