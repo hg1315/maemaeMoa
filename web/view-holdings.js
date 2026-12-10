@@ -25,6 +25,26 @@ function issuesOf(item) {
   return texts;
 }
 
+/**
+ * 홈 "보유 매수금액"(0.24.4, 앱 제보 65): 종목 지도 항목(quantity·cost·category)을 개별주·ETF로 나눠 더한다.
+ * 계산은 서버(보유 추정과 같은 positions)가 한 값을 더하기만 한다. 수량 > 0인 종목만, 원가를 모르면 unknown으로 센다.
+ * 보유 종목이 없거나 구분(category)이 없는 옛 서버 응답이면 null.
+ */
+export function categoryCostTotals(items) {
+  const held = (Array.isArray(items) ? items : []).filter((i) => i && isNum(i.quantity) && i.quantity > 0);
+  if (!held.length || held.some((i) => i.category !== 'stock' && i.category !== 'etf')) return null;
+  const blank = () => ({ cost: null, count: 0, unknown: 0 });
+  const out = { stock: blank(), etf: blank(), total: blank() };
+  for (const item of held) {
+    for (const bucket of [out[item.category], out.total]) {
+      bucket.count += 1;
+      if (isNum(item.cost)) bucket.cost = (bucket.cost || 0) + item.cost;
+      else bucket.unknown += 1;
+    }
+  }
+  return out;
+}
+
 function holdingCard(item, onChanged) {
   const name = typeof item.name === 'string' ? item.name : '';
   const qty = num(item.quantity);

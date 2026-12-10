@@ -323,4 +323,34 @@ assert.equal(dayToneClass('2026-12-09'), null);
     document.createTextNode = savedText;
   }
 }
+// 홈 보유 매수금액(앱 제보 65): 지도 항목의 보유 원가를 ETF·개별주로 나눠 더한다. 수량 0·없는 종목은 뺀다.
+{
+  const { categoryCostTotals } = await import('../web/view-holdings.js');
+  const sums = categoryCostTotals([
+    { name: '가', category: 'etf', quantity: 3, cost: 300 },
+    { name: '나', category: 'etf', quantity: 2, cost: 250 },
+    { name: '다', category: 'stock', quantity: 5, cost: 1000 },
+    { name: '라', category: 'stock', quantity: 0, cost: 0 },
+    { name: '마', category: 'stock', quantity: null, cost: null },
+    { name: '바', category: 'stock', quantity: 1, cost: null },
+  ]);
+  assert.deepEqual(sums.etf, { cost: 550, count: 2, unknown: 0 });
+  assert.deepEqual(sums.stock, { cost: 1000, count: 2, unknown: 1 }, '원가 모르는 보유 종목은 빼고 센다');
+  assert.deepEqual(sums.total, { cost: 1550, count: 4, unknown: 1 });
+  const etfOnly = categoryCostTotals([{ category: 'etf', quantity: 1, cost: 100 }]);
+  assert.deepEqual(etfOnly.stock, { cost: null, count: 0, unknown: 0 }, '보유 없는 구분은 비어 있음(화면은 0원)');
+  assert.deepEqual(categoryCostTotals([{ category: 'stock', quantity: 2, cost: null }]).total, { cost: null, count: 1, unknown: 1 });
+  assert.equal(categoryCostTotals([]), null, '보유 없음은 카드 숨김');
+  assert.equal(categoryCostTotals([{ category: 'stock', quantity: 0, cost: 0 }]), null, '모두 정리된 종목이면 숨김');
+  assert.equal(categoryCostTotals([{ quantity: 1, cost: 100 }]), null, '구분 없는 옛 서버 응답이면 숨김');
+  assert.equal(categoryCostTotals(undefined), null);
+}
+// 확인 안내(앱 제보 65): 홈에서 거래 내역으로 옮긴 글.
+{
+  const { reviewNoticeText } = await import('../web/view-trades.js');
+  assert.equal(reviewNoticeText(0, 0), null);
+  assert.equal(reviewNoticeText(0, 2), '값이 다른 같은 날 거래 2건을 확인해 주세요.');
+  assert.equal(reviewNoticeText(1200, 0), '자동 인식 등 확인 전 거래 1,200건이 합계에 들어 있습니다.');
+  assert.equal(reviewNoticeText(3, 1), '자동 인식 등 확인 전 거래 3건이 합계에 들어 있습니다. 값이 다른 같은 날 거래 1건을 확인해 주세요.');
+}
 console.log('OK');

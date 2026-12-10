@@ -4,7 +4,7 @@
 
 import { h, uid } from './dom.js';
 import { api } from './api.js';
-import { getCalendarOverview, getDashboard } from './state.js';
+import { getCalendarOverview, getDashboard, getInstrumentMap } from './state.js';
 import { NONE, formatCount, formatPnl, formatWon, groupDigits, isNum } from './format.js';
 import { addMonths, formatDateWeekday, formatMonth, isValidYmd, parseMonth, todayYmd } from './dates.js';
 import { currentMonth, currentYear, monthRange, pastMonth, pastYear, periodStepper, yearRange } from './period-step.js';
@@ -14,10 +14,9 @@ import { dataTable } from './table.js';
 import { instrumentHash } from './view-instruments.js';
 import { missingNotes, tradesHash } from './view-trades.js';
 import { renderStats } from './view-stats.js';
-import { renderHoldings } from './view-holdings.js';
+import { categoryCostTotals, renderHoldings } from './view-holdings.js';
 import { icon } from './icons.js';
-import { recordButton, recordHint } from './components.js';
-import { reviewHash } from './view-review.js';
+import { makePressable, recordButton, recordHint } from './components.js';
 import { updateBand } from './app-update.js';
 import { moveBand } from './server-move.js';
 import { dividendsHash } from './view-dividends.js';
@@ -179,11 +178,6 @@ function notice(text, action) {
   return h('div', { class: 'notice notice-row' }, h('p', null, text), action || null);
 }
 
-/** '확인하기': 확인 화면(확인 전 거래가 있는 캡처를 한 장씩, F8). */
-function reviewLink() {
-  return h('a', { class: 'btn btn-small btn-primary', href: reviewHash() }, '확인하기');
-}
-
 /** 캡처가 한 장도 없을 때 홈 맨 위: 이 앱의 주 기능(올리면 자동으로 채워짐)을 먼저 알린다. 입구는 기록하기(+) 하나(F30). */
 function firstCaptureCard() {
   return h(
@@ -321,6 +315,52 @@ function journalTile() {
     })
     .catch(() => {});
   return tile;
+}
+
+/**
+ * 요약 카드 아래 "보유 매수금액"(0.24.4, 앱 제보 65): 지금 보유한 종목의 원가를 ETF·개별주로 나눠 보인다.
+ * 종목 지도(오늘 기준, 홈과 같은 scope)의 값을 더하기만 한다(categoryCostTotals). 보유가 없거나 옛 서버·실패면 숨긴 채 둔다.
+ * 카드 아무 데나 누르면 홈 '보유' 보기, 키보드·낭독기는 머리의 '보유 추정 ›' 링크.
+ */
+function holdingCostCard(scope, holdingsHref) {
+  const go = () => {
+    location.hash = holdingsHref;
+  };
+  const card = h('section', { class: 'card hold-cost', 'aria-labelledby': 'hold-cost-title', hidden: true });
+  makePressable(card, go);
+  getInstrumentMap({ scope })
+    .then((res) => {
+      const sums = categoryCostTotals(res && res.items);
+      if (!sums) return;
+      const money = (bucket) => (bucket.count === 0 ? formatWon(0) : isNum(bucket.cost) ? formatWon(bucket.cost) : NONE);
+      const row = (label, bucket, cls = '') =>
+        h('div', { class: `sum-row ${cls}`.trim() }, h('dt', null, label), h('dd', { class: 'num' }, money(bucket)));
+      const unknown = sums.total.unknown;
+      card.replaceChildren(
+        h(
+          'div',
+          { class: 'hold-cost-head' },
+          h('h2', { id: 'hold-cost-title', class: 'section-title' }, '보유 매수금액'),
+          h('a', { class: 'sum-link', href: holdingsHref }, '보유 추정', h('span', { 'aria-hidden': 'true' }, ' ›')),
+        ),
+        h(
+          'dl',
+          { class: 'sum-rows hold-cost-rows' },
+          row('ETF 매수금액 합계', sums.etf),
+          row('개별주 매수금액 합계', sums.stock),
+          row('합계', sums.total, 'hold-cost-total'),
+        ),
+        h(
+          'p',
+          { class: 'hint' },
+          '지금 보유한 종목의 원가(수량×평균 단가)입니다. 사고팔면 바로 바뀝니다.',
+          unknown > 0 ? ` 원가를 모르는 종목 ${groupDigits(unknown)}개는 빠졌습니다.` : '',
+        ),
+      );
+      card.hidden = false;
+    })
+    .catch(() => {});
+  return card;
 }
 
 /**
@@ -819,29 +859,12 @@ export async function renderDashboard(container, route, ctx) {
 
   const nodes = [];
   const unconfirmed = num(t.unconfirmed) || 0;
-  // 같은 날 같은 종목에 값이 다른 거래(서버가 아직 주지 않으면 0)
-  const conflicts = num(t.conflicts) || 0;
+  // 확인 전·값이 다른 같은 날 거래 안내는 거래 내역 화면 한 곳에서 한다(0.24.4, 앱 제보 65). 홈은 확인된 것만 볼 때의 안내만.
   if (scope === 'confirmed') {
     nodes.push(
       notice(
         unconfirmed > 0 ? `확인된 거래만 보고 있습니다. 확인 전 ${groupDigits(unconfirmed)}건은 빠졌습니다.` : '확인된 거래만 보고 있습니다.',
         h('a', { class: 'btn btn-small', href: dashboardHash(period, 'all', view) }, '전체 보기'),
-      ),
-    );
-  } else if (unconfirmed > 0 || conflicts > 0) {
-    // 주 버튼은 '확인하기'(확인 화면), '확인된 것만 보기'는 보조.
-    const parts = [];
-    if (unconfirmed > 0) parts.push(`자동 인식 등 확인 전 거래 ${groupDigits(unconfirmed)}건이 합계에 들어 있습니다.`);
-    if (conflicts > 0) parts.push(`값이 다른 같은 날 거래 ${groupDigits(conflicts)}건을 확인해 주세요.`);
-    nodes.push(
-      notice(
-        parts.join(' '),
-        h(
-          'div',
-          { class: 'notice-actions' },
-          h('a', { class: 'btn btn-small btn-quiet', href: dashboardHash(period, 'confirmed', view) }, '확인된 것만 보기'),
-          reviewLink(),
-        ),
       ),
     );
   }
@@ -855,12 +878,12 @@ export async function renderDashboard(container, route, ctx) {
         period.key !== 'all' ? h('a', { class: 'btn', href: dashboardHash('all', scope) }, '전체 기간 보기') : null,
       ),
     );
-    nodes.push(dividendRowCard(t, period));
+    nodes.push(holdingCostCard(scope, dashboardHash(period, scope, 'holdings')), dividendRowCard(t, period));
     body.replaceChildren(...nodes.filter(Boolean));
     return;
   }
 
-  nodes.unshift(summaryCard(t, listHash, period, scope));
+  nodes.unshift(summaryCard(t, listHash, period, scope), holdingCostCard(scope, dashboardHash(period, scope, 'holdings')));
   // 직접 입력한 거래만 있고 캡처는 한 장도 없으면 맨 위에 캡처 올리기를 둔다.
   const assets = data && data.assets && typeof data.assets === 'object' ? data.assets : null;
   if (assets && isNum(assets.total) && assets.total === 0) nodes.unshift(firstCaptureCard());

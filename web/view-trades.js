@@ -10,6 +10,8 @@ import { tradePager } from './trades.js';
 import { recordButton, recordHint } from './components.js';
 import { icon } from './icons.js';
 import { reportButton } from './issues.js';
+import { getDashboard } from './state.js';
+import { reviewHash } from './view-review.js';
 
 const SIDE_OPTIONS = [
   ['', '전체'],
@@ -86,6 +88,48 @@ export function missingNotes(counts, base, texts) {
     pnl > 0 ? row(pnl, texts.pnl, 'no_pnl', '실현손익 없는 매도') : null,
   ].filter(Boolean);
   return rows.length ? h('div', { class: 'notice notice-soft missing-notes' }, rows) : null;
+}
+
+/**
+ * 확인 안내 글(0.24.4, 앱 제보 65에서 홈에서 옮김): 확인 전 거래·값이 다른 같은 날 거래 수. 둘 다 0이면 null.
+ */
+export function reviewNoticeText(unconfirmed, conflicts) {
+  const parts = [];
+  if (unconfirmed > 0) parts.push(`자동 인식 등 확인 전 거래 ${groupDigits(unconfirmed)}건이 합계에 들어 있습니다.`);
+  if (conflicts > 0) parts.push(`값이 다른 같은 날 거래 ${groupDigits(conflicts)}건을 확인해 주세요.`);
+  return parts.length ? parts.join(' ') : null;
+}
+
+/**
+ * 거래 내역 위 확인 안내(한 통로): 전체 기간 대시보드 합계의 unconfirmed·conflicts로 채운다.
+ * 주 버튼 '확인하기'(확인 화면), 보조 '확인된 것만 보기'(이 화면의 확인됨 거르기). 확인된 것만 보는 중이면 숨긴다.
+ */
+function reviewNotice(q, apply) {
+  const slot = h('div', { class: 'review-slot', hidden: true });
+  if (q.status === 'confirmed') return slot;
+  getDashboard({})
+    .then((data) => {
+      const t = data && data.totals && typeof data.totals === 'object' ? data.totals : {};
+      const num = (n) => (typeof n === 'number' && Number.isFinite(n) ? n : 0);
+      const text = reviewNoticeText(num(t.unconfirmed), num(t.conflicts));
+      if (!text) return;
+      slot.replaceChildren(
+        h(
+          'div',
+          { class: 'notice notice-row' },
+          h('p', null, text),
+          h(
+            'div',
+            { class: 'notice-actions' },
+            h('button', { type: 'button', class: 'btn btn-small btn-quiet', onclick: () => apply({ ...q, status: 'confirmed' }) }, '확인된 것만 보기'),
+            h('a', { class: 'btn btn-small btn-primary', href: reviewHash() }, '확인하기'),
+          ),
+        ),
+      );
+      slot.hidden = false;
+    })
+    .catch(() => {});
+  return slot;
 }
 
 function readQuery(params) {
@@ -374,6 +418,7 @@ export async function renderTrades(container, route, ctx) {
           h('a', { class: 'btn btn-small', href: '#/dividends' }, '배당·이자'),
         ),
       ),
+      reviewNotice(q, apply),
       periodNav,
       quick,
       custom,

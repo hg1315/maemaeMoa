@@ -7075,3 +7075,51 @@ a.chip-remove {
   min-height: 44px;
   font-weight: 700;
 }
+/* 홈 보유 매수금액(0.24.4, 앱 제보 65): 토스 자산 요약처럼 라벨 왼쪽·금액 오른쪽 줄, 아래 합계 한 줄 */
+.hold-cost {
+  display: grid;
+  gap: var(--s2);
+}
+.hold-cost-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.hold-cost-head .sum-link {
+  font-size: var(--fs-sm);
+}
+.hold-cost-rows {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  margin-top: 0;
+}
+.hold-cost-rows .sum-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+  border-radius: 0;
+  background: none;
+}
+.hold-cost-rows .sum-row dt {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.hold-cost-rows .sum-row dd {
+  text-align: right;
+  white-space: nowrap;
+}
+.hold-cost-rows .hold-cost-total {
+  margin-top: var(--s1);
+  border-top: 1px solid var(--line);
+  padding-top: var(--s3);
+}
+.hold-cost-rows .hold-cost-total dt {
+  color: var(--text);
+  font-weight: 700;
+}
+.hold-cost-rows .hold-cost-total dd {
+  font-size: var(--fs-lg);
+}
