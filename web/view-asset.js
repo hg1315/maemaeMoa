@@ -90,14 +90,9 @@ export function openViewer(asset, { onEditInstruments, onEditInfo, getAsset = ()
     if (fitted) fitScale = fitted.width / stage.clientWidth;
     setZoom(wasFit ? fitScale : zoom);
   }
-  const onResize = () => {
-    if (atFit) refit();
-    else {
-      // 확대 중에는 보던 크기를 유지하되, 나중에 돌아갈 맞춤의 하한은 새 창 크기에 맞춘다.
-      fitted = fitViewerSize(img.naturalWidth || asset.width, img.naturalHeight || asset.height, stage.clientWidth, stage.clientHeight);
-      if (fitted) fitScale = fitted.width / stage.clientWidth;
-    }
-  };
+  // 새 맞춤 하한으로 setZoom까지 적용해야 이미지·스크롤·단추 상태가 배율과 함께 보정된다.
+  // 새 하한보다 작아진 배율은 맞춤으로 복귀하고, 그 이상이면 기존 배율을 유지한다.
+  const onResize = () => refit();
   const close = openModal(dialog, { onClose: () => {
     if (observer) observer.disconnect();
     window.removeEventListener('resize', onResize);
