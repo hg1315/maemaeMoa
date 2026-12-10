@@ -4,7 +4,7 @@
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
-import { confirmDialog, focusSheetStart, openModal, toast } from './components.js';
+import { confirmDialog, focusSheetStart, openModal, statusBadge, toast } from './components.js';
 import { formatWon, groupDigits, isNum } from './format.js';
 import { isValidYmd, todayYmd } from './dates.js';
 
@@ -214,7 +214,7 @@ export function baselineRow(item, { onChanged } = {}) {
       ? h(
           'p',
           { class: 'baseline-badge' },
-          h('span', { class: 'baseline-badge-text' }, `증권사 기준 맞춤 (${adjusted})`),
+          statusBadge(`증권사 기준 맞춤 (${adjusted})`, { class: 'baseline-badge-text' }),
           h('button', { type: 'button', class: 'baseline-clear', 'aria-label': `${name} 증권사 기준 맞춤 지우기`, onclick: clear }, '맞춤 지우기'),
         )
       : null,

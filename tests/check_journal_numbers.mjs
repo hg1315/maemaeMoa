@@ -301,4 +301,26 @@ assert.equal(dayTone('2030-01-01'), null, '표 밖의 해 신정은 평일 색')
 assert.equal(dayTone('2026-13-01'), null);
 assert.equal(dayToneClass('2026-12-25'), 'is-holiday');
 assert.equal(dayToneClass('2026-12-09'), null);
+// 상태 표시 공통(앱 제보 63·64): statusBadge는 중립 회색 배지 한 모양, 덧붙인 클래스·속성은 살린다.
+{
+  const { statusBadge } = await import('../web/components.js');
+  const savedCreate = document.createElement;
+  const savedText = document.createTextNode;
+  globalThis.Node = globalThis.Node || class {};
+  document.createTextNode = (text) => ({ text });
+  document.createElement = (tag) => ({ tag, className: '', attrs: {}, kids: [], setAttribute(k, v) { this.attrs[k] = v; }, appendChild(k) { this.kids.push(k); }, addEventListener: noop });
+  try {
+    const plain = statusBadge('자동 인식');
+    assert.equal(plain.tag, 'span');
+    assert.equal(plain.className, 'badge badge-status');
+    assert.equal(plain.kids[0].text, '자동 인식');
+    const extra = statusBadge('증권사 기준 맞춤 (2026-12-10)', { class: 'baseline-badge-text', title: '맞춤' });
+    assert.equal(extra.className, 'badge badge-status baseline-badge-text');
+    assert.equal(extra.attrs.title, '맞춤');
+    assert.equal(extra.attrs.class, undefined);
+  } finally {
+    document.createElement = savedCreate;
+    document.createTextNode = savedText;
+  }
+}
 console.log('OK');

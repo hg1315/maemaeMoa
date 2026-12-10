@@ -965,6 +965,15 @@ export function metaForm(asset, { compact = false, sheet = false, onSaved } = {}
   };
 }
 
+/**
+ * 상태 표시(누를 수 없는 알림 배지) 공통 모양: 중립 회색. 강조색은 누르는 단추에만 쓴다(0.24.3, 앱 제보 63·64).
+ * "자동 인식", "증권사 기준 맞춤 (날짜)", "인식 중…"이 이 한 통로를 쓴다.
+ */
+export function statusBadge(text, attrs = {}) {
+  const extra = attrs.class ? ` ${attrs.class}` : '';
+  return h('span', { ...attrs, class: `badge badge-status${extra}` }, text);
+}
+
 // ---------- 자동 인식 요약 ----------
 
 /** '2026-02-02 (월) 자동 · 기아 자동 · 거래 자동 · 매수 자동' 같은 한 줄. */
@@ -1091,7 +1100,7 @@ export function assetCard(asset, opts = {}) {
   if (asset.side === 'both') badges.push(h('span', { class: 'badge' }, SIDE_LABEL.both, mark('side')));
   if (asset.status === 'needs_review') badges.push(h('span', { class: 'badge badge-warn' }, STATUS_LABEL.needs_review));
   if (analysis && (analysis.state === 'pending' || analysis.state === 'running')) {
-    badges.push(h('span', { class: 'badge badge-info' }, '인식 중…'));
+    badges.push(statusBadge('인식 중…'));
   } else if (analysis && analysis.state === 'failed') {
     badges.push(h('span', { class: 'badge badge-warn' }, '인식 실패'));
   }

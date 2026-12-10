@@ -47,11 +47,8 @@ function holdingCard(item, onChanged) {
       row('평균 단가', formatWon(num(item.avg_price))),
       row('원가', formatWon(num(item.cost))),
     ),
-    h(
-      'p',
-      { class: 'hint' },
-      [`기록: 매수 ${formatShares(num(item.buy_quantity))} · 매도 ${formatShares(num(item.sell_quantity))}`, dates].filter(Boolean).join(' · '),
-    ),
+    h('p', { class: 'hint' }, `기록: 매수 ${formatShares(num(item.buy_quantity))} · 매도 ${formatShares(num(item.sell_quantity))}`),
+    dates ? h('p', { class: 'hint hold-dates num' }, dates) : null,
     issues.length
       ? h('ul', { class: 'hold-issues', 'aria-label': '계산이 완전하지 않은 까닭' }, issues.map((t) => h('li', null, t)))
       : null,

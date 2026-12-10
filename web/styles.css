@@ -845,6 +845,12 @@ textarea.input {
   color: var(--accent);
 }
 
+/* 상태 표시 공통(statusBadge, 앱 제보 63·64): 누를 수 없는 표시는 중립 회색. 회색 카드(--fill) 위에서도 보이게 한 단계 진한 바탕. */
+.badge-status {
+  background: var(--fill-strong);
+  color: var(--text-2);
+}
+
 .pill {
   display: inline-block;
   max-width: 100%;
@@ -2770,12 +2776,8 @@ details[open] > .filters-summary::after {
   align-items: center;
   gap: 0 var(--s2);
   margin: 0;
-  padding: 4px var(--s2);
-  border-radius: var(--r-sm);
-  background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--text-2);
   font-size: var(--fs-sm);
-  font-weight: 700;
 }
 .baseline-clear {
   min-height: 32px;

@@ -5,7 +5,7 @@
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData, getHoldings } from './state.js';
-import { confirmDialog, focusSheetStart, instrumentPickerButton, listEditor, navigate, openModal, toast, vibrate } from './components.js';
+import { confirmDialog, focusSheetStart, instrumentPickerButton, listEditor, navigate, openModal, statusBadge, toast, vibrate } from './components.js';
 import {
   NONE,
   TRADE_SIDE_LABEL,
@@ -54,7 +54,7 @@ export function tradeBody(trade, { showDate = true, showInstrument = true } = {}
   const badges = [];
   if (trade.status === 'needs_review') badges.push(h('span', { class: 'badge badge-warn' }, '확인 전'));
   if (hasConflict(trade)) badges.push(h('span', { class: 'badge badge-warn' }, '값이 다른 같은 날 거래 있음'));
-  if (trade.source === 'auto') badges.push(h('span', { class: 'badge badge-info' }, '자동 인식'));
+  if (trade.source === 'auto') badges.push(statusBadge('자동 인식'));
   // 같은 거래가 여러 캡처에 찍혀 있으면(두 번 세지 않고 근거만 덧붙임) 장수를 보인다.
   const evidence = evidenceCount(trade);
   if (evidence > 1) badges.push(h('span', { class: 'badge' }, `캡처 ${evidence}장`));
@@ -523,7 +523,7 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
   }
   const badges = [];
   if (editing && base.status === 'needs_review') badges.push(h('span', { class: 'badge badge-warn' }, '확인 전'));
-  if (editing && base.source === 'auto') badges.push(h('span', { class: 'badge badge-info' }, '자동 인식'));
+  if (editing && base.source === 'auto') badges.push(statusBadge('자동 인식'));
   const photoDates = asset && Array.isArray(asset.dates) ? asset.dates.filter(isValidYmd) : [];
   const photoDateChoices = asset && !editing && photoDates.length > 1
     ? h('div', { class: 'trade-photo-dates', 'aria-label': '사진의 기록 날짜' }, photoDates.map((date) =>
