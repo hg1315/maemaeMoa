@@ -456,6 +456,7 @@ export async function renderReview(container, route, ctx) {
       cache.set(id, { asset: updated, trades: trades.map((t) => ({ ...t, status: 'confirmed' })) });
       return true;
     })().catch((err) => {
+      vibrate([15, 60, 15]);
       // 되돌린다: 그 캡처를 다시 확인 전으로 보고, 그 캡처로 돌아가 알린다.
       done.delete(id);
       cache.delete(id);

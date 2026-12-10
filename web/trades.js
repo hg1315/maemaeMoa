@@ -123,6 +123,7 @@ function confirmTradeButton(trade, onDone) {
       if (onDone) onDone(trade);
     } catch (err) {
       btn.hidden = false;
+      vibrate([15, 60, 15]);
       doneNote.hidden = true;
       if (badge) badge.hidden = false;
       msg.textContent = `확인하지 못해 되돌렸습니다. ${err.message}`;
@@ -884,6 +885,7 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
     }
     const result = collect();
     if (result.errors) {
+      vibrate([15, 60, 15]);
       for (const [key, message] of result.errors) setError(key, message);
       focusField(result.errors[0][0]);
       return;
@@ -913,9 +915,10 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
       const saved = editing ? await api.patchTrade(base.id, body) : await api.createTrade(body);
       bumpData();
       close();
-      toast(editing ? '거래를 고쳤습니다.' : '거래를 저장했습니다.');
+      toast(editing ? '거래를 고쳤습니다.' : '거래를 저장했습니다.', { tone: 'success' });
       if (onSaved) onSaved(saved);
     } catch (err) {
+      vibrate([15, 60, 15]);
       saving = false;
       setBusy(false);
       showServerError(err);
@@ -941,6 +944,7 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
         toast('거래를 삭제했습니다.');
         if (onDeleted) onDeleted(base);
       } catch (err) {
+        vibrate([15, 60, 15]);
         saving = false;
         setBusy(false);
         formMsg.textContent = err.message;

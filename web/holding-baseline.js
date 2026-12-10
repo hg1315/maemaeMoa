@@ -4,7 +4,7 @@
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
-import { confirmDialog, focusSheetStart, openModal, statusBadge, toast } from './components.js';
+import { confirmDialog, focusSheetStart, openModal, statusBadge, toast, vibrate } from './components.js';
 import { formatWon, groupDigits, isNum } from './format.js';
 import { isValidYmd, todayYmd } from './dates.js';
 
@@ -233,6 +233,7 @@ export function openBaselineSheet({ name, quantity = null, avgPrice = null, cost
     else if (costMode && q === 0 && p !== 0) amountMsg.textContent = '보유 수량이 0이면 원가도 0으로 입력하세요.';
     const bad = [[dateMsg.textContent, dateIn], [qtyMsg.textContent, qtyIn], [amountMsg.textContent, amountIn]].find(([b]) => b);
     if (bad) {
+      vibrate([15, 60, 15]);
       bad[1].focus();
       return;
     }
@@ -245,9 +246,10 @@ export function openBaselineSheet({ name, quantity = null, avgPrice = null, cost
       const saved = await api.putBaseline({ instrument: name, date: day, quantity: q, [selected]: p });
       bumpData();
       closeModal();
-      toast('증권사 기준으로 맞췄습니다');
+      toast('증권사 기준으로 맞췄습니다', { tone: 'success' });
       if (onChanged) onChanged(saved);
     } catch (err) {
+      vibrate([15, 60, 15]);
       saving = false;
       fieldset.disabled = false;
       saveBtn.disabled = false;
@@ -298,7 +300,7 @@ export function baselineRow(item, { onChanged } = {}) {
       if (onChanged) onChanged(null);
     } catch (err) {
       btn.disabled = false;
-      toast(err.status === 405 ? UNSUPPORTED : `맞춤을 지우지 못했습니다. ${err.message}`);
+      toast(err.status === 405 ? UNSUPPORTED : `맞춤을 지우지 못했습니다. ${err.message}`, { tone: 'error' });
     }
   };
   return h(

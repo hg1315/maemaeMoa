@@ -447,6 +447,7 @@ function build(root, initial, ctx, title) {
       say(confirmedTrades > 0 ? `캡처와 거래 ${groupDigits(confirmedTrades)}건을 확인했습니다.` : '캡처를 확인했습니다.');
     } catch (err) {
       asset = before.asset;
+      vibrate([15, 60, 15]);
       tradeItems = before.trades;
       say(`확인하지 못해 되돌렸습니다. ${err.message}`, true);
       if (confirmedTrades > 0) bumpData();

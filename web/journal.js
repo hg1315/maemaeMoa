@@ -7,7 +7,7 @@
 import { h, uid } from './dom.js';
 import { api, uploadFile } from './api.js';
 import { bumpData } from './state.js';
-import { confirmDialog, focusSheetStart, makePressable, openModal, pressChevron, toast } from './components.js';
+import { confirmDialog, focusSheetStart, makePressable, openModal, pressChevron, toast, vibrate } from './components.js';
 import { assetHash, formatPnl, groupDigits, isNum, NONE, signClass, thumbUrl } from './format.js';
 import { formatDateLong, formatDateWeekday, isValidYmd, parseYmd, todayYmd, weekday } from './dates.js';
 
@@ -821,6 +821,7 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
     try {
       previous = isValidYmd(day) ? await confirmedEntry(day, known, fetchJournalEntry) : null;
     } catch (err) {
+      vibrate([15, 60, 15]);
       saving = false;
       setBusy(false);
       formMsg.textContent =
@@ -836,6 +837,7 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
     }
     const result = collect(previous);
     if (result.errors) {
+      vibrate([15, 60, 15]);
       saving = false;
       setBusy(false);
       for (const [key, message] of result.errors) if (!setError(key, message)) formMsg.textContent = message;
@@ -846,9 +848,10 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
       const saved = await api.putJournal(day, result.body);
       bumpData();
       close();
-      toast(loaded ? '시장 일지를 고쳤습니다' : '시장 일지를 기록했습니다');
+      toast(loaded ? '시장 일지를 고쳤습니다' : '시장 일지를 기록했습니다', { tone: 'success' });
       if (onSaved) onSaved(saved);
     } catch (err) {
+      vibrate([15, 60, 15]);
       saving = false;
       setBusy(false);
       if (err.status === 401) {
@@ -882,6 +885,7 @@ export function openJournalDialog({ date = null, entry = null, onSaved, onDelete
       toast('시장 일지를 지웠습니다');
       if (onDeleted) onDeleted(day);
     } catch (err) {
+      vibrate([15, 60, 15]);
       saving = false;
       setBusy(false);
       formMsg.textContent = err.message;

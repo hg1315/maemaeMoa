@@ -7,7 +7,7 @@ import { h, uid } from './dom.js';
 import { api, uploadFile } from './api.js';
 import { bumpData } from './state.js';
 import { icon } from './icons.js';
-import { confirmDialog, focusSheetStart, makePressable, openModal, pressChevron, toast } from './components.js';
+import { confirmDialog, focusSheetStart, makePressable, openModal, pressChevron, toast, vibrate } from './components.js';
 import { formatPnl, groupDigits, isNum, thumbUrl } from './format.js';
 import { formatMonth, parseMonth, todayYmd } from './dates.js';
 import { parseSignedWon } from './journal.js';
@@ -419,6 +419,7 @@ export function openMonthlyDialog({ month = null, record = null, onSaved, onDele
     try {
       existing = known && known.month === m ? known.record : await fetchMonthly(m);
     } catch (err) {
+      vibrate([15, 60, 15]);
       saving = false;
       setBusy(false);
       formMsg.textContent = err && err.status === 405 ? UNSUPPORTED : '이 달의 기존 기록을 확인하지 못해 저장하지 않았습니다. 연결을 확인한 뒤 다시 누르세요.';
@@ -442,9 +443,10 @@ export function openMonthlyDialog({ month = null, record = null, onSaved, onDele
       const saved = await api.putMonthly(m, body);
       bumpData();
       close();
-      toast(existing ? '월별 투자수익을 고쳤습니다' : '월별 투자수익을 기록했습니다');
+      toast(existing ? '월별 투자수익을 고쳤습니다' : '월별 투자수익을 기록했습니다', { tone: 'success' });
       if (onSaved) onSaved(saved);
     } catch (err) {
+      vibrate([15, 60, 15]);
       saving = false;
       setBusy(false);
       if (err.status === 404 || err.status === 405) formMsg.textContent = UNSUPPORTED;
@@ -473,6 +475,7 @@ export function openMonthlyDialog({ month = null, record = null, onSaved, onDele
       toast('월별 투자수익 기록을 지웠습니다');
       if (onDeleted) onDeleted(m);
     } catch (err) {
+      vibrate([15, 60, 15]);
       saving = false;
       setBusy(false);
       formMsg.textContent = err.message;

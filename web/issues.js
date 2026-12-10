@@ -6,7 +6,7 @@
 
 import { h, uid } from './dom.js';
 import { api } from './api.js';
-import { confirmDialog, focusSheetStart, openModal, toast } from './components.js';
+import { confirmDialog, focusSheetStart, openModal, toast, vibrate } from './components.js';
 import { formatDateTime } from './dates.js';
 import { assetHash, formatBytes, thumbUrl } from './format.js';
 import { icon } from './icons.js';
@@ -620,6 +620,7 @@ export function openIssueSheet({ kind = 'bug', title = '', body = '', assetId = 
       }
     } catch (err) {
       saving = false;
+      vibrate([15, 60, 15]);
       setBusy(false);
       if (err.status === 0) formMsg.textContent = OFFLINE_MSG;
       else if (err.status === 401) formMsg.textContent = '로그인이 끊겨 보내지 못했습니다. 쓴 내용은 그대로 있으니 다시 누르세요.';
@@ -628,7 +629,7 @@ export function openIssueSheet({ kind = 'bug', title = '', body = '', assetId = 
     }
     if (editing) {
       close();
-      toast('제보를 고쳤습니다.');
+      toast('제보를 고쳤습니다.', { tone: 'success' });
       if (onSaved) onSaved(saved);
       return;
     }
@@ -650,9 +651,10 @@ export function openIssueSheet({ kind = 'bug', title = '', body = '', assetId = 
     if (onSaved) onSaved(saved);
     if (!failures.length) {
       close();
-      toast(`#${saved.id}로 접수했습니다.`, { action: { label: '보기', href: issueHash(saved.id) } });
+      toast(`#${saved.id}로 접수했습니다.`, { tone: 'success', action: { label: '보기', href: issueHash(saved.id) } });
       return;
     }
+    vibrate([15, 60, 15]);
     showResult(saved, failures);
   });
 

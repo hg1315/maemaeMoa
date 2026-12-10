@@ -4242,6 +4242,45 @@ body:not(.is-sub-screen) .content .view-head {
   color: var(--text-2);
 }
 
+.haptics-row {
+  display: flex;
+  justify-self: stretch;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.haptics-row > div { min-width: 0; }
+.haptics-row .section-title { margin: 0 0 6px; }
+.haptics-row .hint { margin: 0; }
+
+.haptics-switch {
+  display: flex;
+  align-items: center;
+  flex: 0 0 52px;
+  min-height: 44px;
+  padding: 0 5px;
+  border: 1px solid var(--text-2);
+  border-radius: 24px;
+  background: var(--fill);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.haptics-knob {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.haptics-switch[aria-checked='true'] {
+  justify-content: flex-end;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .settings-actions {
   display: grid;
   gap: var(--s2);

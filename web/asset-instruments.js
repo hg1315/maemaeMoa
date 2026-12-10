@@ -2,7 +2,7 @@
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData, getRegisteredInstruments } from './state.js';
-import { confirmDialog, focusSheetStart, listEditor, openModal, toast } from './components.js';
+import { confirmDialog, focusSheetStart, listEditor, openModal, toast, vibrate } from './components.js';
 import { assetName, foldName, normalizeName, originalUrl } from './format.js';
 
 export function instrumentActionLabel(asset) {
@@ -203,6 +203,7 @@ export function openInstrumentSheet({ asset, selectedName = '', onSaved, returnF
     try {
       updated = await api.patchAsset(asset.id, { instruments: editor.values() });
     } catch (err) {
+      vibrate([15, 60, 15]);
       saving = false;
       fieldset.disabled = false;
       saveBtn.disabled = false;
@@ -218,7 +219,7 @@ export function openInstrumentSheet({ asset, selectedName = '', onSaved, returnF
     if (onSaved) onSaved(updated);
     close();
     bumpData();
-    toast('사진의 종목을 저장했습니다.');
+    toast('사진의 종목을 저장했습니다.', { tone: 'success' });
   });
   loadCandidates();
   focusSheetStart(title, input);

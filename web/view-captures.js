@@ -383,7 +383,7 @@ function selectionUi(getGrid, { collectionTag = null } = {}) {
     try {
       await api.bulkAssets({ ids, status: 'confirmed' });
     } catch (err) {
-      toast(`확인하지 못해 되돌렸습니다. ${err.message}`);
+      toast(`확인하지 못해 되돌렸습니다. ${err.message}`, { tone: 'error' });
     }
     bumpData();
     if (grid) grid.refresh();

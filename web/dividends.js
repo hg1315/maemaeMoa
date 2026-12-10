@@ -6,7 +6,7 @@
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { bumpData } from './state.js';
-import { confirmDialog, focusSheetStart, instrumentPickerButton, openModal, toast } from './components.js';
+import { confirmDialog, focusSheetStart, instrumentPickerButton, openModal, toast, vibrate } from './components.js';
 import { foldName, formatShares, formatWon, groupDigits, isNum, normalizeName, signClass } from './format.js';
 import { formatDateLong, formatDateWeekday, formatMonth, isValidYmd, todayYmd } from './dates.js';
 import { numberInput, parseDigits } from './trades.js';
@@ -640,6 +640,7 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
     clearErrors();
     const result = collect();
     if (result.errors) {
+      vibrate([15, 60, 15]);
       for (const [key, message] of result.errors) setError(key, message);
       focusField(result.errors[0][0]);
       return;
@@ -663,6 +664,7 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
     try {
       // 이자를 모르는 옛 서버는 kind를 버리고 배당금으로 저장하므로 미리 막는다.
       if (body.kind === 'interest' && (await probeInterest()).supported === false) {
+        vibrate([15, 60, 15]);
         saving = false;
         setBusy(false);
         kindSwitch.hidden = true;
@@ -674,9 +676,10 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
       bumpData();
       close();
       const word = KIND_TEXT[savedKind];
-      toast(editing ? `${word} 기록을 고쳤습니다` : savedKind === 'interest' ? '이자를 기록했습니다' : '배당금을 기록했습니다');
+      toast(editing ? `${word} 기록을 고쳤습니다` : savedKind === 'interest' ? '이자를 기록했습니다' : '배당금을 기록했습니다', { tone: 'success' });
       if (onSaved) onSaved(saved);
     } catch (err) {
+      vibrate([15, 60, 15]);
       saving = false;
       setBusy(false);
       showServerError(err);
@@ -704,6 +707,7 @@ export function openDividendDialog({ dividend = null, defaults = {}, onSaved, on
         toast(`${word} 기록을 지웠습니다`);
         if (onDeleted) onDeleted(base);
       } catch (err) {
+        vibrate([15, 60, 15]);
         saving = false;
         setBusy(false);
         formMsg.textContent = err.message;

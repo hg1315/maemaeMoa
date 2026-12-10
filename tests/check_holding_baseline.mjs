@@ -43,7 +43,7 @@ const modules = {
   './state.js': { bumpData() {} },
   './components.js': {
     openModal(dialog) { active = dialog; return () => { active = null; }; },
-    focusSheetStart() {}, statusBadge() {}, toast() {}, confirmDialog: async () => true,
+    vibrate() {}, focusSheetStart() {}, statusBadge() {}, toast() {}, confirmDialog: async () => true,
   },
   './format.js': format,
   './dates.js': dates,

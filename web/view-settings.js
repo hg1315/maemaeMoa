@@ -5,7 +5,7 @@
 import { h, uid } from './dom.js';
 import { api, DOWNLOADS } from './api.js';
 import { bumpData, session } from './state.js';
-import { confirmDialog, toast } from './components.js';
+import { confirmDialog, readHaptics, setHaptics, toast, vibrate } from './components.js';
 import { groupDigits } from './format.js';
 import { THEMES, readTheme, setTheme } from './theme.js';
 import { canPromptInstall, isStandalone, onInstallChange, promptInstall, swSupported } from './pwa.js';
@@ -59,6 +59,35 @@ function themeCard() {
     '화면 테마',
     h('div', { class: 'segmented segmented-fill seg-3', role: 'group', 'aria-label': '화면 테마' }, buttons),
     note,
+  );
+}
+
+// ---------- 햅틱 ----------
+
+function hapticsCard() {
+  const labelId = uid('haptics-label');
+  const descId = uid('haptics-desc');
+  const note = h('p', { class: 'hint', role: 'status', hidden: true });
+  const toggle = h('button', {
+    type: 'button', class: 'haptics-switch', role: 'switch',
+    'aria-labelledby': labelId, 'aria-describedby': descId,
+    'aria-checked': String(readHaptics()),
+    onclick: () => {
+      const enabled = !readHaptics();
+      const saved = setHaptics(enabled);
+      toggle.setAttribute('aria-checked', String(enabled));
+      note.hidden = saved;
+      note.textContent = saved ? '' : '이 브라우저는 설정을 저장할 수 없어 이번 방문에만 적용됩니다.';
+      if (enabled) vibrate(12);
+    },
+  }, h('span', { class: 'haptics-knob', 'aria-hidden': 'true' }));
+  return h('section', { class: 'card settings-card' },
+    h('div', { class: 'haptics-row' },
+      h('div', null,
+        h('h2', { class: 'section-title', id: labelId }, '햅틱(진동)'),
+        h('p', { class: 'hint', id: descId }, '누를 때 짧게 진동합니다. 앱 0.21.0 이상에서 동작'),
+      ), toggle,
+    ), note,
   );
 }
 
@@ -152,6 +181,7 @@ function csvCard() {
     try {
       res = await api.importTrades(file, false);
     } catch (err) {
+      vibrate([15, 60, 15]);
       setBusy(false);
       result.replaceChildren(h('p', { class: 'form-msg is-error', role: 'alert' }, err.message));
       return;
@@ -159,6 +189,7 @@ function csvCard() {
     setBusy(false);
     const errors = Array.isArray(res.errors) ? res.errors : [];
     if (errors.length || !(res.created > 0)) {
+      vibrate([15, 60, 15]);
       // 검사 뒤에 거래가 바뀌는 등으로 실패하면 아무것도 저장되지 않았다(전부 아니면 전무).
       // replaceChildren에 null을 넘기면 "null" 글자가 찍히므로 있는 것만 넘긴다.
       result.replaceChildren(
@@ -167,7 +198,7 @@ function csvCard() {
       return;
     }
     bumpData();
-    toast(`거래 ${groupDigits(res.created)}건을 가져왔습니다.`);
+    toast(`거래 ${groupDigits(res.created)}건을 가져왔습니다.`, { tone: 'success' });
     result.replaceChildren(
       h('p', { class: 'done-note', role: 'status' }, `거래 ${groupDigits(res.created)}건을 가져왔습니다.`),
       h('a', { class: 'btn', href: '#/trades' }, '거래 내역 보기'),
@@ -277,8 +308,9 @@ function passwordCard() {
       await api.changePassword(current, value);
       form.reset();
       say(formMsg, '비밀번호를 바꿨습니다. 다른 기기의 로그인은 모두 끊겼습니다.');
-      toast('비밀번호를 바꿨습니다.');
+      toast('비밀번호를 바꿨습니다.', { tone: 'success' });
     } catch (err) {
+      vibrate([15, 60, 15]);
       if (err.status === 401) {
         // 현재 비밀번호가 틀린 401은 세션 만료가 아니다(계약). 로그인 화면으로 보내지 않는다.
         cur.error('현재 비밀번호가 올바르지 않습니다.');
@@ -416,6 +448,7 @@ export async function renderSettings(container, route, ctx) {
         h('div', { class: 'settings-actions' }, h('a', { class: 'btn', href: '#/help' }, '사용 안내 보기')),
       ),
       themeCard(),
+      hapticsCard(),
       csvCard(),
       backupCard(),
       passwordCard(),

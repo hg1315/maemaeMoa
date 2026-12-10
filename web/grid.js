@@ -10,6 +10,7 @@ import { assetHash, assetName, groupDigits, thumbUrl } from './format.js';
 import { formatDateWeekday, formatMonth, isValidYmd } from './dates.js';
 import { isAnalyzing } from './analysis.js';
 import { icon } from './icons.js';
+import { vibrate } from './components.js';
 
 const PAGE = 60;
 const LONG_PRESS_MS = 450;
@@ -220,6 +221,7 @@ export function captureGrid({ query, group = 'month', selection = null, onFirst,
       cancel();
       timer = setTimeout(() => {
         longPressed = true;
+        vibrate(12);
         if (!selection.active) selection.start(asset.id);
         else selection.toggle(asset.id);
       }, LONG_PRESS_MS);

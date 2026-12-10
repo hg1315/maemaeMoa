@@ -19,6 +19,7 @@ import {
   hasCoarsePointer,
   hasSuspendedModals,
   historySettled,
+  initHaptics,
   openModal,
   reducedMotion,
   resumeModals,
@@ -676,6 +677,7 @@ function stopAnalysisWatch() {
 }
 
 function wireChrome() {
+  initHaptics();
   setRecordOpener(openRecordChooser);
   for (const tab of els.tabs) {
     tab.addEventListener('click', (event) => {

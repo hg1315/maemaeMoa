@@ -35,10 +35,13 @@ export function setToastFilter(fn) {
  * action: {label, href} 링크 또는 {label, onClick} 단추. duration(ms)을 주지 않으면 4초(동작이 있으면 7초).
  * onExpire(): 시간이 다 되었거나 다른 알림이 덮었을 때(동작을 누르지 않았을 때) 부른다.
  */
-export function toast(message, { action = null, duration = null, onExpire = null } = {}) {
+export function toast(message, { action = null, duration = null, onExpire = null, tone = null } = {}) {
   const el = document.getElementById('toast');
   if (!el) return;
   if (toastFilter && toastFilter(message)) return;
+  // 사용자 동작의 결과만 명시한다. 조회·자동 인식 등 일반 알림에는 진동하지 않는다.
+  if (tone === 'success') vibrate(12);
+  else if (tone === 'error') vibrate([15, 60, 15]);
   // 앞 알림이 실행 취소 알림이면 덮기 전에 그대로 진행시킨다.
   if (toastDone) {
     const fn = toastDone;
@@ -147,15 +150,54 @@ function requestModalClose(entry, { animate = false } = {}) {
   return true;
 }
 
-/** 짧은 진동(안드로이드). 사용자가 막 누른 경우에만(브라우저가 그 밖의 진동은 막고 경고를 남긴다), 없으면 조용히 넘어간다. */
+const HAPTICS_KEY = 'moa.haptics';
+let hapticsFallback = null;
+
+/** 기기별 설정. 저장하지 않았거나 저장소를 읽지 못하면 기본 켜짐이다. */
+export function readHaptics() {
+  if (hapticsFallback !== null) return hapticsFallback;
+  try {
+    return !['off', 'false', '0'].includes(localStorage.getItem(HAPTICS_KEY));
+  } catch {
+    return true;
+  }
+}
+
+/** 저장 실패 시에도 이번 방문의 켜기·끄기는 적용한다. 반환값은 영구 저장 여부다. */
+export function setHaptics(enabled) {
+  hapticsFallback = Boolean(enabled);
+  try {
+    localStorage.setItem(HAPTICS_KEY, enabled ? 'on' : 'off');
+    hapticsFallback = null;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 웹 진동의 유일한 진입점. 사용자 조작 후의 비동기 저장 결과도 허용한다. */
 export function vibrate(ms = 15) {
   try {
-    if (!navigator.vibrate) return;
-    if (navigator.userActivation && !navigator.userActivation.isActive) return;
+    if (!readHaptics() || typeof navigator.vibrate !== 'function') return;
+    if (navigator.userActivation && !navigator.userActivation.isActive && !navigator.userActivation.hasBeenActive) return;
     navigator.vibrate(ms);
   } catch {
     // 진동이 없으면 넘어간다.
   }
+}
+
+let hapticsWired = false;
+
+/** 공통 메뉴·기간 조작에 한 번만 연결한다. 이동·스크롤 이벤트는 구독하지 않는다. */
+export function initHaptics() {
+  if (hapticsWired) return;
+  hapticsWired = true;
+  document.addEventListener('click', (event) => {
+    if (!event.isTrusted || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const control = event.target.closest?.('.tab, .tab-plus, .seg-btn, .period-step-btn, .month-choice, .zoom-cell, .cal-head .btn');
+    if (!control || control.disabled || control.getAttribute('aria-disabled') === 'true') return;
+    vibrate(12);
+  }, true);
 }
 
 export function reducedMotion() {
@@ -406,6 +448,7 @@ export function confirmDialog({ title, message, confirmLabel = '확인', cancelL
     cancelBtn.addEventListener('click', () => close());
     okBtn.addEventListener('click', () => {
       answer = true;
+      if (danger) vibrate(12);
       close();
     });
     // 입력 칸이 있으면 Enter로 확인한다(한글 조합 중의 Enter는 빼고).
@@ -932,8 +975,10 @@ export function metaForm(asset, { compact = false, sheet = false, onSaved } = {}
       apply(updated);
       bumpData();
       say('저장했습니다.');
+      vibrate(12);
       if (onSaved) onSaved(updated);
     } catch (err) {
+      vibrate([15, 60, 15]);
       say(err.message, true);
     } finally {
       fields.disabled = false;
@@ -1370,6 +1415,7 @@ export function attachSwipe(el, { resolve }) {
     if (reducedMotion()) {
       unplace(target);
       cur.go(dir);
+      vibrate(12);
       return;
     }
     busy = true;
@@ -1391,6 +1437,7 @@ export function attachSwipe(el, { resolve }) {
     }
     if (target.parentElement) target.parentElement.classList.add('is-swipe-clip');
     cur.go(dir);
+    vibrate(12);
     if (out) out.cancel();
     const next = resolve();
     const incoming = next && next.target ? next.target : target;
