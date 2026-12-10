@@ -6726,11 +6726,6 @@ a.chip-remove {
   text-align: right;
   overflow-wrap: anywhere;
 }
-.mj-profit-note {
-  margin: 0;
-  font-size: var(--fs-xs);
-  color: var(--muted);
-}
 .mj-memo {
   margin: 0;
   white-space: pre-wrap;

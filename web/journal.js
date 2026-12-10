@@ -279,7 +279,7 @@ export function journalBody(entry) {
     'div',
     { class: 'mj-body' },
     MARKETS.map(([key, name]) => indexLine(name, entry[key])),
-    profits.length ? h('div', { class: 'mj-profits' }, profits, h('p', { class: 'mj-profit-note' }, PROFIT_LABEL)) : null,
+    profits.length ? h('div', { class: 'mj-profits' }, profits) : null,
     typeof entry.memo === 'string' && entry.memo ? h('p', { class: 'mj-memo' }, entry.memo) : null,
     thumbs(entry.assets),
   );
