@@ -192,12 +192,13 @@ let hapticsWired = false;
 export function initHaptics() {
   if (hapticsWired) return;
   hapticsWired = true;
+  // 달력 attachSwipe의 캡처 단계 클릭 차단 뒤에 실행한다. 메뉴 링크는 preventDefault로 직접 이동하므로 허용한다.
   document.addEventListener('click', (event) => {
     if (!event.isTrusted || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const control = event.target.closest?.('.tab, .tab-plus, .seg-btn, .period-step-btn, .month-choice, .zoom-cell, .cal-head .btn');
     if (!control || control.disabled || control.getAttribute('aria-disabled') === 'true') return;
     vibrate(12);
-  }, true);
+  });
 }
 
 export function reducedMotion() {

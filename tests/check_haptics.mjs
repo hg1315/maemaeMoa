@@ -92,6 +92,22 @@ setHaptics(false); click(event);
 assert.equal(calls.length, 0);
 setHaptics(true);
 
+// DOM 전파 순서를 흉내 내어 달력의 캡처 단계 클릭 차단과 문서 햅틱을 함께 검사한다.
+function dispatchClick(capture, patch = {}) {
+  let stopped = false;
+  const clickEvent = { ...event, defaultPrevented: false, ...patch,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() { stopped = true; },
+  };
+  const isCapture = (options) => options === true || options?.capture === true;
+  for (const [name, fn, options] of listeners) if (name === 'click' && isCapture(options)) fn(clickEvent);
+  capture(clickEvent);
+  if (!stopped) {
+    for (const [name, fn, options] of listeners) if (name === 'click' && !isCapture(options)) fn(clickEvent);
+  }
+  return clickEvent;
+}
+
 // 저장 등 명시한 결과만 진동하고 일반 알림·백그라운드 갱신은 무음이다.
 toast('백그라운드 갱신');
 assert.equal(calls.length, 0);
@@ -125,7 +141,14 @@ for (const reduced of [true, false]) {
   handlers.pointermove(pointer(180, 200, 200));
   handlers.pointerup(pointer(180, 200, 400));
   await settle();
+  assert.equal(dispatchClick(handlers.click).defaultPrevented, true, '짧은 밀기 뒤 클릭을 차단한다');
   assert.equal(calls.length, 0, '짧은 밀기에는 진동하지 않는다');
+  handlers.pointerdown(pointer(200, 200, 0));
+  handlers.pointermove(pointer(100, 200, 200));
+  handlers.pointerup(pointer(200, 200, 400));
+  await settle();
+  assert.equal(dispatchClick(handlers.click).defaultPrevented, true, '원위치로 돌아온 밀기 뒤 클릭도 차단한다');
+  assert.equal(calls.length, 0, '전환이 취소된 밀기 뒤 클릭에는 진동하지 않는다');
   handlers.pointerdown(pointer(200, 200, 0));
   handlers.pointermove(pointer(100, 200, 200));
   handlers.pointercancel(pointer(100, 200, 400));
@@ -136,8 +159,17 @@ for (const reduced of [true, false]) {
   handlers.pointerup(pointer(100, 200, 400));
   await settle();
   assert.equal(moved, 1);
+  assert.equal(dispatchClick(handlers.click, { isTrusted: false }).defaultPrevented, false, '기간 전환의 프로그램 클릭은 유지한다');
+  assert.equal(dispatchClick(handlers.click).defaultPrevented, true, '정상 전환 뒤 생성된 클릭을 차단한다');
   assert.deepEqual(calls.splice(0), [12]);
+  handlers.pointerdown(pointer(200, 200, 500));
+  handlers.pointerup(pointer(200, 200, 550));
+  assert.equal(dispatchClick(handlers.click).defaultPrevented, false, '다음 일반 탭은 막지 않는다');
+  assert.deepEqual(calls.splice(0), [12], '일반 탭의 진동은 한 번 유지한다');
 }
+
+dispatchClick((clickEvent) => clickEvent.preventDefault());
+assert.deepEqual(calls.splice(0), [12], '앱이 직접 처리하는 메뉴 링크의 preventDefault는 진동을 막지 않는다');
 
 // 설정 스위치: 접근성 이름·설명·상태, 끄기는 무음, 켜기는 즉시 한 번.
 function h(tag, props, ...children) {
