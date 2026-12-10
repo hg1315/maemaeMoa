@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.drawable.AnimationDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,9 +16,6 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.View
-import android.view.animation.Animation
-import android.view.animation.LinearInterpolator
-import android.view.animation.RotateAnimation
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
@@ -190,13 +188,10 @@ class MainActivity : ComponentActivity() {
         wakeButton.text = ""
         wakeButton.contentDescription = getString(R.string.wake_working)
         wakeWorking.visibility = View.VISIBLE
-        wakeWorking.startAnimation(RotateAnimation(
-            0f, 360f, Animation.RELATIVE_TO_SELF, 0.5f, Animation.RELATIVE_TO_SELF, 0.5f,
-        ).apply {
-            duration = 500
-            repeatCount = Animation.INFINITE
-            interpolator = LinearInterpolator()
-        })
+        (wakeWorking.drawable as? AnimationDrawable)?.apply {
+            selectDrawable(0)
+            start()
+        }
         // 응답을 기다려도 최대 10초에 복귀하고, 늦게 도착한 결과는 요청 번호로 구분해 무시한다.
         wakeHandler.postDelayed({
             cancelWake()
@@ -236,7 +231,7 @@ class MainActivity : ComponentActivity() {
         wakeFuture = null
         wakeCall = null
         wakeHandler.removeCallbacksAndMessages(null)
-        wakeWorking.clearAnimation()
+        stopWakeAnimation()
         wakeWorking.visibility = View.GONE
         wakeButton.setText(R.string.wake_button)
         wakeButton.contentDescription = getString(R.string.wake_description)
@@ -249,12 +244,20 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
+    private fun stopWakeAnimation() {
+        if (!::wakeWorking.isInitialized) return
+        (wakeWorking.drawable as? AnimationDrawable)?.apply {
+            stop()
+            selectDrawable(0)
+        }
+    }
+
     override fun onDestroy() {
         waking = false
         cancelWake()
         wakeExecutor.shutdownNow()
         wakeHandler.removeCallbacksAndMessages(null)
-        if (::wakeWorking.isInitialized) wakeWorking.clearAnimation()
+        stopWakeAnimation()
         executor.shutdownNow()
         fileCallback?.onReceiveValue(null)
         fileCallback = null
