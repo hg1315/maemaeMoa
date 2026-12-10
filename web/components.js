@@ -1372,6 +1372,14 @@ export function attachSwipe(el, { resolve }) {
       { duration: 160, easing: 'ease-in', fill: 'forwards' },
     );
     unplace(target);
+    // 미끄러지는 동안 다른 화면으로 떠났거나 판이 바뀌었으면 떨어진 단추를 누르지 않는다(새 화면 주소를 달력으로 덮어쓰지 않게).
+    const still = el.isConnected && target.isConnected ? resolve() : null;
+    if (!still || still.target !== target) {
+      if (out) out.cancel();
+      if (target.parentElement) target.parentElement.classList.remove('is-swipe-clip');
+      busy = false;
+      return;
+    }
     if (target.parentElement) target.parentElement.classList.add('is-swipe-clip');
     cur.go(dir);
     if (out) out.cancel();

@@ -1,12 +1,10 @@
-// ※ 0.24.1(앱 제보 60)부터 판 가로 밀기는 단계(일→월→년)가 아니라 이전·다음 기간(달·해·10년)으로 바뀌었다.
-//   아래 단계 밀기 점검은 예전 F15 동작 기록으로 남기며 지금 main에서는 맞지 않는다(새 동작은 docs/api-contract.md 0.24.1 절).
-// F15 독립 UI 점검: 지시서 docs/tasks/F15-calendar-swipe.md의 사양 1~7과 계약 F12의 공개 이름만 기준으로 한다.
+// 달력 가로 밀기 독립 UI 점검(0.24.1, 앱 제보 60. 예전 F15 단계 밀기 점검을 새 동작으로 바꿨다). 기준은 docs/api-contract.md 0.24.1 절.
+//   일 판 = 이전·다음 달, 월 판 = 이전·다음 해, 년 판 = 이전·다음 10년, 누적 = 밀기 없음. 왼쪽으로 밀면 다음.
+//   ‹ › 단추와 같은 결과, 짧게 밀면 제자리, 막힌 끝에서는 무반응, 세로 드래그·날짜 탭은 그대로, 단계(일·월·년·누적)는 단추로만 바꾼다.
 // 구현 내부(클래스·변수·전용 CSS)를 참조하지 않는다. 터치 포인터(pointerType touch)는 CDP 터치 입력으로 흉내 낸다.
-// 실행(헤드리스 슬롯 배정 후에만): node tests/check_calendar_swipe.mjs   (MOA_TEST_ROOT=후보 트리, MOA_TEST_PYTHON=python)
+// 실행(헤드리스 슬롯 배정 후에만): node tests/check_calendar_swipe.mjs
+//   (MOA_TEST_ROOT=후보 트리, MOA_TEST_PYTHON=python, MOA_TEST_TMP=임시 폴더를 만들 곳(기본 OS 임시 폴더), MOA_F15_PORT=8771~8779)
 // 이 스크립트가 임시 MOA_DATA_DIR로 127.0.0.1:8772 시험 서버를 직접 띄우고, 끝나면 서버·Edge·임시 폴더를 모두 정리한다.
-// 방향은 사용자 피드백으로 반전된 main 동작(c6e84a6, 병합 9a79542)을 따른다(이 판은 469dcc8의 반전 점검을 그대로 가져왔다).
-//   지시서 docs/tasks/F15-calendar-swipe.md 3·18행과 docs/verification.md 185행은 아직 예전 방향으로 적혀 있다(총괄에 알림).
-// F19(0.13.0)로 거래/사진·기록일/업로드일 전환이 없어져 그 전환을 쓰던 점검 하나를 F19 계약대로 바꿨다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -33,10 +31,11 @@ const edgePath = [process.env.MOA_TEST_EDGE,
 assert(existsSync(python), '가상환경 Python이 필요합니다.');
 assert(edgePath && typeof WebSocket === 'function', 'Edge와 Node 내장 WebSocket이 필요합니다.');
 
-const dataDir = mkdtempSync(join(tmpdir(), 'moa-f15-data-'));
-const profile = mkdtempSync(join(tmpdir(), 'moa-f15-edge-'));
-const output = mkdtempSync(join(tmpdir(), 'moa-f15-results-'));
-const report = { spec: 'docs/tasks/F15-calendar-swipe.md 1~7', base: BASE, width: WIDTH, checks: [], console: [], foreign_console: [], notes: [], output };
+const TMP = process.env.MOA_TEST_TMP ? resolve(process.env.MOA_TEST_TMP) : tmpdir();
+const dataDir = mkdtempSync(join(TMP, 'moa-f15-data-'));
+const profile = mkdtempSync(join(TMP, 'moa-f15-edge-'));
+const output = mkdtempSync(join(TMP, 'moa-f15-results-'));
+const report = { spec: 'docs/api-contract.md 0.24.1', base: BASE, width: WIDTH, checks: [], console: [], foreign_console: [], notes: [], output };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(action, message, timeout = 9000) {
   const end = performance.now() + timeout;
@@ -141,14 +140,18 @@ async function media(reduced) {
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] });
 }
 let loads = 0, ym = null;
-// 매 검사 시작: 새 문서로 달력을 열고, 일 보기에서 표시 달의 10일을 고른다.
-async function reset({ reduced = false } = {}) {
-  await media(reduced);
+// 달력을 새 문서로 연다(주소 뒤 query는 #/calendar? 다음에 붙인다).
+async function openCalendar(query = '') {
   const origin = await cdp.eval('performance.timeOrigin');
-  await cdp.send('Page.navigate', { url: `${BASE}/?f15=${++loads}#/calendar` });
+  await cdp.send('Page.navigate', { url: `${BASE}/?f15=${++loads}#/calendar${query ? `?${query}` : ''}` });
   await until(async () => (await cdp.eval('performance.timeOrigin')) !== origin && (await cdp.eval(`document.readyState==='complete'`)), '페이지 로드 실패');
   await until(async () => (await cdp.eval(`[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='일'&&!e.closest('[inert]'))`)), '일·월·년 단추 없음');
   await settle();
+}
+// 매 검사 시작: 새 문서로 달력을 열고, 일 보기에서 표시 달의 10일을 고른다. date를 주면 그 날짜로 연다.
+async function reset({ reduced = false, date = '' } = {}) {
+  await media(reduced);
+  await openCalendar(date ? `date=${date}` : '');
   if (unitOf(await state()) !== '일') await pressUnit('일');
   await cdp.eval('window.scrollTo(0,0)');
   const list = await cells('day');
@@ -161,9 +164,16 @@ async function reset({ reduced = false } = {}) {
   assert.equal(await selectedDay(), `${ym[0]}-${ym[1]}-10`, '준비: 10일 선택 실패');
   await cdp.eval('window.__f15=[];');
 }
-// 방향(2026-11-30 반전, c6e84a6): 왼쪽 밀기 = 일→월→년(축소), 오른쪽 밀기 = 년→월→일(확대)
-const zoomOut = (r, o) => swipe(r.right.x, r.y, r.left.x, r.y, o);
-const zoomIn = (r, o) => swipe(r.left.x, r.y, r.right.x, r.y, o);
+// 방향: 왼쪽으로 밀면 다음 기간, 오른쪽으로 밀면 이전 기간(‹ › 단추와 같음).
+const swipeNext = (r, o) => swipe(r.right.x, r.y, r.left.x, r.y, o);
+const swipePrev = (r, o) => swipe(r.left.x, r.y, r.right.x, r.y, o);
+// 지금 판의 기간 제목(‹ 와 › 사이 글자). 일·월·년 판의 '이전 달·해·10년' 단추 옆 글자로 읽는다. 누적은 ''.
+const TITLE_JS = `(()=>{const b=[...document.querySelectorAll('button[aria-label="이전 달"],button[aria-label="이전 해"],button[aria-label="이전 10년"]')].find(e=>!e.closest('[inert]')&&e.getBoundingClientRect().width>0);
+  return b?b.parentElement.textContent.replace(/[‹›]|오늘/g,'').trim():'';})()`;
+async function snap() { return { s: await state(), title: await cdp.eval(TITLE_JS) }; }
+// 판(첫 날짜·달·해 칸) 둘레 요소들의 변형·투명도. 밀기 뒤 잔상이 없는지 본다.
+const TF_JS = `(()=>{const out=[];const c=[...document.querySelectorAll('button,[role=gridcell]')].find(e=>/\\d+(일|월|년)/.test(e.getAttribute('aria-label')||e.textContent||'')&&!e.closest('[inert]'));let e=c;while(e&&e!==document.body){out.push(getComputedStyle(e).transform+'|'+getComputedStyle(e).opacity);e=e.parentElement;}return out;})()`;
+async function boardText() { return cdp.eval(`document.querySelector('main')?.innerText||document.body.innerText`); }
 // 같은 줄에서 가장 왼쪽·오른쪽 칸(가장자리 24px 밖)
 async function rowEnds(kind, avoid = null) {
   const list = (await cells(kind)).filter((c) => c.x > EDGE + 8 && c.x < WIDTH - EDGE - 8 && c.y > 40 && c.y < HEIGHT - 40);
@@ -228,6 +238,8 @@ try {
     report.console.push(`로그(${entry.source}): ${entry.text.slice(0, 120)} @${url}`);
   });
   // 포인터 종류 기록(시험 장치가 실제로 touch 포인터를 만드는지 확인용)
+  // 처음 한 번 뜨는 밀기 안내 알림이 판·탭을 가리지 않게 이미 본 것으로 둔다.
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `try{localStorage.setItem('moa-swipe-hint','1')}catch{}` });
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__f15=[];for(const t of ['pointerdown','pointerup','pointercancel','click'])
     window.addEventListener(t,e=>{window.__f15&&window.__f15.push({t:e.type,pt:e.pointerType||'',trusted:e.isTrusted,inert:document.querySelectorAll('[inert]').length,
     anim:document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.getTiming().iterations!==Infinity).length})},true);` });
@@ -247,238 +259,213 @@ try {
     const log = await cdp.eval('window.__f15');
     assert(log.some((e) => e.t === 'pointerdown' && e.pt === 'touch' && e.trusted), `touch pointerdown 없음 ${JSON.stringify(log)}`);
   });
-  await check('왼쪽 밀기: 일→월→년, 단추와 같은 주소·선택 상태', async () => {
-    await reset();
-    await pressUnit('월'); const btnMonth = await state(); await pressUnit('일');
-    assert.equal(await selectedDay(), `${ym[0]}-${ym[1]}-10`, '단추 왕복 뒤 선택일 바뀜');
-    let r = await rowEnds('day'); await zoomOut(r); await settle();
-    const swMonth = await state(); assert.equal(unitOf(swMonth), '월'); assert.deepEqual(swMonth, btnMonth, '밀기와 단추의 결과(주소·선택)가 다름');
-    await pressUnit('년'); const btnYear = await state(); await pressUnit('월');
-    r = await rowEnds('month'); await zoomOut(r); await settle();
-    const swYear = await state(); assert.equal(unitOf(swYear), '년'); assert.deepEqual(swYear, btnYear, '밀기와 단추의 결과(주소·선택)가 다름');
+  for (const [unit, kind, prevName, nextName] of [['일', 'day', '이전 달', '다음 달'], ['월', 'month', '이전 해', '다음 해'], ['년', 'year', '이전 10년', '다음 10년']]) {
+    await check(`${unit}: 왼쪽 밀기 = ${nextName}, 오른쪽 밀기 = ${prevName}(단추와 같은 결과, 단계 그대로)`, async () => {
+      await reset();
+      if (unit !== '일') await pressUnit(unit);
+      const start = await snap();
+      await pressUnit(nextName); const btnNext = await snap(); await pressUnit(prevName);
+      assert.deepEqual(await snap(), start, '단추 왕복 뒤 상태가 다름');
+      assert.notEqual(btnNext.title, start.title, `${nextName} 단추로 기간이 바뀌지 않음`);
+      let r = await rowEnds(kind); await swipeNext(r); await settle();
+      const swNext = await snap();
+      assert.equal(unitOf(swNext.s), unit, '밀기로 단계가 바뀜');
+      assert.deepEqual(swNext, btnNext, '왼쪽 밀기와 다음 단추 결과가 다름');
+      r = await rowEnds(kind); await swipePrev(r); await settle();
+      assert.deepEqual(await snap(), start, '오른쪽 밀기와 이전 단추 결과가 다름');
+    });
+  }
+  await check('누적: 기간 이동이 없어 밀기도 무반응', async () => {
+    await reset(); await pressUnit('누적');
+    const before = await state(); const text = await boardText();
+    await swipe(320, 400, 90, 400); await swipe(90, 400, 320, 400);
+    await expectUnchanged(before, '누적 밀기');
+    assert.equal(await boardText(), text, '누적 화면 내용이 바뀜');
   });
-  await check('오른쪽 밀기: 년→월→일, 단추와 같은 결과·고른 날 유지', async () => {
-    await reset(); await pressUnit('년');
-    await pressUnit('월'); const btnMonth = await state(); await pressUnit('년');
-    let r = await rowEnds('year'); await zoomIn(r); await settle();
-    const swMonth = await state(); assert.equal(unitOf(swMonth), '월'); assert.deepEqual(swMonth, btnMonth, '밀기와 단추의 결과가 다름');
-    await pressUnit('일'); const btnDay = await state(); await pressUnit('월');
-    r = await rowEnds('month'); await zoomIn(r); await settle();
-    const swDay = await state(); assert.equal(unitOf(swDay), '일'); assert.deepEqual(swDay, btnDay, '밀기와 단추의 결과가 다름');
-    assert.equal(await selectedDay(), `${ym[0]}-${ym[1]}-10`, '고른 날이 바뀜');
+  await check('짧은 움직임(30px)은 제자리로 돌아옴(판 변형 잔상 없음)', async () => {
+    await reset(); const before = await snap(); const tf0 = await cdp.eval(TF_JS); const r = await rowEnds('day'); const cx = WIDTH / 2;
+    const x0 = (await cells('day')).find((c) => c.sel).x;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx + 15, y: r.y, id: 1 }] });
+    for (let i = 1; i <= 6; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx + 15 - 5 * i, y: r.y, id: 1 }] }); await pause(40); }
+    const moving = (await cells('day')).find((c) => c.sel).x;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await settle();
+    assert(x0 - moving >= 10, `밀기 중 판이 손가락을 따라 움직이지 않음(${x0}→${moving})`);
+    assert.deepEqual(await snap(), before, '짧은 밀기로 기간이 바뀜');
+    assert.deepEqual(await cdp.eval(TF_JS), tf0, '짧은 밀기 뒤 판이 제자리로 돌아오지 않음');
   });
-  await check('전환은 기존 확대·축소 움직임 사용(움직임 줄이기 아님)', async () => {
+  await check('끝에서 멈춤: 단추가 막힌 쪽으로 밀면 무반응', async () => {
+    await reset({ date: '9999-12-10' });
+    assert.equal(await cdp.eval(`document.querySelector('[aria-label="다음 달"]').disabled`), true, '시험 준비: 9999년 12월에서 다음 달 단추가 막혀 있지 않음');
+    let before = await snap(); let r = await rowEnds('day');
+    await swipeNext(r); await settle();
+    assert.deepEqual(await snap(), before, '9999년 12월에서 다음 달로 넘어감');
+    await pressUnit('년');
+    assert.equal(await cdp.eval(`[...document.querySelectorAll('[aria-label="다음 10년"]')].find(e=>!e.closest('[inert]')).disabled`), true, '시험 준비: 다음 10년 단추가 막혀 있지 않음');
+    before = await snap(); r = await rowEnds('year');
+    await swipeNext(r); await settle();
+    assert.deepEqual(await snap(), before, '마지막 10년에서 다음으로 넘어감');
+    r = await rowEnds('year'); await swipePrev(r); await settle();
+    assert.notEqual((await snap()).title, before.title, '반대쪽(이전 10년)은 넘어가야 함');
+  });
+  await check('넘길 때 움직임 사용, 움직임 줄이기면 바로 바뀜', async () => {
     await reset();
-    const r = await rowEnds('day'); await zoomOut(r);
+    const start = (await snap()).title;
+    let r = await rowEnds('day'); await swipeNext(r);
     const running = await cdp.eval(`document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.getTiming().iterations!==Infinity).length`);
-    await settle(); assert.equal(unitOf(await state()), '월');
-    assert(running > 0, '밀기 직후 전환 움직임이 없음');
-  });
-  await check('움직임 줄이기: 밀기로 바로 바뀜', async () => {
+    await settle();
+    assert.notEqual((await snap()).title, start, '밀기로 넘어가지 않음');
+    assert(running > 0, '밀기 직후 넘기는 움직임이 없음');
     await reset({ reduced: true });
-    const r = await rowEnds('day'); await zoomOut(r);
+    const t0 = (await snap()).title;
+    r = await rowEnds('day'); await swipeNext(r);
     await cdp.eval('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
-    const s = await state(); assert.equal(unitOf(s), '월', '움직임 줄이기에서 바로 바뀌지 않음');
+    const running2 = await cdp.eval(`document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.getTiming().iterations!==Infinity).length`);
+    assert.notEqual((await snap()).title, t0, '움직임 줄이기에서 바로 바뀌지 않음');
+    assert.equal(running2, 0, '움직임 줄이기인데 움직임이 남음');
     await media(false);
   });
-  await check('끝 단계: 년에서 왼쪽, 일에서 오른쪽은 무반응(손 뗀 칸 누름 없음 포함)', async () => {
-    await reset(); await pressUnit('년');
-    let before = await state(); let r = await rowEnds('year');
-    await zoomOut(r);
-    const anim1 = await cdp.eval(`document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.getTiming().iterations!==Infinity).length`);
-    await expectUnchanged(before, '년에서 왼쪽'); assert.equal(anim1, 0, '년 끝에서 움직임 발생');
-    await pressUnit('일'); before = await state();
-    r = await rowEnds('day', (c) => c.sel); // 선택일이 없는 줄에서 다른 날 칸 위로 끝냄
-    await zoomIn(r);
-    const anim2 = await cdp.eval(`document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.getTiming().iterations!==Infinity).length`);
-    await expectUnchanged(before, '일에서 오른쪽'); assert.equal(anim2, 0, '일 끝에서 움직임 발생');
-    assert.equal(await selectedDay(), `${ym[0]}-${ym[1]}-10`, '밀기 끝 칸이 눌림');
-  });
-  await check('밀기 뒤 손 뗀 칸 누름 없음(일→월, 월→일)', async () => {
+  await check('밀기 뒤 손 뗀 칸 누름 없음(고른 날 그대로)', async () => {
     await reset();
-    let r = await rowEnds('day', (c) => c.sel); await zoomOut(r); await settle();
-    assert.equal(unitOf(await state()), '월', '월로 바뀌지 않음(손 뗀 날짜 칸이 눌렸을 수 있음)');
-    const monthSel = (await cells('month')).find((c) => c.sel);
-    r = await rowEnds('month', (c) => c.sel); await zoomIn(r); await settle();
-    const s = await state(); assert.equal(unitOf(s), '일');
-    assert.equal(await selectedDay(), `${ym[0]}-${ym[1]}-10`, `손 뗀 달 칸이 눌림(선택 달 ${monthSel?.name})`);
+    await pressUnit('이전 달'); const btnPrev = await snap(); await pressUnit('다음 달');
+    await cdp.eval('window.__f15=[]');
+    const r = await rowEnds('day', (c) => c.sel); await swipePrev(r); await settle();
+    assert.deepEqual(await snap(), btnPrev, '밀기 결과가 이전 달 단추와 다름(손 뗀 날짜 칸이 눌렸을 수 있음)');
     report.notes.push(`밀기 중 window가 받은 click: ${(await cdp.eval('window.__f15')).filter((e) => e.t === 'click').length}건`);
   });
-  await check('대조: 밀기 없이 터치 탭은 동작(시험 장치 확인)', async () => {
+  await check('넘기는 움직임 중 다른 화면으로 가면 그 화면 주소를 달력으로 덮지 않음', async () => {
+    await reset();
+    const r = await rowEnds('day');
+    await swipeNext(r);
+    await cdp.eval(`location.hash='#/'`);
+    await pause(900);
+    const s = await state();
+    assert.equal(s.hash, '#/', `떠난 뒤 주소가 바뀜(${s.hash})`);
+    assert.equal(await cdp.eval(`Boolean(document.querySelector('[aria-label="이전 달"]'))`), false, '달력 화면이 다시 그려짐');
+  });
+  await check('날짜 칸 터치 탭은 그대로 동작', async () => {
     await reset();
     const twelve = (await cells('day')).find((c) => Number(c.m[0]) === ym[0] && Number(c.m[1]) === ym[1] && c.m[2] === '12');
     await tap(twelve); await settle();
-    assert.equal(await selectedDay(), `${ym[0]}-${ym[1]}-12`, '밀기 없이도 탭이 동작하지 않음(시험 장치 문제)');
+    assert.equal(await selectedDay(), `${ym[0]}-${ym[1]}-12`, '탭으로 날짜가 골라지지 않음');
   });
-  for (const [label, kind] of [['일 끝 무반응 밀기', 'end'], ['일→월 밀기 뒤 달 칸', 'month'], ['일→월→일 왕복 밀기 뒤 날짜 칸', 'round']]) {
-    await check(`밀기 다음의 정상 누름(터치 탭)은 동작: ${label}`, async () => {
-      await reset();
-      let r;
-      if (kind === 'end') { r = await rowEnds('day', (c) => c.sel); await zoomIn(r); await settle(); }
-      if (kind !== 'end') { r = await rowEnds('day'); await zoomOut(r); await settle(); assert.equal(unitOf(await state()), '월'); }
-      if (kind === 'round') { r = await rowEnds('month'); await zoomIn(r); await settle(); assert.equal(unitOf(await state()), '일'); }
+  for (const [label, kind] of [['끝에서 무반응 밀기', 'end'], ['다음 달 밀기', 'next'], ['다음·이전 왕복 밀기', 'round']]) {
+    await check(`밀기 다음의 첫 터치 탭도 동작: ${label}`, async () => {
+      await reset(kind === 'end' ? { date: '9999-12-10' } : {});
+      const r = await rowEnds('day');
+      await swipeNext(r); await settle();
+      if (kind === 'round') { await swipePrev(await rowEnds('day')); await settle(); }
       await pause(400);
-      await cdp.eval('window.__f15=[]');
-      if (kind === 'month') {
-        const m = (await cells('month')).find((c) => !c.sel);
-        await tap(m); await settle();
-        const first = unitOf(await state());
-        if (first !== '일') {
-          await tap(m); await settle();
-          throw new Error(`밀기 뒤 첫 탭이 막힘(두 번째 탭 뒤 단계: ${unitOf(await state())}, click ${(await cdp.eval('window.__f15')).filter((e) => e.t === 'click').length}건)`);
-        }
-        return;
-      }
-      const twelve = (await cells('day')).find((c) => Number(c.m[0]) === ym[0] && Number(c.m[1]) === ym[1] && c.m[2] === '12');
+      const shown = await snap();
+      const m = shown.title.match(/(\d{4})년\s*(\d{1,2})월/).slice(1).map(Number);
+      const twelve = (await cells('day')).find((c) => Number(c.m[0]) === m[0] && Number(c.m[1]) === m[1] && c.m[2] === '12');
       await tap(twelve); await settle();
-      const first = await selectedDay();
-      if (first !== `${ym[0]}-${ym[1]}-12`) {
-        await tap(twelve); await settle();
-        throw new Error(`밀기 뒤 첫 탭이 막힘(두 번째 탭 뒤 선택일 ${await selectedDay()}, click ${(await cdp.eval('window.__f15')).filter((e) => e.t === 'click').length}건)`);
-      }
+      assert.equal(await selectedDay(), `${m[0]}-${m[1]}-12`, '밀기 뒤 첫 탭이 막힘');
     });
   }
-  for (const [label, mode] of [['대조: 판 밖(일·월·년 단추 줄) 빠른 가로 밀기 뒤 탭', 'outside'], ['대조: 멈췄다 뗀 느린 밀기(관성 없음) 뒤 탭', 'slow'], ['대조: 밀기 1.5초 뒤 탭', 'late']]) {
-    await check(label, async () => {
-      await reset();
-      if (mode === 'outside') {
-        const btn = await controlCenter('일');
-        await swipe(280, btn.y, 60, btn.y); await settle();
-        assert.equal(unitOf(await state()), '일', '단추 줄 밀기로 단계가 바뀜');
-      } else {
-        const r = await rowEnds('day', (c) => c.sel);
-        if (mode === 'slow') {
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: r.left.x, y: r.y, id: 1 }] });
-          for (let i = 1; i <= 8; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: r.left.x + (r.right.x - r.left.x) * i / 8, y: r.y, id: 1 }] });
-          await pause(400);
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        } else await zoomIn(r);
-        await settle();
-      }
-      await pause(mode === 'late' ? 1500 : 400);
-      const twelve = (await cells('day')).find((c) => Number(c.m[0]) === ym[0] && Number(c.m[1]) === ym[1] && c.m[2] === '12');
-      await tap(twelve); await settle();
-      assert.equal(await selectedDay(), `${ym[0]}-${ym[1]}-12`, '첫 탭이 막힘');
-    });
-  }
-  await check('가장자리 24px 안에서 시작한 밀기 무시(바로 밖은 동작)', async () => {
-    await reset(); await pressUnit('월'); const before = await state(); const m = await rowEnds('month');
-    await swipe(10, m.y, 200, m.y); await expectUnchanged(before, '왼쪽 가장자리 시작');
-    await swipe(WIDTH - 10, m.y, WIDTH - 200, m.y); await expectUnchanged(before, '오른쪽 가장자리 시작');
-    const hit = await cdp.eval(`[${10},${WIDTH - 10}].map(x=>{const e=document.elementFromPoint(x,${m.y});return e?e.tagName+'.'+(e.className||'')+(e.closest('[role=grid],table')?'(격자 안)':''):null;})`);
-    report.notes.push(`가장자리 시작점의 요소: ${JSON.stringify(hit)}`);
-    await swipe(40, m.y, 240, m.y); await settle();
-    assert.equal(unitOf(await state()), '일', '가장자리 바로 밖(40px) 시작 밀기가 동작하지 않음');
+  await check('단계는 단추로만: 일·월·년 판에서 길게 밀어도 단계 그대로', async () => {
+    await reset();
+    for (const [u, kind] of [['일', 'day'], ['월', 'month'], ['년', 'year']]) {
+      if (unitOf(await state()) !== u) await pressUnit(u);
+      await swipeNext(await rowEnds(kind)); await settle();
+      assert.equal(unitOf(await state()), u, `${u} 판 밀기로 단계가 바뀜`);
+      await swipePrev(await rowEnds(kind)); await settle();
+      assert.equal(unitOf(await state()), u, `${u} 판 밀기로 단계가 바뀜`);
+    }
   });
-  await check('짧은 움직임(30px)·세로 위주 움직임 무시, 기준 넘는 비스듬한 밀기는 동작', async () => {
-    await reset(); const before = await state(); const r = await rowEnds('day'); const cx = WIDTH / 2;
-    await swipe(cx + 15, r.y, cx - 15, r.y); await expectUnchanged(before, '30px 밀기');
-    await swipe(cx + 40, r.y, cx - 40, r.y + 70); await cdp.eval('window.scrollTo(0,0)'); await expectUnchanged(before, '가로80·세로70 밀기');
-    await swipe(cx + 20, r.y - 60, cx - 20, r.y + 60); await cdp.eval('window.scrollTo(0,0)'); await expectUnchanged(before, '세로 밀기');
+  await check('가장자리 24px 안에서 시작한 밀기 무시(바로 밖은 동작)', async () => {
+    await reset(); await pressUnit('월'); const before = await snap(); const m = await rowEnds('month');
+    await swipe(10, m.y, 200, m.y); await settle(); assert.deepEqual(await snap(), before, '왼쪽 가장자리 시작');
+    await swipe(WIDTH - 10, m.y, WIDTH - 200, m.y); await settle(); assert.deepEqual(await snap(), before, '오른쪽 가장자리 시작');
+    await swipe(WIDTH - 40, m.y, WIDTH - 240, m.y); await settle();
+    assert.notEqual((await snap()).title, before.title, '가장자리 바로 밖(40px) 시작 밀기가 동작하지 않음');
+  });
+  await check('세로 위주 움직임 무시, 기준 넘는 비스듬한 밀기는 동작', async () => {
+    await reset(); const before = await snap(); const r = await rowEnds('day'); const cx = WIDTH / 2;
+    await swipe(cx + 40, r.y, cx - 40, r.y + 70); await cdp.eval('window.scrollTo(0,0)'); await settle(); assert.deepEqual(await snap(), before, '가로80·세로70 밀기');
+    await swipe(cx + 20, r.y - 60, cx - 20, r.y + 60); await cdp.eval('window.scrollTo(0,0)'); await settle(); assert.deepEqual(await snap(), before, '세로 밀기');
     await swipe(cx + 50, r.y, cx - 50, r.y + 20); await settle();
-    assert.equal(unitOf(await state()), '월', '가로100·세로20 밀기가 동작하지 않음');
+    assert.notEqual((await snap()).title, before.title, '가로100·세로20 밀기가 동작하지 않음');
   });
   await check('두 손가락 무시(처음부터·도중에 더함)', async () => {
-    await reset(); const before = await state(); const r = await rowEnds('day');
-    await zoomOut(r, { second: { x: r.right.x, y: r.y - 60 } }); await expectUnchanged(before, '두 손가락 동시');
-    await zoomOut(r, { second: { x: r.right.x, y: r.y - 60 }, secondAt: 3 }); await expectUnchanged(before, '도중에 두 번째 손가락');
+    await reset(); const before = await snap(); const r = await rowEnds('day');
+    await swipeNext(r, { second: { x: r.right.x, y: r.y - 60 } }); await settle(); assert.deepEqual(await snap(), before, '두 손가락 동시');
+    await swipeNext(r, { second: { x: r.right.x, y: r.y - 60 }, secondAt: 3 }); await settle(); assert.deepEqual(await snap(), before, '도중에 두 번째 손가락');
   });
   await check('마우스 끌기는 대상 아님', async () => {
-    await reset(); const before = await state(); const r = await rowEnds('day');
+    await reset(); const before = await snap(); const r = await rowEnds('day');
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, x: r.right.x, y: r.y });
     for (let i = 1; i <= 8; i++) await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: r.right.x + (r.left.x - r.right.x) * i / 8, y: r.y });
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, x: r.left.x, y: r.y });
-    await settle(); const after = await state();
-    assert.equal(unitOf(after), '일', '마우스 끌기로 단계가 바뀜');
+    await settle();
+    assert.equal((await snap()).title, before.title, '마우스 끌기로 기간이 바뀜');
   });
   await check('판 밖(단추 줄·아래 상세/종합)에서 시작한 밀기 무시', async () => {
-    await reset(); let before = await state();
+    await reset(); let before = await snap();
     const btn = await controlCenter('일');
-    await swipe(280, btn.y, 60, btn.y); await expectUnchanged(before, '일·월·년 단추 줄');
+    await swipe(280, btn.y, 60, btn.y); await settle(); assert.deepEqual(await snap(), before, '일·월·년 단추 줄');
     const below = await cdp.eval(`(()=>{const h=[...document.querySelectorAll('h2,h3,[role=heading]')].filter(e=>{const r=e.getBoundingClientRect();return r.height>0&&!e.closest('[inert]')&&/이날|종합|거래|캡처/.test(e.textContent)});
       for(const e of h){e.scrollIntoView({block:'center',behavior:'instant'});const r=e.getBoundingClientRect();return {x:r.x+20,y:r.y+r.height/2,t:e.textContent.trim().slice(0,30)};}return null;})()`);
     assert(below, '아래 상세/종합 제목을 찾지 못함');
     report.notes.push(`판 밖 시작(아래): "${below.t}"`);
-    await swipe(280, below.y, 60, below.y); await cdp.eval('window.scrollTo(0,0)'); await expectUnchanged(before, '아래 상세');
-    await pressUnit('월'); before = await state();
-    const sum = await cdp.eval(`(()=>{const e=[...document.querySelectorAll('h2,h3,[role=heading]')].find(e=>/종합$/.test(e.textContent.trim())&&!e.closest('[inert]'));
-      if(!e)return null;e.scrollIntoView({block:'center',behavior:'instant'});const r=e.getBoundingClientRect();return {y:r.y+r.height/2};})()`);
-    assert(sum, '월 종합 제목 없음');
-    await swipe(280, sum.y, 60, sum.y); await cdp.eval('window.scrollTo(0,0)'); await expectUnchanged(before, '월 종합 카드');
+    await swipe(280, below.y, 60, below.y); await cdp.eval('window.scrollTo(0,0)'); await settle(); assert.deepEqual(await snap(), before, '아래 상세');
   });
-  await check('전환 중(움직임 진행 중) 들어온 밀기 무시', async () => {
+  await check('단계 전환 움직임 중 들어온 밀기 무시', async () => {
     let tried = 0, hit = false;
     for (; tried < 8 && !hit; tried++) {
       await reset();
+      await pressUnit('월'); const expected = (await snap()).title; await pressUnit('일');
       const r = await rowEnds('day'); const btn = await controlCenter('월');
       await cdp.eval('window.__f15=[]');
       await mouseClick(btn);
-      const under = await cdp.eval(`[${r.right.x},${r.left.x}].map(x=>{const e=document.elementFromPoint(x,${r.y});return e?e.tagName+'.'+String(e.className||'').slice(0,30)+(e.closest('[inert]')?'(inert)':''):null;})`);
-      await zoomOut(r, { steps: 3 });
+      await swipeNext(r, { steps: 3 });
       const log = await cdp.eval('window.__f15');
       const down = log.find((e) => e.t === 'pointerdown' && e.pt === 'touch');
       await settle();
-      report.notes.push(`전환 중 밀기 시도 ${tried + 1}: pointerdown ${down ? `움직임 ${down.anim}·inert ${down.inert}` : '없음'}, 시작·끝점 요소 ${JSON.stringify(under)}, 이벤트 ${log.map((e) => e.t).join(',')}`);
-      if (!down || (down.anim === 0)) continue; // 움직임이 이미 끝난 뒤 들어간 시도는 판정하지 않음
+      if (!down || down.anim === 0) continue;
       hit = true;
       report.notes.push(`전환 중 밀기 시점: 진행 중 움직임 ${down.anim}개, inert 요소 ${down.inert}개`);
-      assert.equal(unitOf(await state()), '월', '전환 중 밀기가 받아들여짐(년으로 감)');
+      const after = await snap();
+      assert.equal(unitOf(after.s), '월', '전환 중 밀기로 단계가 바뀜');
+      assert.equal(after.title, expected, '전환 중 밀기로 기간이 바뀜');
     }
     assert(hit, `전환 중에 밀기를 넣지 못함(${tried}회 시도) — 판정 불가`);
   });
-  // F19(main d659626): 거래/사진·기록일/업로드일 전환이 없어졌다. 예전 '사진 보기·업로드일 기준에서도 밀기 결과가 단추와 같음'을 대신해
-  // 전환이 없음과, 예전 주소(view=photos&basis=upload)로 같은 날짜를 열어도 밀기 결과가 단추와 같음을 본다(F19: 예전 쿼리는 무시하고 같은 날짜·단계).
-  await check('F19: 거래/사진·기록일/업로드일 전환 없음, 예전 주소(view=photos&basis=upload)로 열어도 같은 날짜이고 밀기 결과가 단추와 같음', async () => {
+  await check('F19: 예전 주소(view=photos&basis=upload)로 열어도 같은 날짜이고 밀기 결과가 단추와 같음', async () => {
     await reset();
     const day = await selectedDay();
     const [y, m, d] = day.split('-').map(Number);
-    const origin = await cdp.eval('performance.timeOrigin');
-    await cdp.send('Page.navigate', { url: `${BASE}/?f15=${++loads}#/calendar?date=${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}&view=photos&basis=upload` });
-    await until(async () => (await cdp.eval('performance.timeOrigin')) !== origin && (await cdp.eval(`document.readyState==='complete'`)), '예전 주소 로드 실패');
-    await until(async () => (await cdp.eval(`[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='일'&&!e.closest('[inert]'))`)), '일·월·년 단추 없음');
-    await settle();
+    await openCalendar(`date=${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}&view=photos&basis=upload`);
     const labels = await cdp.eval(`[...document.querySelectorAll('button,[role=tab],[role=radio],a')].filter(e=>!e.closest('[inert]')&&e.getBoundingClientRect().width>0).map(e=>(e.getAttribute('aria-label')||e.textContent).trim())`);
     assert.deepEqual(labels.filter((l) => ['거래', '사진', '기록일', '업로드일'].includes(l)), [], '거래/사진·기록일/업로드일 전환이 남아 있음');
     assert.equal(unitOf(await state()), '일', '예전 주소로 연 단계가 일 보기가 아님');
     assert.equal(await selectedDay(), day, '예전 주소로 연 날짜가 같은 날이 아님');
-    // 첫 왕복으로 주소를 앱이 정리한 꼴로 맞춘 뒤 비교한다(예전 쿼리가 남은 첫 주소와 비교하지 않음).
-    await pressUnit('월'); await pressUnit('일');
-    const base = await state();
-    await pressUnit('월'); const btn = await state(); await pressUnit('일');
-    assert.deepEqual(await state(), base, '단추 왕복 뒤 상태가 다름');
-    const r = await rowEnds('day'); await zoomOut(r); await settle();
-    const sw = await state(); assert.deepEqual(sw, btn, '예전 주소로 연 달력에서 밀기와 단추 결과가 다름');
-    report.notes.push(`예전 주소로 연 뒤 월 보기 주소: ${sw.hash}`);
+    await pressUnit('다음 달'); await pressUnit('이전 달');
+    const base = await snap();
+    await pressUnit('다음 달'); const btn = await snap(); await pressUnit('이전 달');
+    assert.deepEqual(await snap(), base, '단추 왕복 뒤 상태가 다름');
+    await swipeNext(await rowEnds('day')); await settle();
+    assert.deepEqual(await snap(), btn, '예전 주소로 연 달력에서 밀기와 단추 결과가 다름');
   });
-  await check('가로로 밀다 세로로 꺾어도 화면이 깨지지 않음(그 뒤 단추·밀기·탭 정상)', async () => {
+  await check('가로로 밀다 세로로 꺾어도 화면이 깨지지 않음(그 뒤 밀기·탭 정상)', async () => {
     await reset(); const r = await rowEnds('day'); const rest = await cdp.eval(`document.querySelectorAll('[inert]').length`);
-    const before = await state();
-    const tf0 = await cdp.eval(`(()=>{const out=[];const c=[...document.querySelectorAll('button,[role=gridcell]')].find(e=>/일/.test(e.getAttribute('aria-label')||''));let e=c;while(e&&e!==document.body){out.push(getComputedStyle(e).transform+'|'+getComputedStyle(e).opacity);e=e.parentElement;}return out;})()`);
-    // 가로 80px 뒤 세로 160px로 꺾기(최종 비율은 세로 위주) → 단계는 그대로여야 한다.
+    const before = await snap(); const tf0 = await cdp.eval(TF_JS);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 270, y: r.y, id: 1 }] });
-    for (let i = 1; i <= 4; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 270 - 20 * i, y: r.y, id: 1 }] });
-    for (let i = 1; i <= 8; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 190, y: r.y - 20 * i, id: 1 }] });
+    for (let i = 1; i <= 4; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 270 - 5 * i, y: r.y, id: 1 }] });
+    for (let i = 1; i <= 8; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 250, y: r.y - 20 * i, id: 1 }] });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await settle(); await cdp.eval('window.scrollTo(0,0)'); await settle();
-    const after = await state();
-    assert.equal(unitOf(after), unitOf(before), '꺾인 밀기로 단계가 바뀜');
-    assert.equal(after.hash, before.hash, '꺾인 밀기로 주소가 바뀜');
-    assert.equal(await selectedDay(), `${ym[0]}-${ym[1]}-10`, '꺾인 밀기로 고른 날이 바뀜');
+    assert.deepEqual(await snap(), before, '꺾인 밀기로 기간·주소가 바뀜');
     assert.equal(await cdp.eval(`document.querySelectorAll('[inert]').length`), rest, 'inert가 남음(판 조작 불가 상태)');
-    assert(after.overflow <= 0, `가로 넘침 ${after.overflow}px`);
-    const tfJS = `(()=>{const out=[];const c=[...document.querySelectorAll('button,[role=gridcell]')].find(e=>/일/.test(e.getAttribute('aria-label')||''));let e=c;while(e&&e!==document.body){out.push(getComputedStyle(e).transform+'|'+getComputedStyle(e).opacity);e=e.parentElement;}return out;})()`;
-    assert.deepEqual(await cdp.eval(tfJS), tf0, '조작 뒤 판의 변형·투명도가 조작 전과 다름(전환 잔상)');
-    // 가로 150px 뒤 살짝(30px) 세로로 꺾기 → 가로 위주라 밀기로 인정되어도 화면은 정상이어야 한다.
+    assert.deepEqual(await cdp.eval(TF_JS), tf0, '조작 뒤 판의 변형·투명도가 조작 전과 다름(잔상)');
     await swipe(270, r.y, 120, r.y - 30); await settle(); await cdp.eval('window.scrollTo(0,0)'); await settle();
-    const bent = unitOf(await state()); report.notes.push(`가로150·세로30 꺾기 뒤 단계: ${bent}`);
-    assert(['일', '월'].includes(bent));
-    if (bent === '월') await pressUnit('일');
-    const r2 = await rowEnds('day'); await zoomOut(r2); await settle();
-    assert.equal(unitOf(await state()), '월', '꺾인 밀기 뒤 정상 밀기가 동작하지 않음');
-    await pause(400); const m = (await cells('month')).find((c) => !c.sel); await tap(m); await settle();
-    assert.equal(unitOf(await state()), '일', '꺾인 밀기 뒤 탭이 동작하지 않음');
-  });
-  await check('판 위에서 시작한 세로 밀기로 페이지가 세로 스크롤됨(단계 그대로)', async () => {
+    report.notes.push(`가로150·세로30 꺾기 뒤: ${(await snap()).title}`);
+    assert.equal(unitOf(await state()), '일');
+    assert.deepEqual(await cdp.eval(TF_JS), tf0, '넘긴 뒤 판의 변형·투명도 잔상');
+    const now = (await snap()).title;
+    await swipeNext(await rowEnds('day')); await settle();
+    assert.notEqual((await snap()).title, now, '꺾인 밀기 뒤 정상 밀기가 동작하지 않음');
+  });  await check('판 위에서 시작한 세로 밀기로 페이지가 세로 스크롤됨(단계 그대로)', async () => {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 560, deviceScaleFactor: 2, mobile: true });
     try {
       await reset(); const before = await state();
