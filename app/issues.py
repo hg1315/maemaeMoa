@@ -13,10 +13,11 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import tempfile
 import threading
 import uuid
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -175,6 +176,29 @@ class IssueStore:
         self._commit = app_commit
         # 첨부 판정(디코딩)은 한 번에 하나만 한다(RAM 2GB 장비).
         self._decode_lock = threading.Lock()
+
+    def request_wake(self) -> dict[str, Any]:
+        """제보 내용 없이 순번·요청 시각만 기록한다. DB 잠금으로 프로세스 간 중복도 막는다."""
+        path = self.folder.parent / "wake.json"
+        with self._database.write():
+            now = datetime.now(timezone.utc)
+            previous = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+            if previous is not None and now - datetime.fromisoformat(previous["requested_at"]) < timedelta(seconds=60):
+                return {"accepted": False, "requested_at": previous["requested_at"]}
+            requested_at = now.isoformat().replace("+00:00", "Z")
+            record = {"seq": previous["seq"] + 1 if previous else 1, "requested_at": requested_at}
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=path.parent, prefix=".wake-", suffix=".tmp", delete=False
+                ) as handle:
+                    temporary = Path(handle.name)
+                    json.dump(record, handle)
+                os.replace(temporary, path)
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+            return {"accepted": True, "requested_at": requested_at}
 
     def attachment_path(self, attachment_id: str, image_format: str) -> Path:
         return self.folder / f"{attachment_id}.{images.EXTENSIONS[image_format]}"
@@ -429,6 +453,10 @@ def register(app: FastAPI, runtime: Runtime) -> None:
     async def create_issue(request: Request) -> JSONResponse:
         values = parse_create(await _read_json(request))
         return JSONResponse(await run_in_threadpool(runtime.issues.create, values))
+
+    @app.post("/api/issues/wake")
+    def request_issue_wake() -> JSONResponse:
+        return JSONResponse(runtime.issues.request_wake())
 
     @app.get("/api/issues/{issue_id}")
     def get_issue(issue_id: str) -> JSONResponse:

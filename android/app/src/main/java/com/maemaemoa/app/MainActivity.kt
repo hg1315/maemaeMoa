@@ -9,7 +9,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.view.View
+import android.view.animation.Animation
+import android.view.animation.LinearInterpolator
+import android.view.animation.RotateAnimation
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
@@ -22,6 +30,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -51,6 +60,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var errorText: TextView
     private lateinit var progress: ProgressBar
     private lateinit var status: TextView
+    private lateinit var wakeButton: Button
+    private lateinit var wakeWorking: ImageView
+    private val wakeHandler = Handler(Looper.getMainLooper())
+    private var waking = false
+    private var wakeGeneration = 0
     private var pendingHash: String? = null
     private var loaded = false
     private var moving = false
@@ -90,6 +104,9 @@ class MainActivity : ComponentActivity() {
         errorText = findViewById(R.id.error_text)
         progress = findViewById(R.id.progress)
         status = findViewById(R.id.status)
+        wakeButton = findViewById(R.id.request_wake)
+        wakeWorking = findViewById(R.id.wake_working)
+        wakeButton.setOnClickListener { requestWake() }
         findViewById<TextView>(R.id.app_version).text = "v" + BuildConfig.VERSION_NAME
         findViewById<Button>(R.id.photo_action).setOnClickListener { photos.requestFromButton() }
         findViewById<ImageButton>(R.id.open_settings).setOnClickListener { anchor ->
@@ -151,7 +168,63 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestWake() {
+        if (waking) return
+        if (AppSettings(this).disconnected || ConnectionStore(this).load() == null) {
+            findViewById<View>(R.id.wake_container).visibility = View.GONE
+            return
+        }
+        waking = true
+        val generation = ++wakeGeneration
+        val started = SystemClock.uptimeMillis()
+        wakeButton.isEnabled = false
+        wakeButton.text = ""
+        wakeButton.contentDescription = getString(R.string.wake_working)
+        wakeWorking.visibility = View.VISIBLE
+        wakeWorking.startAnimation(RotateAnimation(
+            0f, 360f, Animation.RELATIVE_TO_SELF, 0.5f, Animation.RELATIVE_TO_SELF, 0.5f,
+        ).apply {
+            duration = 500
+            repeatCount = Animation.INFINITE
+            interpolator = LinearInterpolator()
+        })
+        // 응답을 기다려도 최대 10초에 복귀하고, 늦게 도착한 결과는 요청 번호로 구분해 무시한다.
+        wakeHandler.postDelayed({ finishWake(generation, Result.failure(IOException())) }, 10_000)
+        runCatching {
+            getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(20, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+        val current = connection
+        executor.execute {
+            val outcome = runCatching { MoaApi(current.origin, current.token).wake() }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !waking || generation != wakeGeneration) return@runOnUiThread
+                val remaining = (3_000 - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0)
+                wakeHandler.postDelayed({ finishWake(generation, outcome) }, remaining)
+            }
+        }
+    }
+
+    private fun finishWake(generation: Int, outcome: Result<Boolean>) {
+        if (isFinishing || isDestroyed || !waking || generation != wakeGeneration) return
+        waking = false
+        wakeHandler.removeCallbacksAndMessages(null)
+        wakeWorking.clearAnimation()
+        wakeWorking.visibility = View.GONE
+        wakeButton.setText(R.string.wake_button)
+        wakeButton.contentDescription = getString(R.string.wake_description)
+        wakeButton.isEnabled = true
+        val message = when {
+            outcome.isFailure -> R.string.wake_failed
+            outcome.getOrNull() == true -> R.string.wake_accepted
+            else -> R.string.wake_limited
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
     override fun onDestroy() {
+        waking = false
+        wakeHandler.removeCallbacksAndMessages(null)
+        if (::wakeWorking.isInitialized) wakeWorking.clearAnimation()
         executor.shutdownNow()
         fileCallback?.onReceiveValue(null)
         fileCallback = null
@@ -243,6 +316,7 @@ class MainActivity : ComponentActivity() {
 
     /** 토큰으로 연결을 확인하고, 웹 세션이 없으면 받아서 웹앱을 연다. */
     private fun openSession() {
+        findViewById<View>(R.id.wake_container).visibility = View.GONE
         errorPanel.visibility = View.GONE
         progress.visibility = View.VISIBLE
         val origin = connection.origin
@@ -270,6 +344,7 @@ class MainActivity : ComponentActivity() {
             showError(if (failure is ApiException) failure.detail else getString(if (failure is IOException) R.string.error_network else R.string.error_not_moa))
             return
         }
+        findViewById<View>(R.id.wake_container).visibility = View.VISIBLE
         val setCookie = outcome.getOrNull()
         if (setCookie == null) {
             load()

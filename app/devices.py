@@ -54,6 +54,7 @@ TOKEN_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/analysis/status"),
         ("GET", "/api/version"),
         ("GET", "/api/server/move"),
+        ("POST", "/api/issues/wake"),
     }
 )
 # 그 기기가 올린 사진에만 열리는 경로. 다른 사진(웹·다른 기기가 올린 것)은 404.

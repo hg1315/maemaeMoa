@@ -44,6 +44,36 @@
             android:textColor="@color/moa_muted"
             android:textSize="13sp" />
 
+        <FrameLayout
+            android:layout_width="88dp"
+            android:layout_height="@dimen/touch_target"
+            android:id="@+id/wake_container"
+            android:visibility="gone">
+
+            <Button
+                android:id="@+id/request_wake"
+                style="@style/Moa.TextButton"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:minWidth="@dimen/touch_target"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/wake_button"
+                android:textColor="@color/moa_blue"
+                android:textSize="12sp"
+                android:contentDescription="@string/wake_description" />
+
+            <ImageView
+                android:id="@+id/wake_working"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_settings"
+                android:tint="@color/moa_blue"
+                android:importantForAccessibility="no"
+                android:visibility="gone" />
+        </FrameLayout>
+
         <ImageButton
             android:id="@+id/open_settings"
             android:layout_width="@dimen/touch_target"

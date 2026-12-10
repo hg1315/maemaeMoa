@@ -349,6 +349,7 @@ def protected_requests(asset_id):
         ("월·년 종합", "GET", "/api/calendar/overview?unit=year", {}),
         ("통계", "GET", "/api/stats", {}),
         ("로그아웃", "POST", "/api/auth/logout", {}),
+        ("제보 확인 요청", "POST", "/api/issues/wake", {}),
     ]
 
 

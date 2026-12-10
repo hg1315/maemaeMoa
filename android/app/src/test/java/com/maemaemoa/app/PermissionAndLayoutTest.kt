@@ -88,7 +88,7 @@ class PermissionAndLayoutTest : RoboTestBase() {
 
         grant(Manifest.permission.READ_MEDIA_IMAGES)
         controller.pause().resume()
-        assertEquals("올릴 앱을 고르세요", main.text(R.id.status))
+        assertEquals("", main.text(R.id.status))
 
         pick("M-STOCK")
         controller.pause().resume()

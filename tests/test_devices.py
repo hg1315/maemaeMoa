@@ -21,6 +21,7 @@ TOKEN_ALLOWED = {
     ("GET", "/api/devices/me"), ("POST", "/api/devices/session"), ("POST", "/api/assets"),
     ("GET", "/api/assets/{asset_id}"), ("GET", "/api/trades"), ("GET", "/api/analysis/status"),
     ("GET", "/api/version"), ("GET", "/api/server/move"),
+    ("POST", "/api/issues/wake"),
 }
 NO_AUTH = {("GET", "/api/auth/status"), ("POST", "/api/auth/setup"), ("POST", "/api/auth/login"),
            ("POST", "/api/devices/pair")}

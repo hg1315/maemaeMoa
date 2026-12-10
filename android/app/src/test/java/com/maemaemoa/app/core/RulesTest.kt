@@ -100,7 +100,7 @@ class StatusLineTest {
         assertEquals("자동 올리기 꺼짐", StatusLine.of(false, 1, PhotoAccess.FULL, 0))
         assertEquals("사진 권한 필요", StatusLine.of(true, 1, PhotoAccess.NONE, 0))
         assertEquals("사진 권한: 선택한 사진만", StatusLine.of(true, 1, PhotoAccess.PARTIAL, 0))
-        assertEquals("올릴 앱을 고르세요", StatusLine.of(true, 0, PhotoAccess.FULL, 0))
+        assertEquals("", StatusLine.of(true, 0, PhotoAccess.FULL, 0))
         assertEquals("2장 올리는 중", StatusLine.of(true, 1, PhotoAccess.FULL, 2))
         assertEquals("자동 올리기 켜짐", StatusLine.of(true, 1, PhotoAccess.FULL, 0))
     }

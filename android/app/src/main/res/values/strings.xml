@@ -106,6 +106,14 @@
     <string name="diag_copied">진단 내용을 복사했습니다.</string>
     <string name="diag_scanned">스캔했습니다. 아래 “지금 스캔” 줄을 보세요.</string>
 
+    <!-- 제보 확인 요청 -->
+    <string name="wake_button">일시키기</string>
+    <string name="wake_description">제보 바로 확인 요청</string>
+    <string name="wake_working">제보 확인 요청 중</string>
+    <string name="wake_accepted">제보 확인을 요청했습니다. 곧 처리를 시작합니다</string>
+    <string name="wake_limited">방금 요청했습니다. 잠시 뒤 다시 눌러 주세요</string>
+    <string name="wake_failed">요청하지 못했습니다. 연결을 확인해 주세요</string>
+
     <!-- 알림 채널 -->
     <string name="channel_results">인식 결과</string>
     <string name="channel_results_description">자동으로 올린 캡처에서 읽은 거래 수</string>

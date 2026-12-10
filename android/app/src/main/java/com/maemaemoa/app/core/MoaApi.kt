@@ -43,6 +43,12 @@ class MoaApi(
 
     fun me(): Map<String, Any?> = MiniJson.parseObject(request("GET", "/api/devices/me").body)
 
+    /** 제보 확인을 요청한다. 본문·제보 내용은 보내지 않는다. */
+    fun wake(): Boolean {
+        val json = MiniJson.parseObject(request("POST", "/api/issues/wake", timeoutMillis = 10_000).body)
+        return json["accepted"] as? Boolean ?: throw ApiException(500, "서버 응답을 읽지 못했습니다.")
+    }
+
     /** 웹 화면용 세션을 받아 Set-Cookie 값을 돌려준다(WebView의 쿠키 저장소에 그대로 넣는다). */
     fun sessionCookie(): String {
         val response = request("POST", "/api/devices/session", "")
@@ -135,11 +141,16 @@ class MoaApi(
         throw error
     }
 
-    private fun request(method: String, path: String, body: String? = null, auth: Boolean = true, cookie: String? = null): Response =
-        observed { requestOnce(method, path, body, auth, cookie) }
+    private fun request(method: String, path: String, body: String? = null, auth: Boolean = true, cookie: String? = null,
+                        timeoutMillis: Int? = null): Response =
+        observed { requestOnce(method, path, body, auth, cookie, timeoutMillis) }
 
-    private fun requestOnce(method: String, path: String, body: String?, auth: Boolean, cookie: String?): Response {
+    private fun requestOnce(method: String, path: String, body: String?, auth: Boolean, cookie: String?, timeoutMillis: Int?): Response {
         val connection = open(method, path, auth)
+        if (timeoutMillis != null) {
+            connection.connectTimeout = timeoutMillis
+            connection.readTimeout = timeoutMillis
+        }
         if (cookie != null) connection.setRequestProperty("Cookie", cookie)
         try {
             if (body != null) {

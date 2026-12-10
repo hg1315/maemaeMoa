@@ -26,7 +26,7 @@ object StatusLine {
         !autoUpload -> "자동 올리기 꺼짐"
         access == PhotoAccess.NONE -> "사진 권한 필요"
         access == PhotoAccess.PARTIAL -> "사진 권한: 선택한 사진만"
-        selectedApps == 0 -> "올릴 앱을 고르세요"
+        selectedApps == 0 -> ""
         waiting > 0 -> "${waiting}장 올리는 중"
         else -> "자동 올리기 켜짐"
     }
