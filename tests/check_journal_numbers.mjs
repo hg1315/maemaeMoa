@@ -1,6 +1,8 @@
 // 시장 일지 입력 칸 숫자 읽기(web/journal.js parseSigned, 계약 F39) 단위 점검. 브라우저 없이 node로 돈다.
 // 실행: node tests/check_journal_numbers.mjs (tests/test_market_journal.py가 node가 있으면 부른다)
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 
 // journal.js가 불러오는 모듈이 읽는 브라우저 전역의 최소 흉내.
 const noop = () => {};
@@ -368,5 +370,108 @@ assert.equal(dayToneClass('2026-12-09'), null);
   assert.equal(reviewNoticeText(0, 2), '값이 다른 같은 날 거래 2건을 확인해 주세요.');
   assert.equal(reviewNoticeText(1200, 0), '자동 인식 등 확인 전 거래 1,200건이 합계에 들어 있습니다.');
   assert.equal(reviewNoticeText(3, 1), '자동 인식 등 확인 전 거래 3건이 합계에 들어 있습니다. 값이 다른 같은 날 거래 1건을 확인해 주세요.');
+}
+// 계약 0.24.6: 홈 보유 카드에는 이동 글씨 없이, 카드 전체의 기본 링크와 접근성 이름이 남는다.
+// 실제 카드 생성 함수를 격리 실행한다. API·DOM만 대체하며 금융 값은 화면에 표시하지 않는다.
+{
+  const { h } = await import('../web/dom.js');
+  const { makePressable } = await import('../web/components.js');
+  const { categoryCostTotals } = await import('../web/view-holdings.js');
+  const { formatWon, groupDigits, isNum, NONE } = await import('../web/format.js');
+  const source = readFileSync(new URL('../web/view-dashboard.js', import.meta.url), 'utf8');
+  const start = source.indexOf('function holdingCostCard(');
+  assert.ok(start >= 0, '홈 보유 카드 진입점');
+  const end = source.indexOf('\n/**', start);
+  assert.ok(end > start);
+  const saved = { create: document.createElement, text: document.createTextNode, selection: window.getSelection };
+  class Text extends Node {
+    constructor(text) { super(); this.textContent = text; }
+  }
+  class Element extends Node {
+    constructor(tag) { super(); this.tag = tag; this.attrs = {}; this.kids = []; this.events = {}; this.className = ''; }
+    get classList() {
+      return { add: (cls) => { this.className += ` ${cls}`; }, contains: (cls) => this.className.split(' ').includes(cls) };
+    }
+    setAttribute(key, value) { this.attrs[key] = value; }
+    get hidden() { return 'hidden' in this.attrs; }
+    set hidden(value) { if (value) this.attrs.hidden = ''; else delete this.attrs.hidden; }
+    appendChild(child) { child.parentElement = this; this.kids.push(child); }
+    replaceChildren(...children) { this.kids = []; for (const child of children) this.appendChild(child); }
+    addEventListener(name, fn) { (this.events[name] ||= []).push(fn); }
+    matches() { return this.tag === 'a' && 'href' in this.attrs; }
+    get textContent() { return this.kids.map((child) => child.textContent).join(''); }
+  }
+  const all = (node) => [node, ...(node.kids || []).flatMap(all)];
+  let selection = '';
+  let response = { items: [{ name: '가상종목', category: 'stock', quantity: 3, cost: 100 }] };
+  let fail = false;
+  const queries = [];
+  document.createElement = (tag) => new Element(tag);
+  document.createTextNode = (text) => new Text(text);
+  window.getSelection = () => selection;
+  try {
+    const cardFactory = runInNewContext(`${source.slice(start, end)}; holdingCostCard`, {
+      h, makePressable, categoryCostTotals, formatWon, groupDigits, isNum, NONE, location,
+      getInstrumentMap: async (query) => { queries.push(query); if (fail) throw new Error('조회 실패'); return response; },
+    });
+    for (const scope of ['all', 'confirmed']) {
+      const href = `#/home?view=holdings&period=m&month=2026-01${scope === 'confirmed' ? '&scope=confirmed' : ''}`;
+      const card = cardFactory(scope, href);
+      assert.equal(card.hidden, true, '응답 전에는 숨김');
+      await new Promise(setImmediate);
+      assert.equal(card.hidden, false);
+      assert.equal(queries.at(-1).scope, scope);
+      const nodes = all(card);
+      const title = nodes.find((node) => node.tag === 'h2');
+      assert.equal(title.textContent, '보유 매수금액');
+      assert.equal(card.attrs['aria-labelledby'], title.attrs.id);
+      assert.ok(card.textContent.includes('ETF 매수금액 합계'));
+      assert.ok(card.textContent.includes('개별주 매수금액 합계'));
+      assert.ok(!/보유 추정|›/.test(card.textContent), '보이는 이동 글씨·화살표 없음');
+      const links = nodes.filter((node) => node.tag === 'a');
+      assert.equal(links.length, 1, '키보드 진입점은 하나');
+      const link = links[0];
+      assert.equal(link.attrs.href, href, '기간·집계 범위를 유지한 기본 링크');
+      assert.equal(link.attrs['aria-label'], '보유 추정 보기');
+      assert.equal(link.textContent, '');
+      assert.equal(link.hidden, false);
+      assert.equal(link.attrs['aria-hidden'], undefined);
+      assert.equal(link.attrs.tabindex, undefined, '기본 링크의 Tab·Enter 동작 유지');
+      assert.ok(link.classList.contains('hold-cost-link'));
+      location.hash = '#/home';
+      for (const onClick of card.events.click) onClick({ target: title });
+      assert.equal(location.hash, href, '카드 본문 클릭은 공통 도우미로 이동');
+      selection = '선택한 글';
+      location.hash = '#/home';
+      for (const onClick of card.events.click) onClick({ target: title });
+      assert.equal(location.hash, '#/home', '글 선택은 공통 도우미의 기존 동작 유지');
+      selection = '';
+      for (const onClick of card.events.click) onClick({ target: link });
+      assert.equal(location.hash, '#/home', '기본 링크 클릭을 공통 도우미가 중복 처리하지 않음');
+    }
+    for (const items of [[], [{ quantity: 1, cost: 100 }]]) {
+      response = { items };
+      const card = cardFactory('all', '#/home?view=holdings');
+      await new Promise(setImmediate);
+      assert.equal(card.hidden, true, '보유 없음·구분 없는 옛 서버는 카드 숨김');
+    }
+    fail = true;
+    const card = cardFactory('all', '#/home?view=holdings');
+    await new Promise(setImmediate);
+    assert.equal(card.hidden, true, '조회 실패는 카드 숨김');
+    const css = readFileSync(new URL('../web/styles.css', import.meta.url), 'utf8');
+    const block = css.match(/\.hold-cost-link\s*\{([^}]+)\}/)?.[1] || '';
+    assert.match(css, /\.hold-cost\s*\{[^}]*position:\s*relative/);
+    assert.match(block, /position:\s*absolute/);
+    assert.match(block, /inset:\s*0/);
+    assert.match(block, /min-width:\s*44px/);
+    assert.match(block, /min-height:\s*44px/);
+    assert.doesNotMatch(block, /display:\s*none|visibility:\s*hidden|pointer-events:\s*none/);
+    assert.match(css, /:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/);
+  } finally {
+    document.createElement = saved.create;
+    document.createTextNode = saved.text;
+    window.getSelection = saved.selection;
+  }
 }
 console.log('OK');

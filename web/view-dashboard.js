@@ -320,7 +320,7 @@ function journalTile() {
 /**
  * 요약 카드 아래 "보유 매수금액"(0.24.4, 앱 제보 65): 지금 보유한 종목의 원가를 ETF·개별주로 나눠 보인다.
  * 종목 지도(오늘 기준, 홈과 같은 scope)의 값을 더하기만 한다(categoryCostTotals). 보유가 없거나 옛 서버·실패면 숨긴 채 둔다.
- * 카드 아무 데나 누르면 홈 '보유' 보기, 키보드·낭독기는 머리의 '보유 추정 ›' 링크.
+ * 카드 전체로 홈 '보유' 보기 이동(0.24.6, 앱 제보 68). 글씨 없는 기본 링크로 키보드·낭독기 진입점을 유지한다.
  */
 function holdingCostCard(scope, holdingsHref) {
   const go = () => {
@@ -341,7 +341,6 @@ function holdingCostCard(scope, holdingsHref) {
           'div',
           { class: 'hold-cost-head' },
           h('h2', { id: 'hold-cost-title', class: 'section-title' }, '보유 매수금액'),
-          h('a', { class: 'sum-link card-head-link', href: holdingsHref }, '보유 추정', h('span', { 'aria-hidden': 'true' }, ' ›')),
         ),
         h(
           'dl',
@@ -356,6 +355,7 @@ function holdingCostCard(scope, holdingsHref) {
           '지금 보유한 종목의 원가입니다. 증권사 기준 맞춤을 반영하며 사고팔면 바로 바뀝니다.',
           unknown > 0 ? ` 원가를 모르는 종목 ${groupDigits(unknown)}개는 빠졌습니다.` : '',
         ),
+        h('a', { class: 'hold-cost-link', href: holdingsHref, 'aria-label': '보유 추정 보기' }),
       );
       card.hidden = false;
     })

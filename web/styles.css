@@ -7100,17 +7100,17 @@ a.chip-remove {
 
 /* 홈 보유 매수금액(0.24.4, 앱 제보 65): 토스 자산 요약처럼 라벨 왼쪽·금액 오른쪽 줄, 아래 합계 한 줄 */
 .hold-cost {
+  position: relative;
   display: grid;
   gap: var(--s2);
 }
-.hold-cost-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s2);
-}
-.hold-cost-head .sum-link {
-  font-size: var(--fs-sm);
+/* 글씨 없는 기본 링크가 카드 전체를 덮어 Tab·Enter·초점 테두리를 유지한다(앱 제보 68). */
+.hold-cost-link {
+  position: absolute;
+  inset: 0;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: inherit;
 }
 .hold-cost-rows {
   grid-template-columns: minmax(0, 1fr);
