@@ -22,6 +22,7 @@ JDK = Path(os.environ.get("JAVA_HOME") or Path.home() / ".jdks" / "jbr-21.0.11")
 # 계약 "기기 연결 › 앱"의 권한. 라이브러리(WorkManager)가 병합해 넣는 것은 따로 표시한다.
 EXPECTED = {
     "android.permission.INTERNET",
+    "android.permission.VIBRATE",                         # Android 0.21.0: 웹의 짧은 햅틱 진동
     "android.permission.READ_MEDIA_IMAGES",
     "android.permission.READ_EXTERNAL_STORAGE",          # API 32 이하만(maxSdkVersion 확인)
     "android.permission.POST_NOTIFICATIONS",
@@ -190,7 +191,7 @@ def apk_facts(apk):
 
 
 def check_release(apk, expect_name, expect_code, baseline, latest):
-    """F20 릴리스 독립 점검(계약 F20 '시험·버전': APK 0.14.0 versionCode 5, '구현 확정': 새 권한 없음, F18 latest.json)."""
+    """릴리스 독립 점검(F20·F18, Android 0.21.0의 VIBRATE 추가 허용)."""
     import json
     print("\n## 릴리스 대조")
     facts = apk_facts(apk)
@@ -201,8 +202,10 @@ def check_release(apk, expect_name, expect_code, baseline, latest):
         base = apk_facts(baseline)
         added, removed = sorted(facts["permissions"] - base["permissions"]), sorted(base["permissions"] - facts["permissions"])
         print(f"  기준 APK {base['name']}/{base['code']} 대비 권한 더함: {added or '없음'} / 뺌: {removed or '없음'}")
-        if added:
-            print("  결함 후보: 새 권한(계약 F20 구현 확정: 새 권한은 더하지 않는다)")
+        # Android 0.21.0부터 햅틱용 일반 권한 VIBRATE만 추가할 수 있다.
+        allowed_added = {"android.permission.VIBRATE"} if int(facts["code"] or 0) >= 10 else set()
+        if set(added) - allowed_added:
+            print("  결함 후보: 허용되지 않은 새 권한(계약 Android 0.21.0: VIBRATE만 추가)")
         same = facts["cert"] and facts["cert"] == base["cert"]
         print(f"  서명 인증서 SHA-256: {facts['cert'] or '읽지 못함'} / 기준과 {'같음' if same else '다름 또는 확인 못 함(덮어 설치 불가 위험)'}")
         if base["code"] and facts["code"] and int(facts["code"]) <= int(base["code"]):
