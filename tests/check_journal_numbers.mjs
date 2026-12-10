@@ -336,6 +336,62 @@ assert.equal(dayToneClass('2026-12-09'), null);
     document.createTextNode = savedText;
   }
 }
+// 계약 0.24.8: 공통 배당금·이자 행은 아바타와 중복되는 종류 배지만 제거한다.
+{
+  const { dividendRow } = await import('../web/dividends.js');
+  const saved = { create: document.createElement, text: document.createTextNode };
+  class Text extends Node {
+    constructor(text) { super(); this.textContent = String(text); }
+  }
+  class Element extends Node {
+    constructor(tag) { super(); this.tag = tag; this.className = ''; this.attrs = {}; this.kids = []; this.events = {}; }
+    setAttribute(key, value) { this.attrs[key] = value; }
+    appendChild(child) { this.kids.push(child); }
+    addEventListener(name, fn) { this.events[name] = fn; }
+    get textContent() { return this.kids.map((child) => child.textContent).join(''); }
+  }
+  const all = (node) => [node, ...(node.kids || []).flatMap(all)];
+  const hasClass = (node, cls) => node.className?.split(' ').includes(cls);
+  document.createElement = (tag) => new Element(tag);
+  document.createTextNode = (text) => new Text(text);
+  try {
+    for (const kind of ['interest', 'dividend', undefined]) {
+      for (const showDate of [true, false]) {
+        for (const showInstrument of [true, false]) {
+          for (const editable of [true, false]) {
+            const interest = kind === 'interest';
+            const item = { id: 'row-check', kind, instrument: interest ? 'CMA' : '가상종목', date: '2026-01-05', quantity: 2, amount: 100, note: '시험용 메모' };
+            let edited;
+            const row = dividendRow(item, { showDate, showInstrument, ...(editable ? { onEdit: (value) => { edited = value; } } : {}) });
+            const nodes = all(row);
+            const avatars = nodes.filter((node) => hasClass(node, 'trade-avatar'));
+            assert.equal(avatars.length, 1);
+            assert.equal(avatars[0].textContent, interest ? '이자' : '배당');
+            assert.equal(avatars[0].attrs['aria-hidden'], 'true');
+            assert.equal(nodes.some((node) => hasClass(node, 'kind-tag') || hasClass(node, 'badge-int')), false, '중복 종류 알약 없음');
+            const title = nodes.find((node) => hasClass(node, 'trade-inst'));
+            assert.equal(title.textContent, showInstrument || interest ? item.instrument : '2주');
+            assert.equal(nodes.find((node) => hasClass(node, 'trade-amount')).textContent, '100원');
+            assert.ok(nodes.some((node) => hasClass(node, 'income') && hasClass(node, 'pnl-plus')), '기존 금액 색 유지');
+            assert.equal(nodes.find((node) => hasClass(node, 'trade-amount-sub')).textContent, interest ? '받은 이자' : '받은 배당금');
+            assert.equal(nodes.find((node) => hasClass(node, 'trade-note')).textContent, item.note);
+            assert.equal(row.textContent.includes('2026-01-05 (월)'), showDate);
+            const main = nodes.find((node) => hasClass(node, 'trade-main'));
+            assert.equal(main.tag, editable ? 'button' : 'div');
+            if (editable) {
+              assert.equal(main.attrs.type, 'button');
+              main.events.click();
+              assert.equal(edited, item, '수정 진입 유지');
+            }
+          }
+        }
+      }
+    }
+  } finally {
+    document.createElement = saved.create;
+    document.createTextNode = saved.text;
+  }
+}
 // 홈 보유 매수금액(앱 제보 65): 지도 항목의 보유 원가를 ETF·개별주로 나눠 더한다. 수량 0·없는 종목은 뺀다.
 {
   const { categoryCostTotals } = await import('../web/view-holdings.js');

@@ -109,6 +109,7 @@ export async function dividendTotalsByName(range = {}) {
 /**
  * 배당금 한 줄: 날짜·종목·수량·금액. onEdit가 있으면 눌러서 고치기·지우기 시트를 연다.
  * showInstrument: 종목 상세처럼 종목이 이미 정해진 곳에서는 뺀다.
+ * 종류는 아바타와 받은 금액 설명으로 표시하고, 이름 옆에 중복 배지를 붙이지 않는다(0.24.8, 앱 제보 71).
  */
 export function dividendRow(item, { onEdit, showDate = true, showInstrument = true } = {}) {
   const name = typeof item.instrument === 'string' ? item.instrument : '';
@@ -126,7 +127,6 @@ export function dividendRow(item, { onEdit, showDate = true, showInstrument = tr
       'span',
       { class: 'trade-inst' },
       head,
-      interest ? h('span', { class: 'badge badge-int kind-tag' }, '이자') : null,
     ),
     line.length
       ? h(
