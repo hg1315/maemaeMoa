@@ -402,7 +402,7 @@ function monthlyTile() {
   return tile;
 }
 
-/** 시장 일지(F39)로 가는 줄. 홈의 모든 보기 아래에 있다. 평가 기준 수익은 실현손익과 따로 적는다.
+/** 시장 일지·매매 노트로 가는 줄. 홈의 모든 보기 아래에 있다. 평가 기준 수익은 실현손익과 따로 적는다.
  * 월별 투자수익 줄(0.23.0)은 0.23.2(앱 제보 46)부터 요약 카드의 칸으로 옮겼다. */
 function journalLink() {
   return h(
@@ -417,6 +417,14 @@ function journalLink() {
         { class: 'row-main' },
         h('span', { class: 'row-title' }, '시장 일지'),
         h('span', { class: 'row-sub' }, '코스피·코스닥 지수와 오늘·누적 수익(평가 기준, 직접 입력)'),
+      ),
+      h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
+    ),
+    h('a', { class: 'row-link has-avatar', href: '#/notes' },
+      h('span', { class: 'row-avatar notes-avatar', 'aria-hidden': 'true' }, icon('notebook', { size: 22 })),
+      h('span', { class: 'row-main' },
+        h('span', { class: 'row-title' }, '매매 노트'),
+        h('span', { class: 'row-sub' }, '나의 매매 원칙과 전략을 색으로 정리해요'),
       ),
       h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
     ),

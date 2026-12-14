@@ -48,6 +48,7 @@ import { openDividendDialog } from './dividends.js';
 import { openJournalDialog } from './journal.js';
 import { renderJournal } from './view-journal.js';
 import { openMonthlyDialog, renderMonthly } from './view-monthly.js';
+import { openNoteDialog, renderNotes } from './view-notes.js';
 import {
   addUploadFiles,
   clearUploads,
@@ -98,11 +99,12 @@ const VIEWS = {
   dividends: renderDividends,
   journal: renderJournal,
   monthly: renderMonthly,
+  notes: renderNotes,
   help: renderHelp,
 };
 const TAB_NAMES = ['home', 'calendar', 'instruments'];
 // 탭이 아닌 화면이 강조할 탭. 거래 내역·배당금·시장 일지·캡처(0.23.6, 앱 제보 51: 하단 탭에서 뺐다)는 홈에서 들어오는 화면이다. 없으면 강조하지 않는다.
-const TAB_OF = { captures: 'home', trades: 'home', dividends: 'home', journal: 'home', monthly: 'home', settings: null, issues: null, review: null, help: null };
+const TAB_OF = { captures: 'home', trades: 'home', dividends: 'home', journal: 'home', monthly: 'home', notes: 'home', settings: null, issues: null, review: null, help: null };
 
 /**
  * 뒤로 단추가 있는 하위 화면인지. 하위 화면에서는 상단 바(로고·제보·설정)를 숨기고 화면 머리가 대신한다.
@@ -111,7 +113,7 @@ const TAB_OF = { captures: 'home', trades: 'home', dividends: 'home', journal: '
 function isSubScreen(r, where) {
   if (where === 'detail') return true;
   if (where === 'upload') return false;
-  if (['trades', 'settings', 'issues', 'review', 'dividends', 'journal', 'monthly', 'help'].includes(r.name)) return true;
+  if (['trades', 'settings', 'issues', 'review', 'dividends', 'journal', 'monthly', 'notes', 'help'].includes(r.name)) return true;
   if (r.name === 'instruments' && r.args.length) return true;
   if (r.name === 'captures') return true;
   return false;
@@ -562,12 +564,13 @@ function openRecordChooser() {
   const dividendBtn = choice('is-sub', 'plus', '배당금·이자 입력', '받은 배당금이나 CMA 이자를 적습니다.');
   const journalBtn = choice('is-sub', 'list', '시장 일지 기록', '코스피·코스닥 지수와 오늘·누적 수익(평가 기준)');
   const monthlyBtn = choice('is-sub', 'list', '월별 투자수익 기록', '증권 앱의 그달 투자수익(평가 기준)');
+  const noteBtn = choice('is-sub', 'notebook', '매매 노트 작성', '나의 매매 원칙과 전략을 자유롭게 적습니다.');
   const cancelBtn = h('button', { type: 'button', class: 'btn btn-block' }, '닫기');
   const dialog = h(
     'dialog',
     { class: 'dialog dialog-sheet chooser', 'aria-labelledby': titleId },
     h('h2', { class: 'dialog-title', id: titleId }, '무엇을 기록할까요?'),
-    h('div', { class: 'choice-list' }, uploadBtn, tradeBtn, dividendBtn, journalBtn, monthlyBtn),
+    h('div', { class: 'choice-list' }, uploadBtn, tradeBtn, dividendBtn, journalBtn, monthlyBtn, noteBtn),
     cancelBtn,
   );
   const close = openModal(dialog);
@@ -591,6 +594,10 @@ function openRecordChooser() {
   monthlyBtn.addEventListener('click', () => {
     close();
     openMonthlyDialog({ onSaved: reloadAfterRecord, onDeleted: reloadAfterRecord });
+  });
+  noteBtn.addEventListener('click', () => {
+    close();
+    openNoteDialog({ onSaved: reloadAfterRecord, onDeleted: reloadAfterRecord });
   });
   uploadBtn.focus();
 }

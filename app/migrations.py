@@ -40,6 +40,17 @@ def upgrade(connection: sqlite3.Connection, version: int) -> None:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(holding_baselines)")}
         if "cost" not in columns:
             connection.execute("ALTER TABLE holding_baselines ADD COLUMN cost INTEGER")
+    if version < 10:
+        _notes(connection)
+
+
+def _notes(connection: sqlite3.Connection) -> None:
+    """10판(0.27.0): 기존 자료를 유지하고 독립 매매 노트 표·색인만 만든다."""
+    from . import database
+
+    for statement in database._SCHEMA_STATEMENTS:
+        if "notes" in statement:
+            connection.execute(statement)
 
 
 def _holding_baselines(connection: sqlite3.Connection) -> None:

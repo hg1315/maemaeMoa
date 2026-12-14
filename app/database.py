@@ -245,9 +245,21 @@ CREATE TABLE IF NOT EXISTS holding_baselines (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (instrument_key, date)
 ) WITHOUT ROWID;
+
+-- 날짜·거래와 연결하지 않는 매매 원칙·전략 노트(10판).
+CREATE TABLE IF NOT EXISTS notes (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+    body TEXT NOT NULL DEFAULT '' CHECK (length(body) <= 20000),
+    color TEXT NOT NULL DEFAULT 'default' CHECK (color IN ('default', 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink')),
+    pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notes_by_updated ON notes (pinned DESC, updated_at DESC, id DESC);
 """
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 DATABASE_NAME = "moa.sqlite3"
 
 

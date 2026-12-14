@@ -11,6 +11,11 @@ const SHAPES = {
     ['path', { d: 'M3.5 10h17M8 3v4M16 3v4' }],
   ],
   plus: [['path', { d: 'M12 5v14M5 12h14' }]],
+  notebook: [
+    ['rect', { x: 5, y: 3, width: 15, height: 18, rx: 2 }],
+    ['path', { d: 'M3 7h4M3 12h4M3 17h4M10 8h6M10 12h6M10 16h3' }],
+  ],
+  pin: [['path', { d: 'm8 3 8 0-1 6 3 3v2H6v-2l3-3-1-6M12 14v7' }]],
   captures: [
     ['rect', { x: 3.5, y: 3.5, width: 7, height: 10, rx: 2 }],
     ['rect', { x: 13.5, y: 3.5, width: 7, height: 6, rx: 2 }],

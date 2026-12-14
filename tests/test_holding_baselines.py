@@ -181,7 +181,7 @@ class BaselineApiTests(BaselineCase):
         self.assertTrue(self.login().is_success)
         connection = sqlite3.connect(path)
         try:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 9)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 10)
         finally:
             connection.close()
         self.assertEqual(self.holding("기아")["cost"], 1000, "거래는 그대로")
@@ -274,7 +274,7 @@ class BaselineCostTests(BaselineCase):
         self.client = self.server.client
         self.assertTrue(self.login().is_success)
         with sqlite3.connect(path) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 9)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 10)
             self.assertIsNone(connection.execute("SELECT cost FROM holding_baselines").fetchone()[0])
         self.assertEqual(self.get_json(PATH)["items"], [before])
         self.assertEqual(self.trades(), trades)

@@ -179,6 +179,12 @@ export const api = {
   putMonthly: (month, body) => request('PUT', `/api/monthly-profit/${encodeURIComponent(String(month))}`, { body }),
   deleteMonthly: (month) => request('DELETE', `/api/monthly-profit/${encodeURIComponent(String(month))}`),
   monthlySuggest: (assetId) => request('GET', '/api/monthly-profit/suggest', { query: { asset_id: assetId } }),
+  // 매매 노트(0.27.0, 앱 제보 76)
+  listNotes: (query) => request('GET', '/api/notes', { query }),
+  getNote: (id) => request('GET', `/api/notes/${encodeURIComponent(String(id))}`),
+  createNote: (body) => request('POST', '/api/notes', { body }),
+  patchNote: (id, body) => request('PATCH', `/api/notes/${encodeURIComponent(String(id))}`, { body }),
+  deleteNote: (id) => request('DELETE', `/api/notes/${encodeURIComponent(String(id))}`),
 
   // 통계·보유·태그(계산값은 응답에서만 만든다)
   tradeStats: (query) => request('GET', '/api/trades/stats', { query }),
