@@ -14,7 +14,7 @@ from moa_testkit import OK, MoaTestCase, has_feature, parse_uploaded_at, require
 
 TRADE_KEYS = {
     "id", "asset_id", "date", "instrument", "side", "quantity", "price", "amount", "realized_pnl",
-    "status", "source", "note", "created_at", "updated_at",
+    "status", "source", "note", "created_at", "updated_at", "return_rate",
 }
 SAME_TRADE_KEYS = {"asset_ids", "conflict_with"}
 DASHBOARD_KEYS = {"range", "totals", "by_month", "by_date", "by_instrument", "recent", "assets"}
@@ -24,7 +24,7 @@ TOTALS_KEYS = {
 }
 PERIOD_KEYS = {"trades", "buy_amount", "sell_amount", "realized_pnl"}
 INSTRUMENT_KEYS = {
-    "name", "trades", "buy_quantity", "buy_amount", "sell_quantity", "sell_amount", "realized_pnl", "last_date",
+    "name", "trades", "buy_quantity", "buy_amount", "sell_quantity", "sell_amount", "realized_pnl", "last_date", "return_rate",
 }
 LIMIT = 10**13  # 각 숫자의 절댓값은 이보다 작아야 한다
 
@@ -267,7 +267,7 @@ class TradeEditTests(LedgerCase):
         self.assertEqual(response.status_code, 200, response.text[:300])
         updated = response.json()
         self.assert_trade_shape(updated)
-        expected = {**self.sell, "amount": None, "note": "고침"}
+        expected = {**self.sell, "amount": None, "note": "고침", "return_rate": None}
         for key in TRADE_KEYS - {"updated_at"}:
             self.assertEqual(updated[key], expected[key], key)
         self.assertGreaterEqual(parse_uploaded_at(updated["updated_at"]), parse_uploaded_at(self.sell["updated_at"]))
@@ -571,11 +571,11 @@ class DashboardTests(LedgerCase):
     def test_by_instrument_with_null_group_last(self):
         self.assertEqual(self.dashboard()["by_instrument"], instrument_rows([
             {"name": "기아", "trades": 3, "buy_quantity": 3, "buy_amount": 200, "sell_quantity": 1,
-             "sell_amount": 150, "realized_pnl": 50, "last_date": "2026-03-01"},
+             "sell_amount": 150, "realized_pnl": 50, "last_date": "2026-03-01", "return_rate": 0.5},
             {"name": "현대차", "trades": 2, "buy_quantity": 3, "buy_amount": None, "sell_quantity": 1,
-             "sell_amount": 20, "realized_pnl": None, "last_date": "2026-03-01"},
+             "sell_amount": 20, "realized_pnl": None, "last_date": "2026-03-01", "return_rate": None},
             {"name": None, "trades": 1, "buy_quantity": None, "buy_amount": None, "sell_quantity": 5,
-             "sell_amount": 500, "realized_pnl": -30, "last_date": "2026-02-15"},
+             "sell_amount": 500, "realized_pnl": -30, "last_date": "2026-02-15", "return_rate": -0.0566},
         ], ["2026-01-31", "2026-02-01", "2026-02-15"]))
 
     def test_by_instrument_first_date(self):

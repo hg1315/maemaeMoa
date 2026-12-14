@@ -66,7 +66,7 @@ function num(n) {
 const moneyCols = [
   { label: '매수', cls: 'num', cell: (r) => formatWon(num(r.buy_amount)) },
   { label: '매도', cls: 'num', cell: (r) => formatWon(num(r.sell_amount)) },
-  { label: '실현손익', cls: 'num', cell: (r) => pnlNode(num(r.realized_pnl)) },
+  { label: '실현손익', cls: 'num', cell: (r) => pnlNode(num(r.realized_pnl), '', r.return_rate) },
 ];
 
 // ---------- 월별 막대 ----------
@@ -666,7 +666,7 @@ function instrumentRow(row, listQuery) {
     h(
       'span',
       { class: 'row-end' },
-      h('span', { class: 'row-end-main' }, pnlNode(num(row.realized_pnl))),
+      h('span', { class: 'row-end-main' }, pnlNode(num(row.realized_pnl), '', row.return_rate)),
       h('span', { class: 'row-end-sub' }, `매도 ${formatWon(num(row.sell_amount))}`),
     ),
   );

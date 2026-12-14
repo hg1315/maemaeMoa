@@ -52,7 +52,7 @@ const COMPARE_ROWS = [
   ['수량', (t) => (isNum(t.quantity) ? formatShares(t.quantity) : NONE), 'quantity'],
   ['단가', (t) => formatWon(t.price), 'price'],
   ['금액', (t) => formatWon(t.amount), 'amount'],
-  ['실현손익', (t) => pnlNode(t.realized_pnl), 'realized_pnl'],
+  ['실현손익', (t) => pnlNode(t.realized_pnl, '', t.return_rate), 'realized_pnl'],
 ];
 
 /** 기존 거래(conflict_with)를 찾는다. 단건 조회 API가 없으므로 같은 날·종목 목록에서 찾는다. */

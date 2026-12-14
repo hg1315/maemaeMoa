@@ -81,6 +81,38 @@ export function formatPercent(rate, digits = 1, signed = false) {
   return `${sign}${text}%`;
 }
 
+/** 손익과 수익률의 공통 표시. 수익률은 서버 계산값이며 모르면 괄호를 생략한다. */
+export function pnlWithRate(pnl, rate = null) {
+  const formatted = formatPnl(pnl);
+  return { ...formatted, text: isNum(pnl) && isNum(rate) ? `${formatted.text} (${formatPercent(rate, 2, true)})` : formatted.text };
+}
+
+function roundFraction(numerator, denominator) {
+  const magnitude = ((numerator < 0n ? -numerator : numerator) * 2n + denominator) / (denominator * 2n);
+  return numerator < 0n ? -magnitude : magnitude;
+}
+
+/** 입력 중 금액·손익에서 서버와 같은 소수 넷째 자리까지 계산한다. 저장하지 않는다. */
+export function tradeReturnRate(amount, pnl) {
+  if (!Number.isSafeInteger(amount) || amount < 0 || !Number.isSafeInteger(pnl)) return null;
+  const basis = BigInt(amount) - BigInt(pnl);
+  return basis > 0n ? Number(roundFraction(BigInt(pnl) * 10000n, basis)) / 10000 : null;
+}
+
+/** 백분율 보조 입력 → 원 단위 손익. 정확한 분수로 계산하고 음수의 0.5도 0에서 먼 쪽으로 반올림한다. */
+export function pnlFromRate(amount, percent) {
+  if (!Number.isSafeInteger(amount) || amount <= 0 || amount >= 1e13) return null;
+  const text = String(percent).trim();
+  if (text.length > 24 || !/^[+-]?(?:\d+(?:\.\d{0,6})?|\.\d{1,6})$/.test(text)) return null;
+  const [whole, fraction = ''] = text.replace(/^[+-]/, '').split('.');
+  const scale = 10n ** BigInt(fraction.length);
+  const rate = BigInt(whole + fraction) * (text.startsWith('-') ? -1n : 1n);
+  const denominator = 100n * scale + rate;
+  if (denominator <= 0n) return null;
+  const pnl = Number(roundFraction(BigInt(amount) * rate, denominator));
+  return Number.isSafeInteger(pnl) && Math.abs(pnl) < 1e13 && amount - pnl > 0 ? pnl : null;
+}
+
 /** 배수(2.3456) → '2.35'. null은 '—'. */
 export function formatRatio(n) {
   return isNum(n) ? n.toFixed(2) : NONE;

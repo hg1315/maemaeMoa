@@ -49,6 +49,7 @@ class TradeRowTests(TradeRowCase):
         self.assertCountEqual([values(t) for t in trades], [BUY, SELL])
         for trade in trades:
             self.assertEqual((trade["source"], trade["status"], trade["asset_id"]), ("auto", "needs_review", asset["id"]))
+            self.assertEqual(trade["return_rate"], 0.1429 if trade["side"] == "sell" else None)
         analysis = asset["analysis"]
         self.assertIn("trades", analysis["applied"])
         self.assertCountEqual([{key: row.get(key) for key in VALUES} for row in analysis["suggested"]["trades"]],

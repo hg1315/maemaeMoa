@@ -431,7 +431,7 @@ async function renderOne(container, name) {
         'section',
         { class: 'card summary', 'aria-label': `${name} 거래 요약` },
         h('p', { class: 'summary-label' }, '실현손익 (전체 기간)'),
-        h('p', { class: 'summary-hero' }, pnlNode(num(row.realized_pnl))),
+        h('p', { class: 'summary-hero' }, pnlNode(num(row.realized_pnl), '', row.return_rate)),
         h(
           'dl',
           { class: 'sum-rows' },

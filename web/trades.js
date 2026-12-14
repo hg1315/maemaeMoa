@@ -12,6 +12,9 @@ import {
   assetHash,
   foldName,
   formatPnl,
+  pnlWithRate,
+  tradeReturnRate,
+  pnlFromRate,
   formatShares,
   formatWon,
   groupDigits,
@@ -26,8 +29,8 @@ const MAX_ABS = 1e13;
 const MAX_LIMIT = 500;
 
 /** 실현손익 글자(색과 부호). */
-export function pnlNode(n, className = '') {
-  const p = formatPnl(n);
+export function pnlNode(n, className = '', rate = null) {
+  const p = pnlWithRate(n, rate);
   return h('span', { class: `num ${p.cls} ${className}`.trim() }, p.text);
 }
 
@@ -79,7 +82,7 @@ export function tradeBody(trade, { showDate = true, showInstrument = true } = {}
       ? h(
           'span',
           { class: 'trade-end' },
-          h('span', { class: 'trade-amount' }, pnlNode(trade.realized_pnl)),
+          h('span', { class: 'trade-amount' }, pnlNode(trade.realized_pnl, '', trade.return_rate)),
           h('span', { class: 'trade-amount-sub' }, `금액 ${formatWon(trade.amount)}`),
         )
       : h(
@@ -478,6 +481,14 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
   const pnlIn = numberInput(pnl === null ? null : Math.abs(pnl));
   pnlIn.id = uid('t');
   const pnlHint = h('p', { class: 'field-hint' });
+  const ratePreview = h('p', { class: 'field-hint pnl-rate-preview num', id: uid('rate-preview'), role: 'status' });
+  const rateIn = h('input', {
+    type: 'text', class: 'input', inputmode: 'decimal', maxlength: 24, autocomplete: 'off',
+    placeholder: '예: 3.74 또는 -3.74', enterkeyhint: 'done',
+  });
+  const rateField = fieldBox('rate', '수익률로 손익 입력(%)', rateIn, {
+    hint: '금액을 먼저 넣어 주세요. 손익을 직접 고치면 이 칸은 비워집니다.',
+  });
 
   // 메모·태그
   const noteIn = h('textarea', { class: 'input', rows: 2, maxlength: 1000, value: base.note || '' });
@@ -503,11 +514,11 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
 
   const pnlField = fieldBox('pnl', '실현손익(원)', h('div', { class: 'pnl-input' }, pnlSign, pnlIn), {
     labelEl: h('label', { class: 'field-label', for: pnlIn.id }, '실현손익(원)'),
-    extra: [estBtn, estHint, pnlHint],
+    extra: [ratePreview, rateField, estBtn, estHint, pnlHint],
   });
   // fieldBox가 고른 첫 입력은 부호 선택이므로, 오류 칸은 숫자 칸으로 바꾼다.
   fields.pnl.control = pnlIn;
-  pnlIn.setAttribute('aria-describedby', fields.pnl.msg.id);
+  pnlIn.setAttribute('aria-describedby', `${fields.pnl.msg.id} ${ratePreview.id}`);
 
   const evidence = [];
   if (editing && base.asset_id) {
@@ -591,10 +602,55 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
     const hasPnl = pnlIn.value.trim() !== '';
     pnlField.hidden = side !== 'sell' && !hasPnl;
     pnlHint.textContent =
-      side === 'sell' ? '매도 캡처에 실현손익이 보일 때만 넣으세요.' : '매수 거래에는 실현손익을 넣지 않습니다. 칸을 비우거나 매도로 바꾸세요.';
+      side === 'sell' ? '캡처의 손익을 넣거나 수익률로 채우세요.' : '매수 거래에는 실현손익을 넣지 않습니다. 칸을 비우거나 매도로 바꾸세요.';
     pnlHint.classList.toggle('is-warn', side !== 'sell');
+    rateField.hidden = side !== 'sell';
+    ratePreview.hidden = side !== 'sell';
+    updateRatePreview();
     scheduleEstimate();
   }
+
+  function updateRatePreview() {
+    const amount = parseDigits(amountIn.value);
+    const absolute = parseDigits(pnlIn.value);
+    const value = Number.isSafeInteger(absolute) ? (pnlSign.value === 'minus' ? -absolute : absolute) : null;
+    const rate = tradeReturnRate(amount, value);
+    const preview = pnlWithRate(value, rate);
+    ratePreview.className = `field-hint pnl-rate-preview num ${rate === null ? '' : preview.cls}`.trim();
+    ratePreview.textContent = rate === null ? '수익률 — · 금액과 손익을 입력해 주세요.' : preview.text;
+  }
+
+  function clearRateInput() {
+    rateIn.value = '';
+    clearError('rate');
+  }
+
+  function rateInputError() {
+    if (side !== 'sell' || !rateIn.value.trim()) return '';
+    const amount = parseDigits(amountIn.value);
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount >= MAX_ABS) return '금액을 0원보다 크고 10조원 미만으로 먼저 입력하세요.';
+    if (pnlFromRate(amount, rateIn.value) === null) return '수익률은 -100%보다 큰 숫자로 소수 6자리까지 입력하세요. 계산한 손익과 기준금액도 유효해야 합니다.';
+    return '';
+  }
+
+  function applyRateInput() {
+    clearError('rate');
+    const error = rateInputError();
+    if (error) setError('rate', error);
+    else if (side === 'sell' && rateIn.value.trim()) {
+      const value = pnlFromRate(parseDigits(amountIn.value), rateIn.value);
+      pnlSign.value = value < 0 ? 'minus' : 'plus';
+      pnlIn.value = groupDigits(Math.abs(value));
+      clearError('pnl');
+      hideEstimate();
+    }
+    updateRatePreview();
+  }
+
+  rateIn.addEventListener('input', () => {
+    formMsg.textContent = '';
+    applyRateInput();
+  });
 
   function setSide(next) {
     if (side === next || saving) return;
@@ -665,6 +721,8 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
     if (estValue === null) return;
     pnlSign.value = estValue < 0 ? 'minus' : 'plus';
     pnlIn.value = groupDigits(Math.abs(estValue));
+    clearRateInput();
+    updateRatePreview();
     clearError('pnl');
     formMsg.textContent = '';
     hideEstimate();
@@ -688,7 +746,7 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
     if (fillValue === null) return;
     amountIn.value = groupDigits(fillValue);
     clearError('amount');
-    updateFill();
+    amountIn.dispatchEvent(new Event('input', { bubbles: true }));
   });
 
   // ----- 오류 -----
@@ -741,6 +799,9 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
       clearError(key);
       formMsg.textContent = '';
       if (key === 'quantity' || key === 'price' || key === 'amount') updateFill();
+      if (key === 'pnl') clearRateInput();
+      if (key === 'amount') applyRateInput();
+      else if (key === 'pnl') updateRatePreview();
       if (key === 'quantity' || key === 'price' || key === 'amount' || key === 'date' || key === 'pnl') scheduleEstimate();
     });
   }
@@ -761,6 +822,7 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
       digitsKey(priceIn),
       digitsKey(amountIn),
       pnlIn.value.trim() ? `${pnlSign.value}${digitsKey(pnlIn)}` : '',
+      rateIn.value.trim(),
       noteIn.value,
       tags.values(),
       tagInput.value.trim(),
@@ -770,6 +832,8 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
   /** 화면의 값을 읽는다. 숫자로 읽을 수 없는 칸만 여기서 막고, 나머지 규칙(범위·매수의 실현손익)은 서버가 판단한다. */
   function collect() {
     const errors = [];
+    const rateError = rateInputError();
+    if (rateError) errors.push(['rate', rateError]);
     if (!isValidYmd(dateIn.value)) errors.push(['date', '날짜를 고르세요.']);
     if (side !== 'buy' && side !== 'sell') errors.push(['side', '매수 또는 매도를 골라 주세요.']);
     if (tags.values().length > 10 || tags.values().some((name) => !name.trim() || [...name].length > 20 || TAG_FORBIDDEN.test(name))) {

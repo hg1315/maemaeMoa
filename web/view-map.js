@@ -6,7 +6,8 @@ import { h } from './dom.js';
 import { svg } from './charts.js';
 import { getInstrumentMap } from './state.js';
 import { formatDateWeekday, periodRange, todayYmd } from './dates.js';
-import { NONE, foldName, formatCompact, formatCount, formatPercent, formatPnl, formatShares, formatWon, groupDigits, isNum } from './format.js';
+import { NONE, foldName, formatCompact, formatCount, formatPercent, formatShares, formatWon, groupDigits, isNum } from './format.js';
+import { pnlNode } from './trades.js';
 import { dataTable } from './table.js';
 import { inflateSmall, squarify } from './treemap.js';
 import { dividendTotalsByName, incomeNode } from './dividends.js';
@@ -249,12 +250,7 @@ function colorOf(item, color) {
 
 function colorText(value, color) {
   if (!isNum(value)) return NONE;
-  return color === 'rate' ? formatPercent(value, 1, true) : formatCompact(value).text;
-}
-
-function pnlSpan(n) {
-  const { text, cls } = formatPnl(n);
-  return h('span', { class: cls }, text);
+  return color === 'rate' ? formatPercent(value, 2, true) : formatCompact(value).text;
 }
 
 /** 지도와 같은 기간의 그 종목 배당금(F35). divTotals가 없으면(요약 API 없음·실패) undefined로 줄·열을 뺀다. */
@@ -276,8 +272,7 @@ function detailNode(item, divTotals, onChanged) {
       row('보유 수량', formatShares(num(item.quantity))),
       row('평균 단가', formatWon(num(item.avg_price))),
       row('매수 금액', formatWon(num(item.buy_amount))),
-      row('실현손익', pnlSpan(num(item.realized_pnl))),
-      row('실현 수익률', formatPercent(num(item.return_rate), 1, true)),
+      row('실현손익', pnlNode(num(item.realized_pnl), '', item.return_rate)),
       dividend === undefined ? null : row('배당금', isNum(dividend) ? incomeNode(dividend) : '—'),
       row('거래', formatCount(num(item.trades))),
     ),
@@ -336,8 +331,7 @@ function tableNode(items, size, category = 'all', divTotals = null) {
     { label: '묶음', cell: (r) => r.group },
     { label: '보유 원가', cls: 'num', cell: (r) => formatWon(num(r.cost)) },
     { label: '매수 금액', cls: 'num', cell: (r) => formatWon(num(r.buy_amount)) },
-    { label: '실현손익', cls: 'num', cell: (r) => pnlSpan(num(r.realized_pnl)) },
-    { label: '실현 수익률', cls: 'num', cell: (r) => formatPercent(num(r.return_rate), 1, true) },
+    { label: '실현손익', cls: 'num', cell: (r) => pnlNode(num(r.realized_pnl), '', r.return_rate) },
     divTotals
       ? { label: '배당금', cls: 'num', cell: (r) => (isNum(dividendOf(r, divTotals)) ? incomeNode(dividendOf(r, divTotals)) : '—') }
       : null,

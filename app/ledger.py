@@ -520,6 +520,9 @@ def capture_time(connection: sqlite3.Connection, asset_seq: int) -> str | None:
 
 
 def _trade_json(row: sqlite3.Row, tags: list[str], evidence: list[str]) -> dict[str, Any]:
+    # ledger_stats가 이 모듈의 조회 도우미를 쓰므로 응답을 만들 때 가져온다.
+    from .ledger_stats import _return_rate
+
     return {
         "id": row["id"],
         "asset_id": evidence[0] if evidence else None,
@@ -531,6 +534,7 @@ def _trade_json(row: sqlite3.Row, tags: list[str], evidence: list[str]) -> dict[
         "price": row["price"],
         "amount": row["amount"],
         "realized_pnl": row["realized_pnl"],
+        "return_rate": _return_rate([row]) if row["side"] == "sell" and row["realized_pnl"] is not None else None,
         "status": row["status"],
         "conflict_with": row["conflict_with"],
         "source": row["source"],
@@ -1085,13 +1089,19 @@ def dashboard(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict
         return [{label: row["bucket"], "trades": row["trades"], **{k: row[k] for k in _SUM_KEYS}} for row in rows]
 
     instrument_rows = instrument_totals(connection, lower, upper, scope)
+    from .ledger_stats import instrument_return_rates
+
+    rates = instrument_return_rates(connection, lower, upper, scope)
     by_instrument = [
         {
-            key: row[key]
-            for key in (
-                "name", "trades", "buy_quantity", "buy_amount", "sell_quantity", "sell_amount",
-                "realized_pnl", "last_date", "first_date",
-            )
+            "return_rate": rates.get(row["key"]),
+            **{
+                key: row[key]
+                for key in (
+                    "name", "trades", "buy_quantity", "buy_amount", "sell_quantity", "sell_amount",
+                    "realized_pnl", "last_date", "first_date",
+                )
+            },
         }
         for row in instrument_rows
     ]

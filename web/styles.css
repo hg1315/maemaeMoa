@@ -1236,6 +1236,14 @@ textarea.input {
   gap: var(--s2);
 }
 
+.pnl-rate-preview {
+  overflow-wrap: anywhere;
+}
+
+.pnl-rate-preview.pnl-plus { color: var(--up); }
+.pnl-rate-preview.pnl-minus { color: var(--down); }
+.pnl-rate-preview.pnl-zero { color: var(--text); }
+
 /* + 기록 선택 */
 /* 빈 화면의 입구 안내(F30): 휴대폰은 '아래 + 기록하기', 넓은 화면은 '왼쪽 기록하기' */
 .record-hint .only-wide {
