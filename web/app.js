@@ -102,9 +102,9 @@ const VIEWS = {
   notes: renderNotes,
   help: renderHelp,
 };
-const TAB_NAMES = ['home', 'calendar', 'instruments'];
+const TAB_NAMES = ['home', 'calendar', 'notes', 'instruments'];
 // 탭이 아닌 화면이 강조할 탭. 거래 내역·배당금·시장 일지·캡처(0.23.6, 앱 제보 51: 하단 탭에서 뺐다)는 홈에서 들어오는 화면이다. 없으면 강조하지 않는다.
-const TAB_OF = { captures: 'home', trades: 'home', dividends: 'home', journal: 'home', monthly: 'home', notes: 'home', settings: null, issues: null, review: null, help: null };
+const TAB_OF = { captures: 'home', trades: 'home', dividends: 'home', journal: 'home', monthly: 'home', settings: null, issues: null, review: null, help: null };
 
 /**
  * 뒤로 단추가 있는 하위 화면인지. 하위 화면에서는 상단 바(로고·제보·설정)를 숨기고 화면 머리가 대신한다.
@@ -113,7 +113,7 @@ const TAB_OF = { captures: 'home', trades: 'home', dividends: 'home', journal: '
 function isSubScreen(r, where) {
   if (where === 'detail') return true;
   if (where === 'upload') return false;
-  if (['trades', 'settings', 'issues', 'review', 'dividends', 'journal', 'monthly', 'notes', 'help'].includes(r.name)) return true;
+  if (['trades', 'settings', 'issues', 'review', 'dividends', 'journal', 'monthly', 'help'].includes(r.name)) return true;
   if (r.name === 'instruments' && r.args.length) return true;
   if (r.name === 'captures') return true;
   return false;

@@ -196,8 +196,7 @@ export async function renderNotes(container, route, ctx) {
     h('p', { class: 'note-example' }, '예: 매수 전 확인할 일 · 오늘 배운 점'));
   const edit = (note = null) => openNoteDialog({ note, onSaved: () => load(true), onDeleted: () => load(true) });
   const root = h('section', { class: 'view notes-view' },
-    h('header', { class: 'view-head is-sub' },
-      h('button', { type: 'button', class: 'icon-btn', 'aria-label': '뒤로', onclick: () => ctx.back('#/home') }, icon('back')),
+    h('header', { class: 'view-head' },
       h('h1', { class: 'view-title' }, '매매 노트'),
       h('button', { type: 'button', class: 'btn btn-primary notes-new', onclick: () => edit() }, icon('plus', { size: 18 }), '새 노트')),
     h('p', { class: 'hint notes-intro' }, '원칙을 적고, 나만의 방법을 다듬어 보세요.'),
