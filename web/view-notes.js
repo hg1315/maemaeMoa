@@ -152,10 +152,10 @@ export function openNoteDialog({ note = null, onSaved, onDeleted } = {}) {
     clearErrors();
     const values = { title: titleIn.value.normalize('NFC').trim(), body: bodyIn.value.normalize('NFC').replace(/\r\n?/g, '\n'), color, pinned };
     let invalid = false;
-    if (!values.title || charCount(values.title) > 120 || /[\x00-\x1f\x7f]/.test(values.title)) {
-      showError('title', '제목은 줄바꿈 없이 1~120자로 입력해 주세요.'); invalid = true;
-    } else if (charCount(values.body) > 20000 || values.body.includes('\0')) {
-      showError('body', '본문은 20,000자까지 입력하고 NUL 문자는 빼 주세요.'); invalid = true;
+    if (!values.title || charCount(values.title) > 120 || /[\x00-\x1f\x7f-\x9f]/.test(titleIn.value)) {
+      showError('title', '제목은 줄바꿈·제어 문자 없이 1~120자로 입력해 주세요.'); invalid = true;
+    } else if (charCount(values.body) > 20000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(values.body)) {
+      showError('body', '본문은 20,000자까지, 제어 문자는 줄바꿈·탭만 넣을 수 있습니다.'); invalid = true;
     }
     if (invalid) { vibrate([15, 60, 15]); return; }
     setBusy(true);

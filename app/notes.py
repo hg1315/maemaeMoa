@@ -46,9 +46,10 @@ def parse_body(payload: Any, *, create: bool = False) -> dict[str, Any]:
         if not isinstance(value, str) or not is_storable(value) or '\x00' in value:
             raise ledger.FieldError(f'{label}은(는) 올바른 문자열로 입력해 주세요.', field)
         value = unicodedata.normalize('NFC', value).replace('\r\n', '\n').replace('\r', '\n')
+        if any(unicodedata.category(char) == 'Cc' and (field == 'title' or char not in '\n\t') for char in value):
+            message = '노트 제목에는 줄바꿈·제어 문자를 넣을 수 없습니다.' if field == 'title' else '본문에는 줄바꿈·탭 외의 제어 문자를 넣을 수 없습니다.'
+            raise ledger.FieldError(message, field)
         if field == 'title':
-            if any(ord(char) < 32 or ord(char) == 127 for char in value):
-                raise ledger.FieldError('노트 제목에는 줄바꿈·제어 문자를 넣을 수 없습니다.', field)
             value = value.strip()
             if not value:
                 raise ledger.FieldError('노트 제목을 입력해 주세요.', field)

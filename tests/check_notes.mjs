@@ -90,6 +90,18 @@ try {
   let saved;
   openNoteDialog({ onSaved: (n) => saved = n });
   await form().emit('submit'); assert.equal(requests.length, 0); assert.equal(input('title').getAttribute('aria-invalid'), 'true');
+  for (const [key, value] of [
+    ['title', 'A\u0085B'], ['title', '\u0085AB'], ['title', 'AB\u0085'], ['title', '\tAB'], ['title', 'AB\n'],
+    ['title', 'A\x00B'], ['title', 'A\x1fB'], ['title', 'A\x7fB'], ['title', 'A\x80B'], ['title', 'A\x9fB'],
+    ['body', 'A\u0085B'], ['body', 'A\x01B'], ['body', 'A\x0bB'], ['body', 'A\x0cB'],
+    ['body', 'A\x1fB'], ['body', 'A\x7fB'], ['body', 'A\x80B'], ['body', 'A\x9fB'],
+  ]) {
+    input('title').value = '원칙'; input('body').value = ''; input(key).value = value;
+    await form().emit('submit');
+    assert.equal(requests.length, 0, `${key}: 제어 문자를 저장 요청 전에 차단한다`);
+    assert.equal(input(key).getAttribute('aria-invalid'), 'true');
+  }
+  input('body').value = '';
   input('title').value = '  나의 원칙  '; await input('title').emit('input');
   await input('title').emit('keydown', { key: 'Enter' }); assert.equal(focused, input('body'));
   input('body').value = '확인\n'.repeat(40); await input('body').emit('input'); assert.equal(input('body').rows, 30);

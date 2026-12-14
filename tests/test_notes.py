@@ -75,6 +75,30 @@ class NotesTests(MoaTestCase):
         self.assertEqual(self.make(body=text)['body'], text)
         self.assertEqual(self.make(title='가')['title'], '가')
 
+    def test_c0_c1_controls_are_rejected_in_titles_and_bodies(self):
+        note = self.make()
+        for field, controls in (
+            ('title', '\u0085\x00\x09\x0a\x0d\x1f\x7f\x80\x9f'),
+            ('body', '\u0085\x00\x01\x0b\x0c\x1f\x7f\x80\x9f'),
+        ):
+            for char in controls:
+                with self.subTest(field=field, codepoint=f'U+{ord(char):04X}'):
+                    values = {field: f'A{char}B'}
+                    headers = {'Content-Type': 'application/json'}
+                    for method, path, payload in (
+                        ('post', '/api/notes', {'title': '제어 문자 시험', **values}),
+                        ('patch', f"/api/notes/{note['id']}", values),
+                    ):
+                        response = getattr(self.client, method)(path, content=json.dumps(payload).encode(), headers=headers)
+                        self.assertEqual(response.status_code, 422, method)
+                        self.assertEqual(response.json()['field'], field)
+                    self.assertEqual(self.get_json(f"/api/notes/{note['id']}"), note)
+        # 제목 양끝의 제어 문자도 공백 제거로 우회하지 못한다.
+        for title in ('\u0085AB', 'AB\u0085', '\tAB', 'AB\n'):
+            self.assertEqual(self.client.post('/api/notes', json={'title': title}).status_code, 422)
+        allowed = '첫\t줄\r\n다음 줄\r끝\n'
+        self.assertEqual(self.make(body=allowed)['body'], '첫\t줄\n다음 줄\n끝\n')
+
     def test_pinned_updated_sort_and_pagination(self):
         a = self.make(title='첫 노트')
         b = self.make(title='둘째 노트')
