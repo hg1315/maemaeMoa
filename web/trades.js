@@ -606,7 +606,8 @@ export function openTradeDialog({ trade = null, assetId = null, asset = null, de
     pnlHint.classList.toggle('is-warn', side !== 'sell');
     rateField.hidden = side !== 'sell';
     ratePreview.hidden = side !== 'sell';
-    updateRatePreview();
+    if (side === 'sell' && rateIn.value.trim()) applyRateInput();
+    else updateRatePreview();
     scheduleEstimate();
   }
 

@@ -141,6 +141,25 @@ try {
   openTradeDialog({ defaults: { side: 'buy' } });
   assert.equal(field('rate').hidden, true);
   assert.equal(preview().hidden, true);
+
+  // #75 검토 P2: 매수 상태에서 금액을 바꾼 뒤 매도로 복귀해도 보조 수익률과 손익이 일치한다.
+  for (const [rate, expected, sign, text] of [
+    ['20', 40, 'plus', '+40원 (+20.00%)'], ['-20', -60, 'minus', '-60원 (-20.00%)'],
+  ]) {
+    openTradeDialog({ defaults: { side: 'sell', date: '2026-01-05' } });
+    await set('amount', '120'); await set('rate', rate);
+    await find(active, (n) => n.matches('.side-pick-buy')).emit('click');
+    await set('amount', '240');
+    await find(active, (n) => n.matches('.side-pick-sell')).emit('click');
+    assert.equal(input('rate').value, rate);
+    assert.equal(input('pnl').value, String(Math.abs(expected)), '매도 복귀 시 최신 금액으로 손익을 다시 채운다');
+    assert.equal(field('pnl').querySelector('select').value, sign);
+    assert.equal(preview().textContent, text);
+    await find(active, (n) => n.tag === 'form').emit('submit');
+    assert.equal(sent.at(-1).amount, 240);
+    assert.equal(sent.at(-1).realized_pnl, expected, '저장도 재계산한 손익을 사용한다');
+    assert.equal('return_rate' in sent.at(-1), false);
+  }
 } finally { globalThis.setTimeout = nativeTimer; }
 
 for (const file of ['view-review', 'view-map', 'view-instruments', 'view-stats', 'view-dashboard']) {
