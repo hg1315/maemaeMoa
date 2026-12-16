@@ -1341,7 +1341,35 @@ export function makePressable(el, onPress) {
     if (inOwnControl(event.target, el)) return;
     const picked = typeof window.getSelection === 'function' ? String(window.getSelection() || '') : '';
     if (picked) return;
-    onPress();
+    onPress(event);
+  });
+  return el;
+}
+
+/** 종목 등 링크가 있는 카드. li·본문 의미와 기본 링크는 유지하고, 내부 단추는 자기 동작만 수행한다. */
+export function makeLinkPressable(el, link) {
+  const plain = (event) => !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+  const feedback = (event) => {
+    if (event.isTrusted && plain(event) && (event.button === undefined || event.button === 0)) vibrate(12);
+  };
+  el.classList.add('is-link-pressable');
+  link.classList.add('pressable-link');
+  makePressable(el, (event) => {
+    if (!plain(event) || event.button !== 0) return;
+    feedback(event);
+    link.click();
+  });
+  el.addEventListener('click', (event) => {
+    if (inOwnControl(event.target, el) && !link.contains(event.target)) event.stopPropagation();
+  });
+  link.addEventListener('click', feedback);
+  link.addEventListener('keydown', (event) => {
+    if (event.key !== ' ' || !plain(event)) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    // 링크의 Space 기본 동작(페이지 스크롤)을 열기로 바꾼다. Enter는 기본 링크 동작을 쓴다.
+    if (event.isTrusted) vibrate(12);
+    link.click();
   });
   return el;
 }

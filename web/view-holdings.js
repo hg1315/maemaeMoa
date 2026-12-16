@@ -2,6 +2,7 @@
 // complete가 false면 그 까닭을 사람 말로 쓴다. 정리된 종목(수량 0)은 접어 둔다.
 
 import { h } from './dom.js';
+import { makeLinkPressable } from './components.js';
 import { getHoldings } from './state.js';
 import { baselineCostRow, baselineRow } from './holding-baseline.js';
 import { formatShares, formatWon, groupDigits, isNum } from './format.js';
@@ -57,10 +58,11 @@ function holdingCard(item, onChanged) {
         : `${item.first_date} ~ ${item.last_date}`
       : '';
   const row = (label, value) => h('div', { class: 'kv holding-metric' }, h('dt', { class: 'kv-label' }, label), h('dd', { class: 'num' }, value));
-  return h(
+  const link = h('a', { class: 'hold-name cell-link', href: instrumentHash(name) }, name);
+  return makeLinkPressable(h(
     'li',
     { class: 'hold' },
-    h('a', { class: 'hold-name cell-link', href: instrumentHash(name) }, name),
+    link,
     h(
       'dl',
       { class: 'hold-kv' },
@@ -74,7 +76,7 @@ function holdingCard(item, onChanged) {
       ? h('ul', { class: 'hold-issues', 'aria-label': '계산이 완전하지 않은 까닭' }, issues.map((t) => h('li', null, t)))
       : null,
     baselineRow(item, { onChanged }),
-  );
+  ), link);
 }
 
 export async function renderHoldings({ body, rangeText, scope, ctx, scopeHash, emptyAll }) {
