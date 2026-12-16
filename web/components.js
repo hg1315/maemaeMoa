@@ -1332,7 +1332,7 @@ export function inOwnControl(target, root) {
 
 /**
  * el(카드·행) 아무 데나 누르면 onPress(앱 제보 59). 컨테이너는 역할·이름·탭 멈춤 없이 클릭만 받아
- * 안의 내용·링크가 화면낭독기에 그대로 읽히고 li는 목록 항목으로 남는다. 키보드·낭독기 진입점은 pressChevron 단추.
+ * 안의 내용·링크가 화면낭독기에 그대로 읽히고 li는 목록 항목으로 남는다. 키보드·낭독기 진입점은 기본 링크·단추.
  * 안의 링크·단추를 누른 것은 그 요소 동작만 하고, 글을 끌어 고른 뒤 뗀 것은 열지 않는다.
  */
 export function makePressable(el, onPress) {
@@ -1346,24 +1346,27 @@ export function makePressable(el, onPress) {
   return el;
 }
 
-/** 종목 등 링크가 있는 카드. li·본문 의미와 기본 링크는 유지하고, 내부 단추는 자기 동작만 수행한다. */
-export function makeLinkPressable(el, link) {
+/** 기본 링크·단추가 있는 칸 전체 누름. el 자체가 기본 링크여도 쓰며 목록·본문 의미와 내부 조작은 유지한다. */
+export function makeLinkPressable(el, link = el) {
   const plain = (event) => !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
   const feedback = (event) => {
     if (event.isTrusted && plain(event) && (event.button === undefined || event.button === 0)) vibrate(12);
   };
   el.classList.add('is-link-pressable');
   link.classList.add('pressable-link');
-  makePressable(el, (event) => {
-    if (!plain(event) || event.button !== 0) return;
-    feedback(event);
-    link.click();
-  });
+  if (el === link) el.classList.add('is-pressable');
+  else {
+    makePressable(el, (event) => {
+      if (!plain(event) || event.button !== 0) return;
+      feedback(event);
+      link.click();
+    });
+  }
   el.addEventListener('click', (event) => {
     if (inOwnControl(event.target, el) && !link.contains(event.target)) event.stopPropagation();
   });
   link.addEventListener('click', feedback);
-  link.addEventListener('keydown', (event) => {
+  if (!link.matches('button')) link.addEventListener('keydown', (event) => {
     if (event.key !== ' ' || !plain(event)) return;
     event.preventDefault();
     if (event.repeat) return;
@@ -1374,9 +1377,9 @@ export function makeLinkPressable(el, link) {
   return el;
 }
 
-/** 오른쪽 작은 › 단추: 같은 onPress를 여는 진짜 단추(aria-label=고치기 문구). 카드 클릭은 이 단추 누름을 건너뛰므로 두 번 열리지 않는다. */
-export function pressChevron(onPress, label) {
-  return h('button', { type: 'button', class: 'press-chevron', 'aria-label': label, onclick: () => onPress() }, h('span', { 'aria-hidden': 'true' }, '›'));
+/** 카드 전체 누름의 키보드 진입점. 장식 화살표 없이 이름을 읽고, 초점 표시는 공통 카드 테두리로 보인다. */
+export function pressAction(onPress, label) {
+  return h('button', { type: 'button', class: 'row-primary-action visually-hidden', 'aria-label': label, onclick: () => onPress() });
 }
 
 // ---------- 가로 밀기로 이전·다음 기간(앱 제보 60) ----------

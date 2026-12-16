@@ -7,7 +7,7 @@
 import { h, uid } from './dom.js';
 import { api, uploadFile } from './api.js';
 import { bumpData } from './state.js';
-import { confirmDialog, focusSheetStart, makePressable, openModal, pressChevron, toast, vibrate } from './components.js';
+import { confirmDialog, focusSheetStart, makeLinkPressable, openModal, pressAction, toast, vibrate } from './components.js';
 import { assetHash, formatPnl, groupDigits, isNum, NONE, signClass, thumbUrl } from './format.js';
 import { formatDateLong, formatDateWeekday, isValidYmd, parseYmd, todayYmd, weekday } from './dates.js';
 
@@ -306,6 +306,7 @@ export function journalGlance(entry) {
 /** 목록·달력의 카드. onEdit가 있으면 카드(날짜 머리 포함) 전체를 누르면 고치기 시트가 열린다(앱 제보 59). */
 export function journalCard(entry, { onEdit, showDate = true, tag = 'li' } = {}) {
   const open = onEdit ? () => onEdit(entry) : null;
+  const action = open ? pressAction(open, `${isValidYmd(entry.date) ? formatDateLong(entry.date) : entry.date} 시장 일지 고치기`) : null;
   const card = h(
     tag,
     { class: 'mj-card', 'data-date': entry.date },
@@ -313,11 +314,11 @@ export function journalCard(entry, { onEdit, showDate = true, tag = 'li' } = {})
       'div',
       { class: 'mj-card-head' },
       showDate ? h('h3', { class: 'mj-date' }, isValidYmd(entry.date) ? formatDateWeekday(entry.date) : entry.date) : h('span'),
-      open ? pressChevron(open, `${isValidYmd(entry.date) ? formatDateLong(entry.date) : entry.date} 시장 일지 고치기`) : null,
+      action,
     ),
     journalBody(entry),
   );
-  if (open) makePressable(card, open);
+  if (action) makeLinkPressable(card, action);
   return card;
 }
 

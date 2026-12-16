@@ -1,8 +1,8 @@
-// 계약 0.28.1: 보유 카드 본문 이동·내부 단추 격리·키보드·밀기 뒤 클릭 차단·설정에 따른 진동.
+// 계약 0.28.1·0.28.2: 행·칸 전체 누름·장식 화살표 제거·내부 단추 격리·키보드·밀기 뒤 클릭 차단·진동 설정.
 // node --experimental-vm-modules tests/check_holdings_navigation.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SourceTextModule, SyntheticModule } from 'node:vm';
+import { SourceTextModule, SyntheticModule, runInNewContext } from 'node:vm';
 import * as dates from '../web/dates.js';
 import * as format from '../web/format.js';
 
@@ -29,6 +29,8 @@ class Element {
   }
   get textContent() { return this.text ?? this.children.map((v) => v instanceof Element ? v.textContent : String(v)).join(''); }
   set textContent(value) { this.text = value; }
+  get firstElementChild() { return this.children.find((node) => node instanceof Element); }
+  setAttribute(key, value) { this.props[key] = String(value); }
   addEventListener(name, fn, options) { (this.events[name] ||= []).push({ fn, capture: options === true }); }
   getAttribute(key) { return this.props[key] ?? null; }
   getBoundingClientRect() { return { width: 320 }; }
@@ -56,6 +58,8 @@ class Element {
       if (name === 'click') visits.push(this.props.href);
       else if (name === 'keydown' && event.key === 'Enter') this.emit('click');
     }
+    if (!event.defaultPrevented && this.tag === 'button' &&
+        ((name === 'keydown' && event.key === 'Enter') || (name === 'keyup' && event.key === ' '))) this.emit('click');
     return event;
   }
   click() { this.emit('click', { isTrusted: false }); }
@@ -131,7 +135,107 @@ for (const [index, card] of cards.entries()) {
   body.emit('pointerdown', point(180, 300)); body.emit('pointerup', point(180, 350));
   text.emit('click'); assert.deepEqual(visits, [link.props.href], '밀기 다음의 새 누르기는 정상');
 }
+
+// 홈 요약의 각 칸은 제목·여백에서도 기존 링크를 연다. 목적지가 다른 칸들을 한 카드로 묶지 않는다.
+const dashboard = readFileSync(new URL('../web/view-dashboard.js', import.meta.url), 'utf8');
+const stats = readFileSync(new URL('../web/view-stats.js', import.meta.url), 'utf8');
+const tableSource = readFileSync(new URL('../web/table.js', import.meta.url), 'utf8');
+const fn = (source, name) => source.match(new RegExp(`^(?:export )?function ${name}\\([^]*?^\\}`, 'm'))[0].replace(/^export /, '');
+let journalItems = [], monthlyItems = [], failure = false;
+const api = {
+  listJournal: async () => { if (failure) throw Error('연결 실패'); return { items: journalItems }; },
+  listMonthly: async () => { if (failure) throw Error('연결 실패'); return { items: monthlyItems }; },
+};
+const sandbox = { h, api, makeLinkPressable, ...format, ...dates, location: {}, uid: () => 'home-total',
+  currentMonth: () => '2026-01', dividendsHash: ({ month, year, kind }) => `#/dividends?month=${month || ''}&year=${year || ''}&kind=${kind || ''}`,
+  journalGlance: () => ({ date: '1. 2.(금)', value: { cls: 'is-plus', text: '+10원' } }),
+  openJournalDialog: () => actions.push('일지 입력'), icon: () => h('svg'),
+  formatMonth: (month) => month, incomeNode: (n) => h('span', {}, format.formatWon(n)), pnlNode: (n) => h('span', {}, format.formatPnl(n).text),
+  totalYears: async () => [], yearRange: (year) => ({ from: `${year}-01-01`, to: `${year}-12-31` }),
+  getDashboard: async () => ({ totals: {} }), instrumentHash: (name) => `#/instruments/${encodeURIComponent(name)}`,
+  tradesHash: () => '#/trades?no_instrument=1',
+};
+const names = ['num', 'dividendsLink', 'dividendRowCard', 'journalTile', 'monthlyTile', 'journalLink', 'totalReturn', 'totalReturnTile', 'summaryCard', 'instrumentRow', 'dateRow', 'capturesRow'];
+runInNewContext(`${names.map((name) => fn(dashboard, name)).join('\n')}\n${fn(stats, 'tradeLink')}\n${fn(tableSource, 'dataTable')}\nthis.cells = { ${[...names, 'tradeLink', 'dataTable'].join(', ')} };`, sandbox);
+const cells = sandbox.cells;
+const totals = { trades: 7, instruments: 1, buy_count: 4, sell_count: 3, realized_pnl: 10, dividend_amount: 20, dividends: 2, interest_amount: 3, interest: 1 };
+const tick = () => new Promise(setImmediate);
+const summary = cells.summaryCard(totals, '#/trades?from=2026-01-01&status=confirmed', { key: 'm', month: '2026-01' }, 'confirmed');
+await tick();
+const tiles = all(summary).filter((node) => node.props.class?.split(' ').includes('is-link-pressable'));
+assert.equal(tiles.length, 5, '거래·배당금·이자·시장 일지·월별 투자수익만 이동 칸');
+const destinations = ['#/trades?from=2026-01-01&status=confirmed', '#/dividends?month=2026-01&year=&kind=dividend', '#/dividends?month=2026-01&year=&kind=interest', null, '#/monthly'];
+for (const [index, tile] of tiles.entries()) {
+  const control = all(tile).find((node) => node.tag === 'a' || node.tag === 'button');
+  assert.ok(control.props['aria-label'], '금액·날짜 링크도 목적지를 읽을 수 있음');
+  assert.ok(!tile.textContent.includes('›'));
+  visits.length = 0; vibrations.length = 0; actions.length = 0;
+  tile.children[0].emit('click');
+  assert.deepEqual(visits, destinations[index] ? [destinations[index]] : []);
+  assert.deepEqual(actions, destinations[index] ? [] : ['일지 입력']);
+  assert.deepEqual(vibrations, [12]);
+  visits.length = 0; vibrations.length = 0; actions.length = 0;
+  control.emit('keydown', { key: ' ' }); control.emit('keyup', { key: ' ' });
+  assert.deepEqual(visits, destinations[index] ? [destinations[index]] : []);
+  assert.deepEqual(actions, destinations[index] ? [] : ['일지 입력']); assert.deepEqual(vibrations, [12]);
+}
+// 총수익 기간은 별도 조작으로 남고 이동하지 않는다.
+visits.length = 0; vibrations.length = 0;
+const select = all(summary).find((node) => node.tag === 'select'); select.emit('click'); select.emit('change');
+assert.equal(visits.length, 0); assert.equal(vibrations.length, 0);
+assert.equal(all(summary).filter((node) => node.tag === 'div' && node.props.class === 'sum-row').length, 3, '매수·매도 금액·종목 수에는 새 목적지 없음');
+
+journalItems = [{ date: '2026-01-02' }]; monthlyItems = [{ month: '2026-01', amount: 10 }];
+for (const [tile, hash] of [[cells.journalTile(), '#/journal'], [cells.monthlyTile(), '#/monthly']]) {
+  await tick(); visits.length = 0; tile.children[0].emit('click'); assert.deepEqual(visits, [hash]);
+}
+failure = true;
+for (const tile of [cells.journalTile(), cells.monthlyTile()]) { await tick(); assert.equal(tile.props.hidden, true, '조회 실패 칸은 숨김 유지'); }
+
+// 이미 전체 링크인 홈 줄도 같은 helper를 쓰고 Space에서 재귀·중복 이동하지 않는다.
+const rows = [cells.dividendRowCard(totals, { key: 'all' }).firstElementChild, ...cells.journalLink().children,
+  cells.capturesRow({ total: 2 }).firstElementChild, cells.instrumentRow({ name: '가상종목' }, {}), cells.dateRow({ date: '2026-01-02' }),
+  cells.tradeLink('최고 거래', { date: '2026-01-02', realized_pnl: 10 })];
+for (const row of rows) {
+  visits.length = 0; vibrations.length = 0; row.emit('click');
+  assert.deepEqual(visits, [row.props.href]); assert.deepEqual(vibrations, [12]);
+  visits.length = 0; vibrations.length = 0; row.emit('keydown', { key: ' ' });
+  assert.deepEqual(visits, [row.props.href]); assert.deepEqual(vibrations, [12]);
+}
+// 통계 종목 표는 첫 칸만 이동한다. 다른 화면의 표는 opt-in 없이 기존 의미·동작을 유지한다.
+const table = cells.dataTable({ columns: [{ label: '종목', pressable: true, cell: () => h('a', { href: '#/instruments/test', class: 'cell-link' }, '연습 종목') }, { label: '수치', cell: () => '—' }], rows: [{}] });
+visits.length = 0;
+const th = all(table).find((node) => node.props.scope === 'row'); th.emit('click');
+assert.deepEqual(visits, ['#/instruments/test']);
+visits.length = 0; all(table).find((node) => node.tag === 'td').emit('click'); assert.equal(visits.length, 0);
+assert.match(stats, /label: '종목',\s*pressable: true/);
+assert.doesNotMatch(dashboard, /›|icon\('chevron'/);
 const css = readFileSync(new URL('../web/styles.css', import.meta.url), 'utf8');
+assert.match(css, /\.row-chevron,\s*\.nav-chevron,\s*\.cell-link::after\s*\{\s*display: none/);
+assert.doesNotMatch(css, /\.dashboard \.cell-link::after/, '화면별 예외 대신 앱 전체의 공통 규칙');
 assert.match(css, /\.is-pressable\.is-link-pressable:active[^}]*background-color:\s*var\(--fill-strong\)/);
 assert.match(css, /\.is-link-pressable:has\(\.pressable-link:focus-visible\)[^}]*outline:\s*2px solid var\(--accent\)/);
-console.log('OK: 보유·정리 카드 전체 이동·내부 단추 전파 차단·Enter/Space·진동 설정·밀기 뒤 클릭 차단');
+// 월별 투자수익·시장 일지의 화살표 단추는 이름 있는 기본 동작으로 바꾸고, 초점은 행 전체에 보인다.
+const componentsSource = readFileSync(new URL('../web/components.js', import.meta.url), 'utf8');
+const monthlySource = readFileSync(new URL('../web/view-monthly.js', import.meta.url), 'utf8');
+const journalSource = readFileSync(new URL('../web/journal.js', import.meta.url), 'utf8');
+const datesSource = readFileSync(new URL('../web/view-dates.js', import.meta.url), 'utf8');
+sandbox.journalBody = (entry) => h('p', {}, entry.memo);
+runInNewContext(`${fn(componentsSource, 'pressAction')}\n${fn(monthlySource, 'monthRow')}\n${fn(journalSource, 'journalCard')}\n${fn(datesSource, 'sumRow')}\nthis.moreCells = { monthRow, journalCard, sumRow };`, sandbox);
+for (const row of [sandbox.moreCells.monthRow({ month: '2026-01', amount: 10, memo: '연습 메모' }, () => actions.push('수익 수정')),
+  sandbox.moreCells.journalCard({ date: '2026-01-02', memo: '연습 메모' }, { onEdit: () => actions.push('일지 수정') })]) {
+  assert.equal(row.tag, 'li'); assert.ok(!row.textContent.includes('›'));
+  const primary = all(row).find((node) => node.tag === 'button');
+  assert.ok(primary.props['aria-label']); assert.match(primary.props.class, /visually-hidden/);
+  for (const target of [row, all(row).find((node) => node.tag === 'p') || row]) {
+    actions.length = 0; target.emit('click'); assert.equal(actions.length, 1);
+  }
+  for (const key of ['Enter', ' ']) {
+    actions.length = 0; primary.emit('keydown', { key }); primary.emit('keyup', { key }); assert.equal(actions.length, 1);
+  }
+}
+const calendarIncome = sandbox.moreCells.sumRow('배당금', h('a', { href: '#/dividends' }, '연습 금액'));
+visits.length = 0; calendarIncome.children[0].emit('click'); assert.deepEqual(visits, ['#/dividends']);
+assert.match(readFileSync(new URL('../web/period-step.js', import.meta.url), 'utf8'), /'다음 달' : '다음 해', '›'/);
+assert.match(css, /\.filters-summary::after\s*\{[^}]*border-bottom:/, '펼침 기능 아이콘 유지');
+console.log('OK: 홈·월별 투자수익·일지·달력 칸 전체 누름·앱 공통 화살표 숨김·키보드·내부 조작·밀기 차단');

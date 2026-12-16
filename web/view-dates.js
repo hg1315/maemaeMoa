@@ -30,7 +30,7 @@ import {
   ymd,
 } from './dates.js';
 import { pnlNode, tradePager } from './trades.js';
-import { attachSwipe, recordButton, recordHint, swipeHint } from './components.js';
+import { attachSwipe, makeLinkPressable, recordButton, recordHint, swipeHint } from './components.js';
 import { missingNotes, tradesHash } from './view-trades.js';
 import { emptyPeriod, openMonthPicker, overviewMetrics, overviewMissing } from './calendar-overview.js';
 import { dataTable } from './table.js';
@@ -62,7 +62,8 @@ function num(n) {
 }
 
 function sumRow(label, value) {
-  return h('div', { class: 'sum-row' }, h('dt', null, label), h('dd', { class: 'num' }, value));
+  const row = h('div', { class: 'sum-row' }, h('dt', null, label), h('dd', { class: 'num' }, value));
+  return value?.matches?.('a[href], button') ? makeLinkPressable(row, value) : row;
 }
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -382,7 +383,7 @@ export async function renderDates(container, route, ctx) {
           overviewMetrics(totals),
           dividend !== null
             ? h('dl', { class: 'sum-rows overview-metrics' },
-              sumRow('배당금', h('a', { class: 'sum-link num', href: '#/dividends' }, incomeNode(dividend), h('span', { 'aria-hidden': 'true' }, ' ›'))))
+              sumRow('배당금', h('a', { class: 'sum-link num', href: '#/dividends', 'aria-label': `배당금 ${formatWon(dividend)} 목록 보기` }, incomeNode(dividend))))
             : null,
           dividend !== null ? h('p', { class: 'hint' }, '배당금은 실현손익에 더하지 않고 따로 보입니다.') : null,
           overviewMissing(totals),

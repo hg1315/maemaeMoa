@@ -16,7 +16,7 @@ import { missingNotes, tradesHash } from './view-trades.js';
 import { renderStats } from './view-stats.js';
 import { categoryCostTotals, renderHoldings } from './view-holdings.js';
 import { icon } from './icons.js';
-import { attachSegmentSwipe, makePressable, recordButton, recordHint } from './components.js';
+import { attachSegmentSwipe, makeLinkPressable, makePressable, recordButton, recordHint } from './components.js';
 import { updateBand } from './app-update.js';
 import { moveBand } from './server-move.js';
 import { dividendsHash } from './view-dividends.js';
@@ -256,7 +256,7 @@ function dividendRowCard(t, period) {
   return h(
     'section',
     { class: 'card list-card' },
-    h(
+    makeLinkPressable(h(
       'a',
       { class: 'row-link has-avatar', href: dividendsLink(period) },
       h('span', { class: 'row-avatar div-avatar', 'aria-hidden': 'true' }, '배당'),
@@ -267,8 +267,7 @@ function dividendRowCard(t, period) {
         h('span', { class: 'row-sub' }, ...(Array.isArray(sub) ? sub : [sub])),
       ),
       h('span', { class: 'row-end' }, h('span', { class: 'row-end-main num' }, incomeNode((dividend || 0) + (interest || 0)))),
-      h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
-    ),
+    )),
   );
 }
 
@@ -289,9 +288,8 @@ function journalTile() {
         value.replaceChildren(
           h(
             'button',
-            { type: 'button', class: 'sum-link sum-link-btn', onclick: () => openJournalDialog({ onSaved: () => { location.hash = '#/journal'; } }) },
+            { type: 'button', class: 'sum-link sum-link-btn', 'aria-label': '시장 일지 기록하기', onclick: () => openJournalDialog({ onSaved: () => { location.hash = '#/journal'; } }) },
             '기록하기',
-            h('span', { 'aria-hidden': 'true' }, ' ›'),
           ),
         );
       } else {
@@ -300,17 +298,17 @@ function journalTile() {
         value.replaceChildren(
           h(
             'a',
-            { class: 'sum-link sum-journal-link', href: '#/journal' },
+            { class: 'sum-link sum-journal-link', href: '#/journal', 'aria-label': `시장 일지 ${date}${glance ? ` ${glance.text}` : ''}` },
             h(
               'span',
               { class: 'sum-journal-text' },
               h('span', { class: 'sum-journal-date' }, date),
               glance ? h('span', { class: `num ${glance.cls}` }, glance.text) : null,
             ),
-            h('span', { 'aria-hidden': 'true' }, ' ›'),
           ),
         );
       }
+      makeLinkPressable(tile, value.firstElementChild);
       tile.hidden = false;
     })
     .catch(() => {});
@@ -365,7 +363,7 @@ function holdingCostCard(scope, holdingsHref) {
 
 /**
  * 요약 카드의 월별 투자수익 칸(0.23.2, 앱 제보 46): 시장 일지 칸 바로 옆, 같은 모양. 가장 최근 달과 그 금액(formatPnl 색).
- * 기록이 없으면 `기록하기 ›`. 어느 쪽이든 누르면 월별 투자수익 목록(#/monthly). 옛 서버거나 읽지 못하면 칸을 숨긴 채 둔다.
+ * 기록이 없으면 `기록하기`. 어느 쪽이든 칸을 누르면 월별 투자수익 목록(#/monthly). 옛 서버거나 읽지 못하면 칸을 숨긴 채 둔다.
  */
 function monthlyTile() {
   const title = h('dt', null, '월별 투자수익');
@@ -377,7 +375,7 @@ function monthlyTile() {
       const items = res && Array.isArray(res.items) ? res.items.filter((item) => item && typeof item.month === 'string' && isNum(item.amount)) : [];
       const total = res && isNum(res.total) ? res.total : items.length;
       if (!items.length) {
-        value.replaceChildren(h('a', { class: 'sum-link', href: '#/monthly' }, '기록하기', h('span', { 'aria-hidden': 'true' }, ' ›')));
+        value.replaceChildren(h('a', { class: 'sum-link', href: '#/monthly', 'aria-label': '월별 투자수익 기록하기' }, '기록하기'));
       } else {
         const latest = items[0];
         const pnl = formatPnl(latest.amount);
@@ -385,17 +383,17 @@ function monthlyTile() {
         value.replaceChildren(
           h(
             'a',
-            { class: 'sum-link sum-journal-link', href: '#/monthly' },
+            { class: 'sum-link sum-journal-link', href: '#/monthly', 'aria-label': `월별 투자수익 ${formatMonth(latest.month)} ${pnl.text}` },
             h(
               'span',
               { class: 'sum-journal-text' },
               h('span', { class: 'sum-journal-date' }, formatMonth(latest.month)),
               h('span', { class: `num ${pnl.cls}` }, pnl.text),
             ),
-            h('span', { 'aria-hidden': 'true' }, ' ›'),
           ),
         );
       }
+      makeLinkPressable(tile, value.firstElementChild);
       tile.hidden = false;
     })
     .catch(() => {});
@@ -408,7 +406,7 @@ function journalLink() {
   return h(
     'section',
     { class: 'card list-card journal-link' },
-    h(
+    makeLinkPressable(h(
       'a',
       { class: 'row-link has-avatar', href: '#/journal' },
       h('span', { class: 'row-avatar div-avatar', 'aria-hidden': 'true' }, '일지'),
@@ -418,16 +416,14 @@ function journalLink() {
         h('span', { class: 'row-title' }, '시장 일지'),
         h('span', { class: 'row-sub' }, '코스피·코스닥 지수와 오늘·누적 수익(평가 기준, 직접 입력)'),
       ),
-      h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
-    ),
-    h('a', { class: 'row-link has-avatar', href: '#/notes' },
+    )),
+    makeLinkPressable(h('a', { class: 'row-link has-avatar', href: '#/notes' },
       h('span', { class: 'row-avatar notes-avatar', 'aria-hidden': 'true' }, icon('notebook', { size: 22 })),
       h('span', { class: 'row-main' },
         h('span', { class: 'row-title' }, '매매 노트'),
         h('span', { class: 'row-sub' }, '나의 매매 원칙과 전략을 색으로 정리해요'),
       ),
-      h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
-    ),
+    )),
   );
 }
 
@@ -614,10 +610,17 @@ function summaryCard(t, listHash, period, scope) {
   else if (sellCount === 0) pnlHint = '이 기간에는 매도 거래가 없습니다.';
   else pnlHint = '매도 거래에 실현손익이 적혀 있지 않습니다.';
 
-  const tile = (label, value) => h('div', { class: 'sum-row' }, h('dt', null, label), h('dd', null, value));
+  const tile = (label, value, control = null) => {
+    const row = h('div', { class: 'sum-row' }, h('dt', null, label), h('dd', null, value));
+    return control ? makeLinkPressable(row, control) : row;
+  };
   const tradeText = formatCount(num(t.trades));
   // 거래 수를 누르면 같은 기간의 거래 내역으로 간다.
-  const tradeValue = num(t.trades) > 0 ? h('a', { class: 'sum-link', href: listHash }, tradeText, h('span', { 'aria-hidden': 'true' }, ' ›')) : tradeText;
+  const tradeValue = num(t.trades) > 0 ? h('a', { class: 'sum-link', href: listHash, 'aria-label': `거래 ${tradeText} 내역 보기` }, tradeText) : tradeText;
+  const incomeTile = (label, amount, kind) => {
+    const link = h('a', { class: 'sum-link num', href: dividendsLink(period, kind), 'aria-label': `${label} ${formatWon(amount)} 목록 보기` }, incomeNode(amount));
+    return tile(label, link, link);
+  };
 
   return h(
     'section',
@@ -630,20 +633,20 @@ function summaryCard(t, listHash, period, scope) {
       { class: 'sum-rows' },
       tile('매수 금액', h('span', { class: 'num' }, formatWon(num(t.buy_amount)))),
       tile('매도 금액', h('span', { class: 'num' }, formatWon(num(t.sell_amount)))),
-      tile(`거래 (매수 ${isNum(buyCount) ? groupDigits(buyCount) : NONE} · 매도 ${isNum(sellCount) ? groupDigits(sellCount) : NONE})`, tradeValue),
+      tile(`거래 (매수 ${isNum(buyCount) ? groupDigits(buyCount) : NONE} · 매도 ${isNum(sellCount) ? groupDigits(sellCount) : NONE})`, tradeValue, num(t.trades) > 0 ? tradeValue : null),
       tile('종목', formatCount(num(t.instruments), '개')),
       // 배당금(F24): 실현손익과 따로. 받은 돈이므로 손익과 같은 색(0.23.4 제보 49). 옛 서버(값 없음)면 칸이 없다.
       isNum(t.dividend_amount)
-        ? tile(
+        ? incomeTile(
             isNum(num(t.dividends)) ? `배당금 (${groupDigits(t.dividends)}건)` : '배당금',
-            h('a', { class: 'sum-link num', href: dividendsLink(period, 'dividend') }, incomeNode(t.dividend_amount), h('span', { 'aria-hidden': 'true' }, ' ›')),
+            t.dividend_amount, 'dividend',
           )
         : null,
       // 이자(F34): 값이 있을 때만 배당금 옆에. 누르면 같은 기간의 이자만.
       isNum(t.interest_amount)
-        ? tile(
+        ? incomeTile(
             isNum(num(t.interest)) ? `이자 (${groupDigits(t.interest)}건)` : '이자',
-            h('a', { class: 'sum-link num', href: dividendsLink(period, 'interest') }, incomeNode(t.interest_amount), h('span', { 'aria-hidden': 'true' }, ' ›')),
+            t.interest_amount, 'interest',
           )
         : null,
       journalTile(),
@@ -661,7 +664,7 @@ function summaryCard(t, listHash, period, scope) {
 /** 종목 한 줄. 종목 없는 거래도 눌러서 그 거래 내역으로 간다. */
 function instrumentRow(row, listQuery) {
   const name = typeof row.name === 'string' && row.name ? row.name : null;
-  return h(
+  return makeLinkPressable(h(
     'a',
     { class: 'row-link has-avatar', href: name ? instrumentHash(name) : tradesHash({ ...listQuery, no_instrument: true }) },
     h('span', { class: `row-avatar${name ? ' instrument-avatar' : ''}`, 'aria-hidden': 'true' }, name ? [...name][0] : '?'),
@@ -677,11 +680,11 @@ function instrumentRow(row, listQuery) {
       h('span', { class: 'row-end-main' }, pnlNode(num(row.realized_pnl), '', row.return_rate)),
       h('span', { class: 'row-end-sub' }, `매도 ${formatWon(num(row.sell_amount))}`),
     ),
-  );
+  ));
 }
 
 function dateRow(d) {
-  return h(
+  return makeLinkPressable(h(
     'a',
     { class: 'row-link', href: `#/calendar?date=${d.date}` },
     h(
@@ -691,7 +694,7 @@ function dateRow(d) {
       h('span', { class: 'row-sub' }, `거래 ${formatCount(num(d.trades))} · 매수 ${formatWon(num(d.buy_amount))} · 매도 ${formatWon(num(d.sell_amount))}`),
     ),
     h('span', { class: 'row-end' }, h('span', { class: 'row-end-main' }, pnlNode(num(d.realized_pnl)))),
-  );
+  ));
 }
 
 function capturesRow(assets) {
@@ -703,7 +706,7 @@ function capturesRow(assets) {
   return h(
     'section',
     { class: 'card list-card' },
-    h(
+    makeLinkPressable(h(
       'a',
       { class: 'row-link has-avatar', href: '#/captures' },
       h('span', { class: 'row-avatar', 'aria-hidden': 'true' }, icon('captures', { size: 22 })),
@@ -713,8 +716,7 @@ function capturesRow(assets) {
         h('span', { class: 'row-title' }, `캡처 ${groupDigits(assets.total)}장`),
         h('span', { class: 'row-sub' }, parts.length ? parts.join(' · ') : '모두 정리했습니다.'),
       ),
-      h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
-    ),
+    )),
   );
 }
 

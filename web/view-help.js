@@ -111,7 +111,7 @@ export function renderHelpPage(container, { loggedIn = false, onBack } = {}) {
         ? h(
             'p',
             { class: 'help-links' },
-            links.map(([href, label]) => h('a', { class: 'btn btn-small', href }, label, h('span', { 'aria-hidden': 'true' }, ' ›'))),
+            links.map(([href, label]) => h('a', { class: 'btn btn-small', href }, label, h('span', { class: 'nav-chevron', 'aria-hidden': 'true' }, ' ›'))),
           )
         : null,
     ),

@@ -7,7 +7,7 @@ import { h, uid } from './dom.js';
 import { api, uploadFile } from './api.js';
 import { bumpData } from './state.js';
 import { icon } from './icons.js';
-import { confirmDialog, focusSheetStart, makePressable, openModal, pressChevron, toast, vibrate } from './components.js';
+import { confirmDialog, focusSheetStart, makeLinkPressable, openModal, pressAction, toast, vibrate } from './components.js';
 import { formatPnl, groupDigits, isNum, thumbUrl } from './format.js';
 import { formatMonth, parseMonth, todayYmd } from './dates.js';
 import { parseSignedWon } from './journal.js';
@@ -492,6 +492,7 @@ function monthRow(item, onEdit) {
   const p = parseMonth(item.month);
   const pnl = formatPnl(item.amount);
   const open = () => onEdit(item);
+  const action = pressAction(open, `${p ? formatMonth(item.month) : item.month} 투자수익 고치기`);
   const row = h(
     'li',
     { class: 'mp-row', 'data-month': item.month },
@@ -500,12 +501,12 @@ function monthRow(item, onEdit) {
       { class: 'mp-row-main' },
       h('span', { class: 'mp-month' }, p ? `${p.m}월` : item.month),
       h('span', { class: `mp-amount num ${pnl.cls}` }, pnl.text),
-      pressChevron(open, `${p ? formatMonth(item.month) : item.month} 투자수익 고치기`),
+      action,
     ),
     typeof item.memo === 'string' && item.memo ? h('p', { class: 'mj-memo' }, item.memo) : null,
   );
   // 월 행 전체를 누르면 고치기 시트(앱 제보 59).
-  return makePressable(row, open);
+  return makeLinkPressable(row, action);
 }
 
 export async function renderMonthly(container, route, ctx) {

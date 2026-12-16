@@ -809,8 +809,11 @@ textarea.input {
   font-size: var(--fs-sm);
 }
 
-.row-chevron {
-  color: var(--muted);
+/* 행·칸 이동의 장식 화살표는 앱 전체에서 숨긴다. 뒤로·기간 이동·펼침 아이콘은 대상이 아니다. */
+.row-chevron,
+.nav-chevron,
+.cell-link::after {
+  display: none;
 }
 
 .badge-row,
@@ -2648,16 +2651,6 @@ details[open] > .filters-summary::after {
   color: var(--text);
   font-weight: 700;
   text-decoration: none;
-}
-
-.cell-link::after {
-  content: "";
-  width: 7px;
-  height: 7px;
-  margin-left: var(--s2);
-  border-top: 2px solid var(--muted);
-  border-right: 2px solid var(--muted);
-  transform: rotate(45deg);
 }
 
 .cell-plain {
@@ -7043,12 +7036,9 @@ a.chip-remove {
   text-overflow: ellipsis;
   min-width: 0;
 }
-.mp-row-main .press-chevron {
-  margin-left: 4px;
-}
-
 /* 누르면 고치기가 열리는 일지 카드·월 행(앱 제보 59) */
 .is-pressable {
+  position: relative;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
@@ -7057,9 +7047,10 @@ a.chip-remove {
 .is-pressable:active:not(:has(a:active)) {
   background-color: var(--fill);
 }
-.is-pressable.is-link-pressable:active:not(:has(button:active)) {
+.is-pressable.is-link-pressable:active:not(:has(button:not(.pressable-link):active)) {
   background-color: var(--fill-strong);
 }
+.is-link-pressable:focus-visible,
 .is-link-pressable:has(.pressable-link:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -7076,27 +7067,6 @@ a.chip-remove {
   margin: 0 -8px;
   padding: 0 8px 8px;
   border-radius: 12px;
-}
-.press-chevron {
-  flex: none;
-  display: grid;
-  place-items: center;
-  min-width: 44px;
-  min-height: 44px;
-  margin: -6px -8px -6px 0;
-  padding: 0;
-  border: 0;
-  border-radius: 12px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 1.4em;
-  line-height: 1;
-  cursor: pointer;
-}
-.press-chevron:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
 }
 /* 시장 일지 월별 보기(앱 제보 43) */
 .mj-month-head {

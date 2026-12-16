@@ -2,6 +2,7 @@
 // 비율이 null이면 '—'와 그 까닭을 쓴다(승률 0%와 "계산할 거래 없음"을 구분한다).
 
 import { h } from './dom.js';
+import { makeLinkPressable } from './components.js';
 import { getTradeStats } from './state.js';
 import { NONE, formatCount, formatPercent, formatPnl, formatRatio, groupDigits, isNum, signClass } from './format.js';
 import { formatDateWeekday, isValidYmd } from './dates.js';
@@ -61,13 +62,13 @@ function streakText(streak) {
 
 function tradeLink(label, ref) {
   if (!ref || !isValidYmd(ref.date)) return null;
-  return h(
+  return makeLinkPressable(h(
     'a',
     { class: 'row-link best-row', href: `#/calendar?date=${ref.date}` },
     h('span', { class: 'row-title' }, label),
     h('span', { class: 'row-sub' }, `${formatDateWeekday(ref.date)} · ${ref.instrument || '종목 없음'}`),
     h('span', { class: 'best-value' }, pnlNode(num(ref.realized_pnl))),
-  );
+  ));
 }
 
 export async function renderStats({ body, rangeText, range, scope, ctx, scopeHash, allPeriodHash, period, emptyAll }) {
@@ -237,6 +238,7 @@ export async function renderStats({ body, rangeText, range, scope, ctx, scopeHas
             columns: [
               {
                 label: '종목',
+                pressable: true,
                 cell: (row) =>
                   row.name
                     ? h('a', { class: 'cell-link', href: instrumentHash(row.name) }, row.name)
