@@ -2320,6 +2320,42 @@ html[data-android-shell='1'] .side-brand {
   overflow-wrap: anywhere;
 }
 
+/* 홈 날짜별(앱 제보 83·84): 날짜·손익 아래에 거래 수와 매수·매도 금액을 나눠 놓는다. */
+.row-link.dash-date-row {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 6px;
+}
+.dash-date-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.dash-date-pnl {
+  max-width: 100%;
+  margin-left: auto;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.dash-date-amounts {
+  display: grid;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.dash-date-amount {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+}
+.dash-date-money {
+  min-width: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 .summary {
   display: grid;
   gap: var(--s1);

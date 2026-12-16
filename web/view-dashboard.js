@@ -5,7 +5,7 @@
 import { h, uid } from './dom.js';
 import { api } from './api.js';
 import { getCalendarOverview, getDashboard, getInstrumentMap } from './state.js';
-import { NONE, formatCount, formatPnl, formatWon, groupDigits, isNum } from './format.js';
+import { NONE, formatCount, formatPercent, formatPnl, formatWon, groupDigits, isNum } from './format.js';
 import { addMonths, formatDateWeekday, formatMonth, isValidYmd, parseMonth, todayYmd } from './dates.js';
 import { currentMonth, currentYear, monthRange, pastMonth, pastYear, periodStepper, yearRange } from './period-step.js';
 import { openTradeDialog, pnlNode, tradeRow } from './trades.js';
@@ -684,16 +684,23 @@ function instrumentRow(row, listQuery) {
 }
 
 function dateRow(d) {
+  const hasSell = num(d.sell_count) > 0;
+  const realized = hasSell ? pnlNode(num(d.realized_pnl)) : null;
+  if (realized && isNum(d.realized_pnl) && isNum(d.return_rate)) realized.append(` (${formatPercent(d.return_rate, 2)})`);
+  const amountRow = (label, value) => h('span', { class: 'dash-date-amount' },
+    h('span', null, label), h('span', { class: 'dash-date-money num' }, formatWon(num(value))));
   return makeLinkPressable(h(
     'a',
-    { class: 'row-link', href: `#/calendar?date=${d.date}` },
-    h(
-      'span',
-      { class: 'row-main' },
+    { class: 'row-link dash-date-row', href: `#/calendar?date=${d.date}` },
+    h('span', { class: 'dash-date-heading' },
       h('span', { class: 'row-title' }, formatDateWeekday(d.date)),
-      h('span', { class: 'row-sub' }, `거래 ${formatCount(num(d.trades))} · 매수 ${formatWon(num(d.buy_amount))} · 매도 ${formatWon(num(d.sell_amount))}`),
+      realized ? h('span', { class: 'row-end-main dash-date-pnl' }, realized) : null,
     ),
-    h('span', { class: 'row-end' }, h('span', { class: 'row-end-main' }, pnlNode(num(d.realized_pnl)))),
+    h('span', { class: 'row-sub dash-date-count' }, `거래 ${formatCount(num(d.trades))}`),
+    h('span', { class: 'dash-date-amounts' },
+      num(d.buy_count) > 0 ? amountRow('매수', d.buy_amount) : null,
+      hasSell ? amountRow('매도', d.sell_amount) : null,
+    ),
   ));
 }
 

@@ -35,6 +35,7 @@ class Element {
   getAttribute(key) { return this.props[key] ?? null; }
   getBoundingClientRect() { return { width: 320 }; }
   contains(target) { for (let n = target; n; n = n.parentElement) if (n === this) return true; return false; }
+  append(...children) { this.children.push(...children); for (const child of children) if (child instanceof Element) child.parentElement = this; }
   replaceChildren(...children) { this.children = children; for (const child of children) child.parentElement = this; }
   matches(selector) { return selector.split(',').some((part) => {
     part = part.trim();
@@ -158,6 +159,34 @@ const sandbox = { h, api, makeLinkPressable, ...format, ...dates, location: {}, 
 const names = ['num', 'dividendsLink', 'dividendRowCard', 'journalTile', 'monthlyTile', 'journalLink', 'totalReturn', 'totalReturnTile', 'summaryCard', 'instrumentRow', 'dateRow', 'capturesRow'];
 runInNewContext(`${names.map((name) => fn(dashboard, name)).join('\n')}\n${fn(stats, 'tradeLink')}\n${fn(tableSource, 'dataTable')}\nthis.cells = { ${[...names, 'tradeLink', 'dataTable'].join(', ')} };`, sandbox);
 const cells = sandbox.cells;
+// 계약 0.28.3: 서버 건수로 줄을 생략하고 서버 수익률을 공통 퍼센트 표시로만 붙인다.
+const daily = (patch = {}) => ({ date: '2026-01-02', trades: 2, buy_count: 1, sell_count: 1,
+  buy_amount: 120, sell_amount: 279000, realized_pnl: 10060, return_rate: 0.0374, ...patch });
+const classHas = (node, cls) => node.props.class?.split(' ').includes(cls);
+for (const [patch, expectedAmounts, expectedPnl] of [
+  [{}, ['매수120원', '매도279,000원'], '+10,060원 (3.74%)'],
+  [{ sell_count: 0, sell_amount: null, realized_pnl: null, return_rate: null }, ['매수120원'], ''],
+  [{ buy_count: 0 }, ['매도279,000원'], '+10,060원 (3.74%)'],
+  [{ buy_count: 0, sell_count: 0 }, [], ''],
+  [{ buy_amount: null, sell_amount: null, realized_pnl: null, return_rate: null }, ['매수—', '매도—'], '—'],
+  [{ return_rate: null }, ['매수120원', '매도279,000원'], '+10,060원'],
+  [{ realized_pnl: -10, return_rate: -0.1 }, ['매수120원', '매도279,000원'], '-10원 (-10.00%)'],
+  [{ realized_pnl: 0, return_rate: 0, sell_amount: 0 }, ['매수120원', '매도0원'], '0원 (0.00%)'],
+  [{ sell_amount: 100, realized_pnl: 10, return_rate: 0.4321 }, ['매수120원', '매도100원'], '+10원 (43.21%)'],
+]) {
+  const row = cells.dateRow(daily(patch));
+  assert.deepEqual(all(row).filter((node) => classHas(node, 'dash-date-amount')).map((node) => node.textContent), expectedAmounts);
+  const pnl = all(row).find((node) => classHas(node, 'dash-date-pnl'));
+  assert.equal(pnl?.textContent || '', expectedPnl);
+  assert.equal(row.children[1].textContent, '거래 2건');
+  assert.equal(row.children[2].props.class, 'dash-date-amounts', '거래 수 아래에 매수·매도 각각 독립 줄');
+  assert.ok(!row.textContent.includes('›'));
+  assert.equal(row.props.href, '#/calendar?date=2026-01-02');
+  for (const key of ['Enter', ' ']) {
+    visits.length = 0; row.emit('keydown', { key }); assert.deepEqual(visits, ['#/calendar?date=2026-01-02']);
+  }
+}
+assert.match(fn(dashboard, 'dateRow'), /formatPercent\(d\.return_rate, 2\)/);
 const totals = { trades: 7, instruments: 1, buy_count: 4, sell_count: 3, realized_pnl: 10, dividend_amount: 20, dividends: 2, interest_amount: 3, interest: 1 };
 const tick = () => new Promise(setImmediate);
 const summary = cells.summaryCard(totals, '#/trades?from=2026-01-01&status=confirmed', { key: 'm', month: '2026-01' }, 'confirmed');
@@ -238,4 +267,7 @@ const calendarIncome = sandbox.moreCells.sumRow('배당금', h('a', { href: '#/d
 visits.length = 0; calendarIncome.children[0].emit('click'); assert.deepEqual(visits, ['#/dividends']);
 assert.match(readFileSync(new URL('../web/period-step.js', import.meta.url), 'utf8'), /'다음 달' : '다음 해', '›'/);
 assert.match(css, /\.filters-summary::after\s*\{[^}]*border-bottom:/, '펼침 기능 아이콘 유지');
+assert.match(css, /\.dash-date-money\s*\{[^}]*text-align: right;[^}]*font-variant-numeric: tabular-nums/);
+assert.match(css, /\.dash-date-amount\s*\{[^}]*grid-template-columns: auto minmax\(0, 1fr\)/);
 console.log('OK: 홈·월별 투자수익·일지·달력 칸 전체 누름·앱 공통 화살표 숨김·키보드·내부 조작·밀기 차단');
+console.log('OK: 날짜별 매수·매도 분리·0건 생략·매도 없음 손익 숨김·서버 수익률 표시·금액 정렬');
