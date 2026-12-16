@@ -693,3 +693,4 @@
 - 2026-12-16 0.28.1(bbfa742): 앱 제보 80 보유 카드 전체 누름 — 보유·정리 카드 전체 이동, 내부 단추 전파 차단, Enter/Space, 밀기 뒤 클릭 차단. 검토 지적 없음, 전체 시험 902 OK(43 건너뜀), check_holdings_navigation·check_home_navigation·check_notes.mjs 통과, NAS 반영 전 DB 스냅샷, 200·moa-shell-v80. 실기기 미확인.
 - 2026-12-17 0.28.2(21cb523): 전체 시험 902개 통과(43 건너뜀), check_holdings_navigation·check_home_navigation·check_notes 통과, Codex 검토 지적 없음, NAS 반영 후 /api/auth/status 200·sw moa-shell-v81 확인. 실제 폰 터치는 미확인.
 - 2026-12-17 0.28.3(b1f6d91): 전체 시험 904개 통과(43 건너뜀), check_holdings_navigation·check_home_navigation·check_notes·JS 문법 통과, Codex 검토(서버·화면) 지적 없음, NAS 반영 후 /api/auth/status 200·sw moa-shell-v82 확인. 실제 폰 화면은 미확인.
+- 2026-12-17 0.28.4(9bc2b39): 전체 시험 904개 통과(43 건너뜀), check_journal_numbers(선택 칩 대비 4.5 이상)·check_home_navigation·check_notes·check_holdings_navigation·JS 문법 통과. Codex 사용 한도로 구현 마무리·검토는 총괄이 diff를 직접 확인. NAS 반영 후 /api/auth/status 200·sw moa-shell-v83 확인. 실제 폰 화면은 미확인.
