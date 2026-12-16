@@ -262,7 +262,7 @@ async function renderList(container, route, ctx) {
       h(
         'a',
         { class: 'row-link has-avatar', href: instrumentHash(item.name) },
-        h('span', { class: 'row-avatar', 'aria-hidden': 'true' }, [...item.name][0]),
+        h('span', { class: 'row-avatar instrument-avatar', 'aria-hidden': 'true' }, [...item.name][0]),
         h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, item.name), h('span', { class: 'row-sub' }, meta.join(' · '))),
         h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('chevron', { size: 20 })),
       ),

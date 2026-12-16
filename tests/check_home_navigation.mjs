@@ -88,5 +88,5 @@ tabs[2].events.click({ button: 0, ctrlKey: true });
 assert.equal(routes.length, before);
 assert.equal((read('view-dashboard.js').match(/href:\s*'#\/notes'/g) || []).length, 1);
 assert.match(read('view-help.js'), /하단 노트 탭/);
-assert.match(read('sw.js'), /moa-shell-v77/);
+assert.match(read('sw.js'), /moa-shell-v78/);
 console.log('OK: 하단 4탭 순서·노트 활성 탭·방문 기억·뒤로가기·안전영역·생성 동작');

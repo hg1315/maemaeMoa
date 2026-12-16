@@ -156,7 +156,7 @@ const app = read('app.js'), dashboard = read('view-dashboard.js');
 assert.match(app, /notes:\s*renderNotes/); assert.match(app, /TAB_NAMES\s*=\s*\['home', 'calendar', 'notes', 'instruments'\]/);
 assert.equal((app.match(/'매매 노트 작성'/g) || []).length, 1);
 assert.equal((dashboard.match(/href:\s*'#\/notes'/g) || []).length, 1);
-assert.match(read('view-help.js'), /#\/notes/); assert.match(read('sw.js'), /moa-shell-v77/); assert.match(read('sw.js'), /\/static\/view-notes.js/);
+assert.match(read('view-help.js'), /#\/notes/); assert.match(read('sw.js'), /moa-shell-v78/); assert.match(read('sw.js'), /\/static\/view-notes.js/);
 const css = read('styles.css'); assert.match(css, /max-width:\s*399px/); assert.match(css, /grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
 for (const key of ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink']) assert.ok(css.includes(`--note-${key}:`));
 assert.ok(css.includes(":root[data-theme='dark']"));

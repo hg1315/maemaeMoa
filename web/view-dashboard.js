@@ -664,7 +664,7 @@ function instrumentRow(row, listQuery) {
   return h(
     'a',
     { class: 'row-link has-avatar', href: name ? instrumentHash(name) : tradesHash({ ...listQuery, no_instrument: true }) },
-    h('span', { class: 'row-avatar', 'aria-hidden': 'true' }, name ? [...name][0] : '?'),
+    h('span', { class: `row-avatar${name ? ' instrument-avatar' : ''}`, 'aria-hidden': 'true' }, name ? [...name][0] : '?'),
     h(
       'span',
       { class: 'row-main' },

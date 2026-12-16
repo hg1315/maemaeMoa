@@ -44,6 +44,9 @@
   --text: #16181d;
   --text-2: #4b515b;
   --muted: #5f6670;
+  /* 종목 이름 첫 글자 동그라미 */
+  --instrument-avatar-bg: #fff1b8;
+  --instrument-avatar-ink: #5c4300;
 
   /* 강조(한 화면에 하나). 로고 파랑(#2b5cf6) 계열을 글자 대비 4.5:1 이상으로 조금 짙게 */
   --accent: #2453e6;
@@ -128,6 +131,8 @@
     --text: #eceef1;
     --text-2: #c0c6ce;
     --muted: #99a0aa;
+    --instrument-avatar-bg: #473b18;
+    --instrument-avatar-ink: #ffe7a0;
     --accent: #86a6ff;
     --accent-soft: #1c2a4f;
     --toast-action: #2453e6;
@@ -163,6 +168,8 @@
   --text: #eceef1;
   --text-2: #c0c6ce;
   --muted: #99a0aa;
+  --instrument-avatar-bg: #473b18;
+  --instrument-avatar-ink: #ffe7a0;
   --accent: #86a6ff;
   --accent-soft: #1c2a4f;
   --toast-action: #2453e6;
@@ -760,6 +767,11 @@ textarea.input {
   color: var(--text-2);
   font-size: var(--fs-md);
   font-weight: 700;
+}
+
+.instrument-avatar {
+  background: var(--instrument-avatar-bg);
+  color: var(--instrument-avatar-ink);
 }
 
 .row-main {

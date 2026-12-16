@@ -313,6 +313,34 @@ assert.equal(dayTone('2030-01-05'), 'sat', '표 밖의 해도 토요일 색');
 assert.equal(dayTone('2030-01-01'), null, '표 밖의 해 신정은 평일 색');
 assert.equal(dayTone('2026-13-01'), null);
 assert.equal(dayToneClass('2026-12-25'), 'is-holiday');
+
+// 0.27.2: 모든 종목 첫 글자 표시는 공통 노랑 토큰을 사용하고 두 테마의 글자 대비는 4.5:1 이상이다.
+{
+  const css = readFileSync(new URL('../web/styles.css', import.meta.url), 'utf8');
+  const rule = css.match(/\.instrument-avatar\s*\{([^}]+)\}/)[1];
+  assert.match(rule, /background:\s*var\(--instrument-avatar-bg\)/);
+  assert.match(rule, /color:\s*var\(--instrument-avatar-ink\)/);
+  const blocks = [
+    css.match(/:root\s*\{([^}]+)\}/)[1],
+    css.match(/:root:not\(\[data-theme="light"\]\)\s*\{([^}]+)\}/)[1],
+    css.match(/:root\[data-theme="dark"\]\s*\{([^}]+)\}/)[1],
+  ];
+  const luminance = (rgb) => rgb.map((v) => {
+    const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  for (const block of blocks) {
+    const rgb = (name) => block.match(new RegExp(`--instrument-avatar-${name}:\\s*#([0-9a-f]{6})`, 'i'))[1]
+      .match(/../g).map((hex) => parseInt(hex, 16));
+    const bg = rgb('bg'), ink = rgb('ink');
+    assert.ok(bg[0] >= bg[1] && bg[1] > bg[2], '배경은 노랑 계열');
+    const a = luminance(bg), b = luminance(ink);
+    assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5, '종목 글자 대비');
+  }
+  for (const name of ['view-instruments', 'view-dashboard']) {
+    const source = readFileSync(new URL(`../web/${name}.js`, import.meta.url), 'utf8');
+    assert.ok(source.includes('instrument-avatar'), `${name}: 같은 공통 클래스`);
+  }
+}
 assert.equal(dayToneClass('2026-12-09'), null);
 // 상태 표시 공통(앱 제보 63·64): statusBadge는 중립 회색 배지 한 모양, 덧붙인 클래스·속성은 살린다.
 {
