@@ -16,7 +16,7 @@ import { missingNotes, tradesHash } from './view-trades.js';
 import { renderStats } from './view-stats.js';
 import { categoryCostTotals, renderHoldings } from './view-holdings.js';
 import { icon } from './icons.js';
-import { makePressable, recordButton, recordHint } from './components.js';
+import { attachSegmentSwipe, makePressable, recordButton, recordHint } from './components.js';
 import { updateBand } from './app-update.js';
 import { moveBand } from './server-move.js';
 import { dividendsHash } from './view-dividends.js';
@@ -39,7 +39,7 @@ const DASH_VIEWS = [
   ['stats', '통계'],
   ['holdings', '보유'],
 ];
-const VIEW_KEYS = DASH_VIEWS.map(([key]) => key);
+export const HOME_VIEW_KEYS = DASH_VIEWS.map(([key]) => key);
 
 /** period: 'all'|'month' 또는 {key: 'm', month}·{key: 'y', year}. */
 export function dashboardHash(period, scope, view = 'summary') {
@@ -749,7 +749,7 @@ function skeleton() {
 
 export async function renderDashboard(container, route, ctx) {
   const params = route.params;
-  const view = VIEW_KEYS.includes(params.get('view')) ? params.get('view') : 'summary';
+  const view = HOME_VIEW_KEYS.includes(params.get('view')) ? params.get('view') : 'summary';
   const today = todayYmd();
   const period = readHomePeriod(params, today);
   const scope = params.get('scope') === 'confirmed' ? 'confirmed' : 'all';
@@ -757,10 +757,20 @@ export async function renderDashboard(container, route, ctx) {
   // 틀린 값·미래·옛 주소는 고친 주소로 바꿔 둔다(뒤로 가기에 남기지 않는다).
   if (period.fixed && ctx.replaceRoute) ctx.replaceRoute(dashboardHash(period, scope, view));
 
+  const selectView = (next) => {
+    if (!HOME_VIEW_KEYS.includes(next) || next === view) return;
+    return ctx.go(dashboardHash(period, scope, next));
+  };
   const viewNav = h(
     'nav',
     { class: 'segmented segmented-fill seg-3 dash-views', 'aria-label': '홈 보기' },
-    DASH_VIEWS.map(([key, label]) => h('a', { class: 'seg-btn', href: dashboardHash(period, scope, key), 'aria-current': key === view ? 'page' : null }, label)),
+    DASH_VIEWS.map(([key, label]) => h('a', {
+      class: 'seg-btn', href: dashboardHash(period, scope, key), 'aria-current': key === view ? 'page' : null,
+      onclick: (event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault(); selectView(key);
+      },
+    }, label)),
   );
   const chips = h(
     'nav',
@@ -782,6 +792,7 @@ export async function renderDashboard(container, route, ctx) {
   const periodNav = h('div', { class: 'period-nav', hidden: view === 'holdings' }, chips, stepper);
   const rangeText = h('p', { class: 'hint range-text' });
   const body = h('div', { class: 'dash-body' }, skeleton());
+  attachSegmentSwipe(body, { keys: HOME_VIEW_KEYS, getValue: () => view, onChange: selectView });
   // 거래 내역으로 갈 때는 지금 보고 있는 기간과 집계 범위를 그대로 넘긴다.
   const listQuery = {
     from: range.from || undefined,

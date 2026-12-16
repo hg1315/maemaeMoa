@@ -1382,7 +1382,7 @@ export function swipeDrag(dx, { canPrev = true, canNext = true } = {}) {
  * resolve(): 지금 움직일 판 { target, canPrev, canNext, go(dir) } 또는 null(밀기 없음).
  * 손가락을 따라 target이 움직이고, 놓으면 넘기며 미끄러지거나 제자리로 돌아온다. 움직임 줄이기면 바로 넘긴다.
  */
-export function attachSwipe(el, { resolve }) {
+export function attachSwipe(el, { resolve, canStart = () => true, outcome = swipeOutcome, axisRatio = SWIPE_RATIO, animateDrag = true }) {
   let s = null;
   let swipedAt = 0;
   let busy = false;
@@ -1413,7 +1413,7 @@ export function attachSwipe(el, { resolve }) {
       busy = false;
       return;
     }
-    if (reducedMotion()) {
+    if (!animateDrag || reducedMotion()) {
       unplace(target);
       cur.go(dir);
       return;
@@ -1463,7 +1463,7 @@ export function attachSwipe(el, { resolve }) {
       return;
     }
     const nearEdge = event.clientX < SWIPE_EDGE || event.clientX > window.innerWidth - SWIPE_EDGE;
-    const cur = busy || nearEdge ? null : resolve();
+    const cur = busy || nearEdge || !canStart(event) ? null : resolve();
     s = cur && cur.target ? { id: event.pointerId, x0: event.clientX, y0: event.clientY, t0: event.timeStamp, cur, horizontal: false, x: 0 } : null;
   });
   el.addEventListener('pointermove', (event) => {
@@ -1472,13 +1472,13 @@ export function attachSwipe(el, { resolve }) {
     const dy = event.clientY - s.y0;
     if (!s.horizontal) {
       if (Math.abs(dx) < SWIPE_LOCK && Math.abs(dy) < SWIPE_LOCK) return;
-      if (Math.abs(dx) < Math.abs(dy) * SWIPE_RATIO) {
+      if (Math.abs(dx) < Math.abs(dy) * axisRatio) {
         s = null; // 세로 스크롤
         return;
       }
       s.horizontal = true;
     }
-    if (reducedMotion()) return;
+    if (!animateDrag || reducedMotion()) return;
     s.x = swipeDrag(dx, s.cur);
     place(s.cur.target, s.x);
   });
@@ -1489,7 +1489,7 @@ export function attachSwipe(el, { resolve }) {
     if (!cur.horizontal) return;
     swipedAt = Date.now();
     const width = cur.cur.target.getBoundingClientRect().width || el.clientWidth;
-    const dir = swipeOutcome(event.clientX - cur.x0, event.timeStamp - cur.t0, width, cur.cur);
+    const dir = outcome(event.clientX - cur.x0, event.timeStamp - cur.t0, width, { ...cur.cur, dy: event.clientY - cur.y0 });
     settle(cur.cur, cur.x, dir);
   });
   el.addEventListener('pointercancel', (event) => {
@@ -1518,6 +1518,40 @@ export function attachSwipe(el, { resolve }) {
     },
     true,
   );
+}
+
+/** 분할 화면: 60px 이상, 가로가 세로의 2배 이상인 밀기만 이웃 보기로 전환한다. */
+export function segmentSwipeOutcome(dx, dy, { canPrev = true, canNext = true } = {}) {
+  if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 2) return 0;
+  return dx < 0 ? (canNext ? 1 : 0) : (canPrev ? -1 : 0);
+}
+
+/** 입력·시트·표·차트·칩·가로 스크롤 영역은 원래 조작을 우선한다. */
+export function segmentSwipeStart(el, target) {
+  if (!target || !el.contains(target) || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return false;
+  if (target.closest('input, textarea, select, button, [contenteditable]:not([contenteditable="false"]), dialog, [role="dialog"], table, svg, canvas, .table-box, .chart, .segmented, .pill-row, .chip-row, .chips, [data-no-swipe]')) return false;
+  for (let node = target; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (['auto', 'scroll'].includes(style.overflowX)) return false;
+    if (node === el) break;
+  }
+  return true;
+}
+
+/** 순서 있는 분할 화면의 공통 진입점. 클릭과 같은 onChange를 쓰고 표시·기억·효과는 기존 화면 전환에 맡긴다. */
+export function attachSegmentSwipe(el, { keys, getValue, onChange }) {
+  attachSwipe(el, {
+    canStart: (event) => segmentSwipeStart(el, event.target),
+    axisRatio: 2,
+    animateDrag: false,
+    outcome: (dx, _ms, _width, current) => segmentSwipeOutcome(dx, current.dy, current),
+    resolve: () => {
+      const index = keys.indexOf(getValue());
+      if (index < 0) return null;
+      return { target: el, canPrev: index > 0, canNext: index < keys.length - 1,
+        go: (dir) => onChange(keys[index + dir]) };
+    },
+  });
 }
 
 const SWIPE_HINT_KEY = 'moa-swipe-hint';

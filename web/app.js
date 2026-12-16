@@ -32,7 +32,7 @@ import { renderSettings } from './view-settings.js';
 import { foldName } from './format.js';
 import { isValidYmd } from './dates.js';
 import { openTradeDialog } from './trades.js';
-import { renderDashboard } from './view-dashboard.js';
+import { HOME_VIEW_KEYS, renderDashboard } from './view-dashboard.js';
 import { renderTrades } from './view-trades.js';
 import { renderDates } from './view-dates.js';
 import { renderInstruments } from './view-instruments.js';
@@ -319,6 +319,11 @@ function isRootTab(r) {
 /** 이번 이동의 전환 종류: 'tab' | 'forward' | 'back' | null(전환 없음). */
 function navKind(r, dir) {
   if (!dir || !lastNav || lastNav.key === r.key) return null;
+  if (lastNav.name === 'home' && r.name === 'home') {
+    const viewOf = (key) => new URLSearchParams(key.split('?')[1] || '').get('view') || 'summary';
+    const from = HOME_VIEW_KEYS.indexOf(viewOf(lastNav.key)), to = HOME_VIEW_KEYS.indexOf(viewOf(r.key));
+    if (from >= 0 && to >= 0 && from !== to) return to > from ? 'forward' : 'back';
+  }
   if (lastNav.root && isRootTab(r)) return 'tab';
   return dir;
 }
