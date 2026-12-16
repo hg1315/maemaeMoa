@@ -1080,16 +1080,38 @@ def dashboard(connection: sqlite3.Connection, params: Mapping[str, str]) -> dict
     totals.update(ledger_dividends.dashboard_totals(connection, lower, upper))
     first_date, last_date = overall_dates(connection)
 
+    from .ledger_stats import _return_rate, instrument_return_rates
+
+    # 날짜·월 수익률도 통계와 같은 청산 매도 계산을 쓴다. 묶음마다 다시 조회하지 않는다.
+    closed_groups: dict[str, dict[str, list[sqlite3.Row]]] = {"date": {}, "month": {}}
+    for row in connection.execute(
+        f"SELECT t.date, t.amount, t.realized_pnl FROM trades t{picked} "
+        "AND t.side = 'sell' AND t.realized_pnl IS NOT NULL",
+        values,
+    ):
+        for label, bucket in (("date", row["date"]), ("month", row["date"][:7])):
+            closed_groups[label].setdefault(bucket, []).append(row)
+
     def grouped(column: str, label: str) -> list[dict[str, Any]]:
         rows = connection.execute(
-            f"SELECT {column} AS bucket, COUNT(*) AS trades, {_SUMS} FROM trades t{picked} "
+            f"SELECT {column} AS bucket, COUNT(*) AS trades, "
+            "COUNT(CASE WHEN t.side = 'buy' THEN 1 END) AS buy_count, "
+            "COUNT(CASE WHEN t.side = 'sell' THEN 1 END) AS sell_count, "
+            f"{_SUMS} FROM trades t{picked} "
             "GROUP BY bucket ORDER BY bucket",
             values,
         ).fetchall()
-        return [{label: row["bucket"], "trades": row["trades"], **{k: row[k] for k in _SUM_KEYS}} for row in rows]
+        return [
+            {
+                label: row["bucket"], "trades": row["trades"],
+                **{k: row[k] for k in _SUM_KEYS},
+                "buy_count": row["buy_count"], "sell_count": row["sell_count"],
+                "return_rate": _return_rate(closed_groups[label].get(row["bucket"], [])),
+            }
+            for row in rows
+        ]
 
     instrument_rows = instrument_totals(connection, lower, upper, scope)
-    from .ledger_stats import instrument_return_rates
 
     rates = instrument_return_rates(connection, lower, upper, scope)
     by_instrument = [

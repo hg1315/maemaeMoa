@@ -22,7 +22,7 @@ TOTALS_KEYS = {
     "trades", "buy_count", "sell_count", "instruments", "buy_amount", "sell_amount", "realized_pnl",
     "unconfirmed", "missing_amount", "missing_pnl",
 }
-PERIOD_KEYS = {"trades", "buy_amount", "sell_amount", "realized_pnl"}
+PERIOD_KEYS = {"trades", "buy_amount", "sell_amount", "realized_pnl", "buy_count", "sell_count", "return_rate"}
 INSTRUMENT_KEYS = {
     "name", "trades", "buy_quantity", "buy_amount", "sell_quantity", "sell_amount", "realized_pnl", "last_date", "return_rate",
 }
@@ -523,6 +523,56 @@ class DashboardEmptyTests(LedgerCase):
         self.assertEqual(self.dashboard()["totals"]["trades"], 0, "사진만으로 거래가 생겼습니다.")
 
 
+class DashboardPeriodCountsRatesTests(LedgerCase):
+    """제보 83·84 요구와 계약의 실현 수익률 규칙. 지어낸 값으로 범위·scope·누락을 확인한다."""
+
+    def test_period_counts_and_weighted_rate_follow_range_and_scope(self):
+        self.trade(date="2026-01-31", side="buy", amount=90)
+        for side, amount, pnl, status in (
+            ("buy", 40, None, "confirmed"), ("buy", 10, None, "needs_review"),
+            ("sell", 150, 50, "confirmed"), ("sell", 180, -20, "needs_review"),
+            ("sell", None, 30, "confirmed"), ("sell", 200, None, "confirmed"),
+            ("sell", 100, 0, "confirmed"),
+        ):
+            self.trade(date="2026-02-01", side=side, amount=amount, realized_pnl=pnl, status=status)
+        self.trade(date="2026-02-02", side="sell", amount=110, realized_pnl=10)
+        self.trade(date="2026-02-03", side="buy", amount=20)
+        self.trade(date="2026-03-01", side="sell", amount=99, realized_pnl=9)
+
+        for scope, counts, rates, monthly in (
+            # 02-01: (50-20+0)/(100+200+100)=0.075. 금액·손익 누락은 수익률에서 빠진다.
+            ("all", [(2, 5), (0, 1), (1, 0)], [0.075, 0.1, None], (3, 6, 0.08)),
+            # confirmed: (50+0)/(100+100)=0.25, 월 전체는 (50+0+10)/(100+100+100)=0.2.
+            ("confirmed", [(1, 4), (0, 1), (1, 0)], [0.25, 0.1, None], (2, 5, 0.2)),
+        ):
+            with self.subTest(scope=scope):
+                body = self.dashboard(from_="2026-02-01", to="2026-02-03", scope=scope)
+                days = body["by_date"]
+                self.assertEqual([row["date"] for row in days], ["2026-02-01", "2026-02-02", "2026-02-03"])
+                self.assertEqual([(row["buy_count"], row["sell_count"]) for row in days], counts)
+                self.assertEqual([row["return_rate"] for row in days], rates)
+                self.assertTrue(all(row["trades"] == row["buy_count"] + row["sell_count"] for row in days))
+                self.assertEqual([(row["month"], row["buy_count"], row["sell_count"], row["return_rate"])
+                                  for row in body["by_month"]], [("2026-02", *monthly)])
+                self.assertEqual((days[0]["sell_amount"], days[0]["realized_pnl"]),
+                                 (630, 60) if scope == "all" else (450, 80),
+                                 "기존 금액·손익 합계는 수익률의 누락 제외 규칙으로 바꾸지 않는다")
+
+    def test_period_rate_distinguishes_null_zero_and_rounding(self):
+        for day, side, amount, pnl in (
+            ("01", "buy", 100, None), ("02", "sell", 10, None),
+            ("03", "sell", None, 5), ("04", "sell", 0, 0),
+            ("05", "sell", 5, 10), ("06", "sell", 10, 0),
+            ("07", "sell", 33, 1), ("08", "sell", 31, -1),
+        ):
+            self.trade(date=f"2026-02-{day}", side=side, amount=amount, realized_pnl=pnl)
+        days = self.dashboard()["by_date"]
+        self.assertEqual([row["return_rate"] for row in days],
+                         [None, None, None, None, None, 0, 0.0313, -0.0313])
+        self.assertEqual([(row["buy_count"], row["sell_count"]) for row in days], [(1, 0)] + [(0, 1)] * 7)
+        self.assertEqual([row["date"] for row in days], [f"2026-02-{day:02}" for day in range(1, 9)])
+
+
 class DashboardTests(LedgerCase):
     """지어낸 거래 6건. 기대값은 계약 규칙으로 손 계산했다.
 
@@ -557,15 +607,22 @@ class DashboardTests(LedgerCase):
     def test_by_month_and_by_date(self):
         body = self.dashboard()
         self.assertEqual(body["by_month"], [
-            {"month": "2026-01", "trades": 1, "buy_amount": 200, "sell_amount": None, "realized_pnl": None},
-            {"month": "2026-02", "trades": 3, "buy_amount": None, "sell_amount": 650, "realized_pnl": 20},
-            {"month": "2026-03", "trades": 2, "buy_amount": 0, "sell_amount": 20, "realized_pnl": None},
+            {"month": "2026-01", "trades": 1, "buy_amount": 200, "sell_amount": None, "realized_pnl": None,
+             "buy_count": 1, "sell_count": 0, "return_rate": None},
+            {"month": "2026-02", "trades": 3, "buy_amount": None, "sell_amount": 650, "realized_pnl": 20,
+             "buy_count": 1, "sell_count": 2, "return_rate": 0.0317},
+            {"month": "2026-03", "trades": 2, "buy_amount": 0, "sell_amount": 20, "realized_pnl": None,
+             "buy_count": 1, "sell_count": 1, "return_rate": None},
         ])
         self.assertEqual(body["by_date"], [
-            {"date": "2026-01-31", "trades": 1, "buy_amount": 200, "sell_amount": None, "realized_pnl": None},
-            {"date": "2026-02-01", "trades": 2, "buy_amount": None, "sell_amount": 150, "realized_pnl": 50},
-            {"date": "2026-02-15", "trades": 1, "buy_amount": None, "sell_amount": 500, "realized_pnl": -30},
-            {"date": "2026-03-01", "trades": 2, "buy_amount": 0, "sell_amount": 20, "realized_pnl": None},
+            {"date": "2026-01-31", "trades": 1, "buy_amount": 200, "sell_amount": None, "realized_pnl": None,
+             "buy_count": 1, "sell_count": 0, "return_rate": None},
+            {"date": "2026-02-01", "trades": 2, "buy_amount": None, "sell_amount": 150, "realized_pnl": 50,
+             "buy_count": 1, "sell_count": 1, "return_rate": 0.5},
+            {"date": "2026-02-15", "trades": 1, "buy_amount": None, "sell_amount": 500, "realized_pnl": -30,
+             "buy_count": 0, "sell_count": 1, "return_rate": -0.0566},
+            {"date": "2026-03-01", "trades": 2, "buy_amount": 0, "sell_amount": 20, "realized_pnl": None,
+             "buy_count": 1, "sell_count": 1, "return_rate": None},
         ])
 
     def test_by_instrument_with_null_group_last(self):
@@ -610,7 +667,8 @@ class DashboardTests(LedgerCase):
              "realized_pnl": 20, "unconfirmed": 1, "missing_amount": 0, "missing_pnl": 1}),
         )
         self.assertEqual(body["by_month"][1],
-                         {"month": "2026-02", "trades": 2, "buy_amount": None, "sell_amount": 650, "realized_pnl": 20})
+                         {"month": "2026-02", "trades": 2, "buy_amount": None, "sell_amount": 650, "realized_pnl": 20,
+                          "buy_count": 0, "sell_count": 2, "return_rate": 0.0317})
         self.assertNotIn(self.t3["id"], [t["id"] for t in body["recent"]])
         self.assertEqual(self.dashboard(scope="all")["totals"]["trades"], 6)
 
@@ -630,7 +688,8 @@ class DashboardTests(LedgerCase):
         january = self.dashboard(from_="2026-01-31", to="2026-01-31")
         self.assertEqual(january["totals"]["trades"], 1)
         self.assertEqual(january["by_month"], [
-            {"month": "2026-01", "trades": 1, "buy_amount": 200, "sell_amount": None, "realized_pnl": None},
+            {"month": "2026-01", "trades": 1, "buy_amount": 200, "sell_amount": None, "realized_pnl": None,
+             "buy_count": 1, "sell_count": 0, "return_rate": None},
         ])
         march = self.dashboard(from_="2026-03-01")
         self.assertEqual(
