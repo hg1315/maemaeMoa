@@ -39,6 +39,8 @@
   --ctl-bg: var(--surface);
   --seg-bg: #e4e6ea;
   --seg-on: #ffffff;
+  --chip-selected-bg: #ffe27a;
+  --chip-selected-ink: #16181d;
 
   /* 글자 */
   --text: #16181d;
@@ -128,6 +130,8 @@
     --photo-bg: #24282f;
     --seg-bg: #24282f;
     --seg-on: #3a404a;
+    --chip-selected-bg: #f5d55b;
+    --chip-selected-ink: #16181d;
     --text: #eceef1;
     --text-2: #c0c6ce;
     --muted: #99a0aa;
@@ -165,6 +169,8 @@
   --photo-bg: #24282f;
   --seg-bg: #24282f;
   --seg-on: #3a404a;
+  --chip-selected-bg: #f5d55b;
+  --chip-selected-ink: #16181d;
   --text: #eceef1;
   --text-2: #c0c6ce;
   --muted: #99a0aa;
@@ -517,7 +523,11 @@ mark {
 }
 
 .chip-btn[aria-pressed="true"],
-.chip-btn[aria-current="page"],
+.chip-btn[aria-current="page"] {
+  background: var(--chip-selected-bg);
+  color: var(--chip-selected-ink);
+}
+
 .toggle-btn[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--accent);
@@ -526,6 +536,10 @@ mark {
 .chip-count {
   color: var(--accent);
   font-variant-numeric: tabular-nums;
+}
+
+.chip-btn:is([aria-pressed="true"], [aria-current="page"]) .chip-count {
+  color: var(--chip-selected-ink);
 }
 
 /* ================= 입력 ================= */

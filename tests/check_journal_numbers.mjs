@@ -340,6 +340,23 @@ assert.equal(dayToneClass('2026-12-25'), 'is-holiday');
     const source = readFileSync(new URL(`../web/${name}.js`, import.meta.url), 'utf8');
     assert.ok(source.includes('instrument-avatar'), `${name}: 같은 공통 클래스`);
   }
+  // 0.28.4: 모든 선택 칩은 공통 노랑·검정 토큰을 쓰며 목록/월별 토글은 기존 파랑을 유지한다.
+  const chipRule = css.match(/\.chip-btn\[aria-pressed="true"\],\s*\.chip-btn\[aria-current="page"\]\s*\{([^}]+)\}/)?.[1];
+  assert.ok(chipRule, '선택 칩 두 상태의 공통 규칙');
+  assert.match(chipRule, /background:\s*var\(--chip-selected-bg\)/);
+  assert.match(chipRule, /color:\s*var\(--chip-selected-ink\)/);
+  assert.match(css, /\.chip-btn:is\([^}]+\.chip-count\s*\{\s*color: var\(--chip-selected-ink\)/);
+  assert.match(css, /\.toggle-btn\[aria-pressed="true"\]\s*\{\s*background: var\(--accent-soft\);\s*color: var\(--accent\)/);
+  assert.match(css, /:focus-visible\s*\{\s*outline: 2px solid var\(--accent\);\s*outline-offset: 2px/);
+  for (const block of blocks) {
+    const rgb = (part) => block.match(new RegExp(`--chip-selected-${part}:\\s*#([0-9a-f]{6})`, 'i'))[1]
+      .match(/../g).map((hex) => parseInt(hex, 16));
+    const bg = rgb('bg'), ink = rgb('ink');
+    assert.ok(bg[0] > bg[1] && bg[1] > bg[2] && bg[2] < 160, '흰 칩과 구분되는 노랑');
+    assert.ok(ink.every((v) => v < 32), '검정 계열 글씨');
+    const a = luminance(bg), b = luminance(ink);
+    assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5, '선택 칩 글자 대비');
+  }
 }
 assert.equal(dayToneClass('2026-12-09'), null);
 // 상태 표시 공통(앱 제보 63·64): statusBadge는 중립 회색 배지 한 모양, 덧붙인 클래스·속성은 살린다.
