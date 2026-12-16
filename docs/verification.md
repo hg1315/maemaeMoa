@@ -692,3 +692,4 @@
 - 2026-12-16 0.28.0(0366128): 앱 제보 79 홈 좌우 밀기 — 기존 탭 전환 함수 공용, 60px·각도 판정, 세로·가로 스크롤·입력칸·시트 제외, 끝에서 멈춤, 무진동, 움직임 줄이기 존중. 검토 지적 없음(실제 터치는 검토 측 브라우저 미연결로 미검증), 전체 시험 902 OK(43 건너뜀), check_home_swipe·check_home_navigation·check_notes.mjs 통과, NAS 반영 전 DB 스냅샷, 200·moa-shell-v79. 실기기 미확인.
 - 2026-12-16 0.28.1(bbfa742): 앱 제보 80 보유 카드 전체 누름 — 보유·정리 카드 전체 이동, 내부 단추 전파 차단, Enter/Space, 밀기 뒤 클릭 차단. 검토 지적 없음, 전체 시험 902 OK(43 건너뜀), check_holdings_navigation·check_home_navigation·check_notes.mjs 통과, NAS 반영 전 DB 스냅샷, 200·moa-shell-v80. 실기기 미확인.
 - 2026-12-17 0.28.2(21cb523): 전체 시험 902개 통과(43 건너뜀), check_holdings_navigation·check_home_navigation·check_notes 통과, Codex 검토 지적 없음, NAS 반영 후 /api/auth/status 200·sw moa-shell-v81 확인. 실제 폰 터치는 미확인.
+- 2026-12-17 0.28.3(b1f6d91): 전체 시험 904개 통과(43 건너뜀), check_holdings_navigation·check_home_navigation·check_notes·JS 문법 통과, Codex 검토(서버·화면) 지적 없음, NAS 반영 후 /api/auth/status 200·sw moa-shell-v82 확인. 실제 폰 화면은 미확인.
